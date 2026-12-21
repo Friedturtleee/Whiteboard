@@ -61,7 +61,8 @@ export class GraphElement extends Element {
             height: this._layoutBaseHeight - 40,
             aspectRatio: this._layoutBaseWidth / this._layoutBaseHeight,
             nodeRadius: this.nodeRadius,
-            iterations: 80
+            iterations: 80,
+            directed: this.directed
         });
         this.width = layoutSize.width + 40;
         this.height = layoutSize.height + 40;
@@ -79,8 +80,10 @@ export class GraphElement extends Element {
         if (!bounds) return;
         const dx = Math.max(0, 4 - bounds.minX), dy = Math.max(0, 4 - bounds.minY);
         if (dx || dy) for (const node of this.nodes.values()) { node.x += dx; node.y += dy; }
-        this.width = Math.max(this.width, bounds.maxX + dx + 44);
-        this.height = Math.max(this.height, bounds.maxY + dy + 44);
+        // A hair of slack so float rounding after the shift cannot leave the
+        // re-measured content a fraction outside the frame.
+        this.width = Math.max(this.width, bounds.maxX + dx + 44 + 1e-6);
+        this.height = Math.max(this.height, bounds.maxY + dy + 44 + 1e-6);
     }
 
     /**
@@ -162,7 +165,8 @@ export class GraphElement extends Element {
             offsetX: this.x + 20,
             offsetY: this.y + 20,
             opacity: this.opacity,
-            directed: this.directed
+            directed: this.directed,
+            strokeWidth: this.strokeWidth
         });
         ctx.restore();
     }
@@ -442,15 +446,19 @@ export class GraphElement extends Element {
         const padding = this.nodeRadius + 4;
         const contentWidth = this.width - 40;
         const contentHeight = this.height - 40;
+        // Only stacked nodes or nodes outside the frame count as broken. A
+        // node that merely sits near an edge is a valid (often user-made)
+        // placement: re-repairing it on every load made large saved graphs
+        // drift each time the board was opened.
         const hasOverlaps = GraphLayout.hasOverlaps(nodeList, this.nodeRadius * 2 + 8);
-        const hasNodeEdgeOverlaps = GraphLayout.hasNodeEdgeOverlaps(
-            this.nodes, this.edges, this.nodeRadius
-        );
+        // Half-pixel slack: layouts place edge nodes exactly on the margin and
+        // float rounding must not count that as "outside".
+        const slack = 0.5;
         const hasNodesOutsideFrame = nodeList.some(node =>
-            node.x < padding || node.y < padding ||
-            node.x > contentWidth - padding || node.y > contentHeight - padding
+            node.x < padding - slack || node.y < padding - slack ||
+            node.x > contentWidth - padding + slack || node.y > contentHeight - padding + slack
         );
-        if (hasOverlaps || hasNodeEdgeOverlaps || hasNodesOutsideFrame) {
+        if (hasOverlaps || hasNodesOutsideFrame) {
             const layoutSize = GraphLayout.layout(this.nodes, this.edges, {
                 width: Math.max(1, this.width - 40),
                 height: Math.max(1, this.height - 40),

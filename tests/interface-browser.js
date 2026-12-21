@@ -564,6 +564,8 @@ async function checkFitView(page) {
         return JSON.stringify(state);
     });
     await page.click('#btn-fit-view');
+    // "Show all" glides the camera; wait for the short animation to land.
+    await page.waitForFunction(() => !window.__whiteboard._cameraAnimation);
     assert.equal(await framed(), true, 'Show all must include distant and rotated objects.');
     assert.equal(await page.evaluate(() => JSON.stringify(window.__whiteboard.elements.map(el => el.serialize()))), before,
         'Fitting the view must change only the camera, preserving every element proportion.');

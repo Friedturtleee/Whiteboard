@@ -129,54 +129,120 @@ export class Renderer {
         return maxX < view.minX || minX > view.maxX || maxY < view.minY || minY > view.maxY;
     }
 
-    _render() {
-        const { canvas, ctx, camera, grid, app } = this;
-        const w = canvas.width;
-        const h = canvas.height;
+    // ── Live layer ───────────────────────────────────────────────────────
+    /**
+     * While a freehand stroke is drawn only that stroke changes, so everything else is painted
+     * once into an offscreen bitmap and each frame just blits it and draws the live elements.
+     * This keeps pen latency flat no matter how large the board is.
+     */
+    beginLiveLayer(elements) {
+        this._liveSet = new Set(elements);
+        this._liveCache = null;
+        this.markDirty();
+    }
 
-        // Clear
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.fillStyle = '#1e1e1e';
-        ctx.fillRect(0, 0, w, h);
+    endLiveLayer() {
+        this._liveSet = null;
+        this._liveCache = null;
+        this.markDirty();
+    }
 
-        // Apply camera transform (scale for HiDPI already in canvas size)
-        const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    _setCameraTransform(ctx, dpr) {
+        const { camera } = this;
         ctx.setTransform(
             camera.zoom * dpr, 0, 0, camera.zoom * dpr,
             -camera.x * camera.zoom * dpr,
             -camera.y * camera.zoom * dpr
         );
+    }
 
-        // Draw grid
+    _render() {
+        const { canvas, ctx, camera } = this;
+        const w = canvas.width;
+        const h = canvas.height;
+        const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+
+        const live = this._liveSet || this._transformLiveSet();
+        if (live && live.size && typeof document !== 'undefined') {
+            let ids = '';
+            for (const el of live) ids += el.id + ',';
+            const key = `${camera.x}|${camera.y}|${camera.zoom}|${w}|${h}|${dpr}|${ids}`;
+            let cache = this._liveCache;
+            if (!cache || cache.key !== key) {
+                const layer = cache?.canvas || document.createElement('canvas');
+                layer.width = w;
+                layer.height = h;
+                const layerCtx = layer.getContext('2d');
+                if (layerCtx) {
+                    this._paintScene(layerCtx, w, h, dpr, live);
+                    cache = this._liveCache = { key, canvas: layer };
+                } else {
+                    cache = null;
+                }
+            }
+            if (cache) {
+                ctx.setTransform(1, 0, 0, 1, 0, 0);
+                ctx.drawImage(cache.canvas, 0, 0);
+                this._setCameraTransform(ctx, dpr);
+                for (const el of elementsInPaintOrder([...live])) {
+                    if (!el.hidden && this.app.elements.includes(el)) this._drawElement(ctx, el);
+                }
+                this._drawSelectionOverlay(ctx, dpr);
+                return;
+            }
+        }
+
+        this._liveCache = null;
+        this._paintScene(ctx, w, h, dpr, null);
+        this._drawSelectionOverlay(ctx, dpr);
+    }
+
+    /** Elements being dragged / resized / rotated: only they change until the gesture ends. */
+    _transformLiveSet() {
+        const t = this.app?.transform;
+        if (!t || !t.mode) return null;
+        if (t.mode === 'drag' && Array.isArray(t.startPositions) && t.startPositions.length) {
+            return new Set(t.startPositions.map(position => position.el));
+        }
+        if ((t.mode === 'resize' || t.mode === 'rotate') && t.targetElement) return new Set([t.targetElement]);
+        return null;
+    }
+
+    /** Background, grid and every visible element (minus `exclude`), in paint order. */
+    _paintScene(ctx, w, h, dpr, exclude) {
+        const { camera, grid, app } = this;
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.fillStyle = '#1e1e1e';
+        ctx.fillRect(0, 0, w, h);
+        this._setCameraTransform(ctx, dpr);
+
         if (!app.settings || app.settings.showGrid !== false) {
             grid.draw(ctx, camera, w / dpr, h / dpr);
         }
 
-        // Draw elements sorted by z-index, skipping those fully outside the view
         const view = this._getVisibleWorldRect(w, h, dpr);
-        const elements = elementsInPaintOrder(app.elements);
-        for (const el of elements) {
-            if (el.hidden) continue;
+        for (const el of elementsInPaintOrder(app.elements)) {
+            if (el.hidden || exclude?.has(el)) continue;
             if (this._isOutsideView(el, view)) continue;
-            ctx.save();
-            try {
-                el.draw(ctx, camera);
-            } catch (err) {
-                // Defensive: if one element fails to draw, don't break the whole canvas
-                console.error('[Renderer] draw error for element', el.id, el.type, err);
-                // Draw a red outline to indicate the broken element
-                ctx.strokeStyle = '#e06c75';
-                ctx.lineWidth = 2 / camera.zoom;
-                ctx.setLineDash([4 / camera.zoom, 4 / camera.zoom]);
-                ctx.strokeRect(el.x, el.y, el.width || 60, el.height || 40);
-                ctx.setLineDash([]);
-            }
-            ctx.restore();
+            this._drawElement(ctx, el);
         }
+    }
 
-        // Draw selection visuals
-        this._drawSelectionOverlay(ctx, dpr);
-
+    _drawElement(ctx, el) {
+        const { camera } = this;
+        ctx.save();
+        try {
+            el.draw(ctx, camera);
+        } catch (err) {
+            // Defensive: if one element fails to draw, don't break the whole canvas
+            console.error('[Renderer] draw error for element', el.id, el.type, err);
+            ctx.strokeStyle = '#e06c75';
+            ctx.lineWidth = 2 / camera.zoom;
+            ctx.setLineDash([4 / camera.zoom, 4 / camera.zoom]);
+            ctx.strokeRect(el.x, el.y, el.width || 60, el.height || 40);
+            ctx.setLineDash([]);
+        }
+        ctx.restore();
     }
 
     _drawSelectionOverlay(ctx, dpr) {

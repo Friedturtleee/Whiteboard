@@ -20,11 +20,15 @@ npm run test:browser
 ## 從哪裡開始讀
 
 - `index.html`：頁面 DOM、工具列／面板容器、CDN 函式庫與載入流程；最後由 loader 載入 `js/app.js`。
-- `js/app.js`：`App` 主控制器。建立所有 manager/UI 元件、綁定輸入事件、協調新增／編輯／刪除、匯入匯出、自動儲存與 undo/redo。
+- `js/app.js`：`App` 主控制器。建立所有 manager/UI 元件，負責指標／鍵盤事件分派與元素建立流程。其餘功能拆在 `js/app/`（見下方「App 模組與工具」）。
+- `js/app/`：以 mixin 方式安裝到 `App.prototype` 的功能模組——`CameraView`（縮放動畫、滾輪、雙指）、`ElementDialogs`（資料結構／樹／圖／Markdown 對話框）、`InlineEditing`（畫布上的文字與儲存格編輯器）、`MatrixCells`（儲存格選取、導覽、剪貼簿）、`Settings`、`Autosave`；共用常數在 `constants.js`。
+- `js/tools/`：可插拔畫布工具（`ToolRegistry`）。畫筆 `PenTool`、橡皮擦 `EraserTool` 在這裡；新工具實作 `pointerDown/Move/Up/cancel` 後 `app.tools.register()` 即可，不必改 `app.js`。
+- `js/import/`：匯入系統（貼上、拖放、匯入視窗、`window.CPWhiteboard` 與 postMessage 橋接），見 [匯入 API](import-api.md)。
 - `js/canvas/Renderer.js`：dirty flag + `requestAnimationFrame` 繪圖循環；按照 `zIndex` 畫元素，再畫選取視覺效果。
 - `js/core/`：共用模型與狀態管理（元素基底、選取、圖層、變形、歷史紀錄、序列化）。
 - `js/elements/`：一般形狀、文字、Markdown、筆跡、矩陣、Stack、Queue、Mermaid。
 - `js/tree/`、`js/graph/`：樹／圖的解析、版面配置、繪製與元素狀態。
+- `js/import/`：匯入系統（貼上、拖放、「匯入」對話框、`window.CPWhiteboard` 與 Chrome 插件用的 `postMessage` bridge）；importer 可註冊擴充。格式與安全限制見 [匯入 API](import-api.md)。
 - `js/ui/`：工具列、屬性面板、圖層面板、輸入對話框、顏色選擇器。圖層面板可切換可見狀態、鎖定元素及調整堆疊順序；鎖定會取消該元素正在進行的編輯或變形，鎖定狀態也會隨白板儲存。
 - `css/`：`colors.css` 是設計 token；`main.css` 是整體基礎；`toolbar.css`、`panels.css` 是主要 UI；`markdown-dialog.css` 是 Markdown 編輯器。
 - `tests/regression.test.js`：Node 原生測試，放資料解析、模型、幾何與 undo/redo 回歸案例。
@@ -72,6 +76,13 @@ index.html → App(js/app.js)
 
 不要只加 Toolbar 按鈕或只加 `TYPE_MAP`：互動建立、JSON round-trip、繪製和 undo 是不同路徑。
 
+## App 模組與工具
+
+- 新功能請放在 `js/app/<Feature>.js`（class 方法會被 `installAppModules()` 複製到 `App.prototype`，同名方法重複定義會在載入時直接拋錯）或 `js/tools/`，不要再讓 `app.js` 變長。
+- 指標事件順序：`_onPointerDown` 先處理平移／右鍵，接著交給 `app.tools.pointerDown()`；被工具接手的手勢之後的 move/up 都只會送到該工具，`_cancelPointerInteraction()`（雙指縮放、失去 capture）會呼叫工具的 `cancel()`。
+- `Renderer` 的 live layer：畫筆繪製、拖曳／縮放／旋轉時，其他元素先畫進離屏 bitmap，每幀只重畫正在變動的元素。若某個互動期間會改變「其他」元素的外觀，需呼叫 `renderer.endLiveLayer()` 或避免使用 live layer。
+- 畫筆點為 `{ x, y, p? }`，`p` 是觸控筆壓力（0..1，滑鼠／觸控沒有）。外框由 `js/vendor/perfect-freehand.js`（MIT）產生並依幾何指紋快取成 `Path2D`。
+
 ## 元素與資料結構
 
 白板主要狀態是 `app.elements`，每一個元素以 `type` 區分並實作 `draw()`、`serialize()`；特殊元素另外負責自己的解析、hit-test 與重建。
@@ -84,6 +95,7 @@ index.html → App(js/app.js)
 - `GraphElement`：節點與邊資料；`GraphParser` 處理輸入，`GraphLayout` 配置節點，`GraphRenderer` 繪製。編輯圖時要檢查有向／無向、自環、平行邊與權重。
 - `PenElement`：自由筆跡幾何存在 `points`；移動／縮放 undo 必須同步點座標，而不只是 element bounds。
 - `MarkdownElement`：Marked/KaTeX/highlight 等瀏覽器全域函式庫負責轉換內容，再產生供 Canvas 繪製的影像；非同步 render 要防止較舊結果覆蓋最新編輯。Markdown 的畫布呈現背景透明，樣式主要由 CSS 管理。
+- `ImageElement`：只存 `data:image/(png|jpeg|webp|gif);base64` 圖片（約 5 MB 上限，匯入時大圖會縮小重編碼），不載入遠端網址；縮放固定比例（`keepAspectRatio`）。
 - `MermaidElement`：將序列化的 SVG 字串經 DOMParser 清除 script、事件屬性和外部資源後載入為圖片繪製；重載內容時保留白板儲存的縮放尺寸，較舊的非同步圖片也不會覆蓋新資料。目前不呼叫 Mermaid runtime，也不支援 Markdown fenced `mermaid` code block。
 
 ### 輸入佔位符規則

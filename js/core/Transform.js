@@ -46,7 +46,7 @@ export class Transform {
         this.startY = wy;
         this.startPositions = movable.map(el => ({
             el, x: el.x, y: el.y,
-            points: el.points ? el.points.map(p => ({ x: p.x, y: p.y })) : null
+            points: el.points ? el.points.map(p => ({ ...p })) : null
         }));
     }
 
@@ -57,7 +57,7 @@ export class Transform {
         this.startX = wx;
         this.startY = wy;
         this.startBounds = { x: el.x, y: el.y, w: el.width, h: el.height };
-        this.startPoints = el.points ? el.points.map(p => ({ x: p.x, y: p.y })) : null;
+        this.startPoints = el.points ? el.points.map(p => ({ ...p })) : null;
         this.targetElement = el;
         // Let element snapshot any internal state it needs for proportional resize
         if (el.onResizeStart) el.onResizeStart({ interactive: true });
@@ -163,7 +163,7 @@ export class Transform {
             }
 
             const DATA_TYPES = ['text', 'matrix', 'stack', 'queue', 'tree', 'graph', 'markdown'];
-            const forceProportional = DATA_TYPES.includes(el.type) || shiftKey;
+            const forceProportional = DATA_TYPES.includes(el.type) || el.keepAspectRatio === true || shiftKey;
             if (forceProportional && sb.h > 0) {
                 const ratio = sb.w / sb.h;
                 let w = right - left;

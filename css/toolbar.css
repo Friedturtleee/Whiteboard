@@ -45,6 +45,26 @@
     background: var(--accent);
     color: var(--text-on-accent);
 }
+/* Tool lock is a toggle, not a tool: a softer "on" state so it never reads as the active tool. */
+.toolbar-lock-btn.active {
+    background: var(--accent-soft);
+    color: var(--accent-light);
+}
+.toolbar-lock-btn.active:hover { background: var(--bg-hover); }
+.toolbar-btn:focus-visible,
+.top-bar-btn:focus-visible,
+.zoom-bar-btn:focus-visible,
+.zoom-display:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+}
+.top-bar-btn:disabled,
+.top-bar-btn:disabled:hover {
+    background: transparent;
+    color: var(--text-secondary);
+    opacity: 0.35;
+    cursor: default;
+}
 .toolbar-btn[aria-disabled="true"] {
     opacity: 0.45;
     cursor: not-allowed;

@@ -34,7 +34,12 @@ export class TreeRenderer {
     }
 
     static _drawEdges(ctx, node, r, color, ox, oy, hasWeights, visited = new Set(), viewport = null) {
+        // All edges share one style: trace them into a single path and
+        // stroke once; weight labels are drawn afterwards so no line runs
+        // over a label.
+        const weights = hasWeights ? [] : null;
         const stack = node ? [{ node, childIndex: 0, entered: false }] : [];
+        ctx.beginPath();
         while (stack.length) {
             const frame = stack[stack.length - 1];
             const current = frame.node;
@@ -53,54 +58,56 @@ export class TreeRenderer {
             }
             const child = children[frame.childIndex++];
             if (!child || child.value === null) continue;
+            stack.push({ node: child, childIndex: 0, entered: false });
 
-            const x1 = current.x + ox, y1 = current.y + oy + r;
-            const x2 = child.x + ox, y2 = child.y + oy - r;
+            const segment = _treeEdgeSegment(current, child, r, ox, oy);
+            const middleX = (current.x + child.x) / 2 + ox;
+            const middleY = (current.y + child.y) / 2 + oy;
             const halfLabel = hasWeights
                 ? Math.min(320, String(child.meta?.edgeWeight ?? '?').length * 6.7) / 2 + 3 : 0;
-            const middleX = (x1 + x2) / 2, middleY = (y1 + y2) / 2;
-            const visible = intersectsViewport(viewport, Math.min(x1, x2, middleX - halfLabel),
-                Math.min(y1, y2, middleY - 12), Math.max(x1, x2, middleX + halfLabel),
-                Math.max(y1, y2, middleY + 12));
-            if (!visible) {
-                stack.push({ node: child, childIndex: 0, entered: false });
+            if (!intersectsViewport(viewport,
+                Math.min(segment.x1, segment.x2, middleX - halfLabel), Math.min(segment.y1, segment.y2, middleY - 12),
+                Math.max(segment.x1, segment.x2, middleX + halfLabel), Math.max(segment.y1, segment.y2, middleY + 12))) {
                 continue;
             }
+            if (segment.visible) {
+                ctx.moveTo(segment.x1, segment.y1);
+                ctx.lineTo(segment.x2, segment.y2);
+            }
+            if (weights) weights.push(child, middleX, middleY);
+        }
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = Math.max(1.25, Math.min(3, r * 0.08));
+        ctx.lineCap = 'round';
+        ctx.globalAlpha = (ctx.globalAlpha ?? 1) * 0.6;
+        ctx.stroke();
+        ctx.restore();
 
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 1.5;
-            const savedAlpha = ctx.globalAlpha;
-            ctx.globalAlpha = savedAlpha * 0.5;
-            ctx.beginPath();
-            ctx.moveTo(x1, y1);
-            ctx.lineTo(x2, y2);
-            ctx.stroke();
-            ctx.globalAlpha = savedAlpha;
-
-            // Draw edge weights as text, keeping the canvas transparent and uncluttered.
-            if (hasWeights) {
-                const mx = (x1 + x2) / 2;
-                const my = (y1 + y2) / 2;
-                ctx.font = '11px Consolas, monospace';
+        // Edge weights as haloed text: readable over lines, no frame.
+        if (weights?.length) {
+            ctx.save();
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.lineJoin = 'round';
+            for (let index = 0; index < weights.length; index += 3) {
+                const child = weights[index];
+                const mx = weights[index + 1], my = weights[index + 2];
                 const rawWeight = child.meta?.edgeWeight;
                 const hasWeight = rawWeight != null && String(rawWeight).trim() !== '';
                 const label = hasWeight ? String(rawWeight) : '?';
-                ctx.save();
+                ctx.font = '600 11px Consolas, monospace';
                 const labelSize = fitCanvasTextFontSize(ctx, label, 11, 320, 16);
-                ctx.font = `${labelSize}px Consolas, monospace`;
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'middle';
+                ctx.font = `600 ${labelSize}px Consolas, monospace`;
                 if (typeof ctx.strokeText === 'function') {
-                    ctx.strokeStyle = 'rgba(25, 25, 25, 0.95)';
-                    ctx.lineWidth = 3;
+                    ctx.strokeStyle = 'rgba(30, 30, 30, 0.96)';
+                    ctx.lineWidth = 4;
                     ctx.strokeText(label, mx, my);
                 }
                 ctx.fillStyle = hasWeight ? '#f0c040' : 'rgba(240, 192, 64, 0.42)';
                 ctx.fillText(label, mx, my);
-                ctx.restore();
             }
-
-            stack.push({ node: child, childIndex: 0, entered: false });
+            ctx.restore();
         }
     }
 
@@ -243,8 +250,7 @@ export class TreeRenderer {
             }
             const child = children[frame.childIndex++];
             if (!child || child.value === null) continue;
-            const x1 = frame.node.x + ox, y1 = frame.node.y + oy + r;
-            const x2 = child.x + ox, y2 = child.y + oy - r;
+            const { x1, y1, x2, y2 } = _treeEdgeSegment(frame.node, child, r, ox, oy);
             if (_treePtSegDistSquared(wx, wy, x1, y1, x2, y2) < tolSquared) return true;
             if (!visited.has(child)) {
                 visited.add(child);
@@ -282,8 +288,7 @@ function _findTreeEdgeNode(node, wx, wy, opts, visited, best) {
         }
         const child = children[frame.childIndex++];
         if (!child || child.value === null) continue;
-        const x1 = frame.node.x + ox, y1 = frame.node.y + oy + r;
-        const x2 = child.x + ox, y2 = child.y + oy - r;
+        const { x1, y1, x2, y2 } = _treeEdgeSegment(frame.node, child, r, ox, oy);
         const distanceSquared = _treePtSegDistSquared(wx, wy, x1, y1, x2, y2);
         if (distanceSquared <= tolSquared && distanceSquared < best.distanceSquared) {
             best.node = child;
@@ -294,6 +299,16 @@ function _findTreeEdgeNode(node, wx, wy, opts, visited, best) {
             stack.push({ node: child, childIndex: 0 });
         }
     }
+}
+
+/** Edge between two node centers, trimmed to the circle borders. */
+function _treeEdgeSegment(parent, child, r, ox, oy) {
+    const dx = child.x - parent.x, dy = child.y - parent.y;
+    const length = Math.hypot(dx, dy);
+    const px = parent.x + ox, py = parent.y + oy, cx = child.x + ox, cy = child.y + oy;
+    if (length <= 2 * r) return { x1: px, y1: py, x2: cx, y2: cy, visible: false };
+    const ux = dx / length * r, uy = dy / length * r;
+    return { x1: px + ux, y1: py + uy, x2: cx - ux, y2: cy - uy, visible: true };
 }
 
 function _treePtSegDistSquared(px, py, x1, y1, x2, y2) {

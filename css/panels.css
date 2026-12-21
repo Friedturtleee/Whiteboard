@@ -730,8 +730,21 @@ button:disabled { opacity: 0.45; cursor: default; }
 }
 
 /* ===== Keyboard shortcut overlay ===== */
-.shortcuts-dialog { width: 520px; }
-.shortcuts-group + .shortcuts-group { margin-top: 12px; }
+.shortcuts-dialog { width: 820px; }
+.shortcuts-hint {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin: -4px 0 12px;
+}
+/* Two columns on wide screens so the whole reference fits without scrolling. */
+.shortcuts-columns {
+    columns: 2 340px;
+    column-gap: 32px;
+}
+.shortcuts-group {
+    break-inside: avoid;
+    margin-bottom: 14px;
+}
 .shortcuts-group h4 {
     font-size: 11px;
     font-weight: 600;
@@ -743,7 +756,8 @@ button:disabled { opacity: 0.45; cursor: default; }
 .shortcuts-list {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 4px 16px;
+    gap: 5px 16px;
+    align-items: center;
     font-size: 13px;
     color: var(--text-secondary);
 }
@@ -1103,7 +1117,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 }
 
 /* Colour-only mode: a drawing tool is active and nothing is selected, so only the colour picker is shown. */
-#property-panel.color-only #property-panel-content > .panel-section:not(#color-section) {
+#property-panel.color-only #property-panel-content > .panel-section:not(#color-section):not(#tool-options-section) {
     display: none;
 }
 #property-panel.color-only #color-section .panel-section-title {
@@ -1113,4 +1127,69 @@ button:disabled { opacity: 0.45; cursor: default; }
     border-bottom: 0;
     margin-bottom: 0;
     padding-bottom: 0;
+}
+
+/* ===== Tool options (tool mode: pen / eraser / shape stroke presets) ===== */
+#property-panel.no-color #color-section { display: none; }
+#property-panel:not(.color-only) #tool-options-section { display: none; }
+#property-panel.color-only #color-section:has(+ #tool-options-section:not([hidden])) {
+    border-bottom: 1px solid var(--border-color);
+    margin-bottom: 10px;
+    padding-bottom: 10px;
+}
+#tool-options-section { border-bottom: 0; margin-bottom: 0; padding-bottom: 0; }
+.tool-option + .tool-option { margin-top: 10px; }
+.tool-option-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 6px;
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+.tool-option-head .range-value {
+    font-size: 11px;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+}
+.tool-option input[type="range"] { display: block; width: 100%; margin: 8px 0 2px; }
+.tool-option input[type="range"][hidden] { display: none; }
+.size-presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.size-preset {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 28px;
+    height: 32px;
+    padding: 0;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: background 0.12s, border-color 0.12s;
+}
+.size-preset:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+.size-preset.active { background: var(--accent-soft); border-color: var(--accent-light); }
+.size-preset:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.size-preset-mark {
+    display: block;
+    flex: none;
+    border-radius: 50%;
+    background: var(--preset-color, var(--text-primary));
+    box-shadow: 0 0 0 1px var(--border-strong);
+}
+.size-presets[data-preview="ring"] .size-preset-mark {
+    background: transparent;
+    box-shadow: none;
+    border: 1.5px solid var(--text-primary);
+}
+.size-presets[data-preview="line"] .size-preset-mark {
+    width: 18px;
+    min-height: 1px;
+    border-radius: 1px;
+    box-shadow: none;
+}
+@media (pointer: coarse) {
+    .size-preset { height: 44px; }
 }

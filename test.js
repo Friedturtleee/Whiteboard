@@ -444,6 +444,46 @@ try {
         throw new Error('A second pointer must not replace or cancel the active canvas interaction.');
     }
 
+    const creationFlow = await page.evaluate(() => {
+        const app = window.__whiteboard;
+        const originalCapture = app.canvas.setPointerCapture;
+        app.canvas.setPointerCapture = () => {};
+        const previousLock = app.toolbar.toolLocked;
+        try {
+            const pointer = (x, y) => ({ pointerId: 21, button: 0, clientX: x, clientY: y, shiftKey: false });
+            const draw = (tool, x, y) => {
+                app.toolbar.setTool(tool);
+                app._onPointerDown(pointer(x, y));
+                app._onPointerMove(pointer(x + 60, y + 40));
+                app._onPointerUp(pointer(x + 60, y + 40));
+                return app.elements.at(-1);
+            };
+            app.toolbar.toolLocked = false;
+            const rect = draw('rectangle', 400, 300);
+            const returned = app.toolbar.currentTool === 'select' &&
+                app.selectionManager.selectedElements[0] === rect;
+            const startX = rect.x, undoSize = app.history.undoStack.length;
+            app._nudgeSelection(1, 0); app._nudgeSelection(1, 0); app._nudgeSelection(0, 10);
+            const nudged = rect.x === startX + 2 && app.history.undoStack.length === undoSize + 1;
+            app.history.undo();
+            const nudgeUndone = rect.x === startX;
+            app.toolbar.toolLocked = true;
+            draw('circle', 600, 300);
+            const locked = app.toolbar.currentTool === 'circle' && app.selectionManager.selectedElements.length === 0;
+            app.elements.length = 0; app.history.clear(); app.selectionManager.clear(); app.layerManager._reindex();
+            return { returned, nudged, nudgeUndone, locked };
+        } finally {
+            app.toolbar.toolLocked = previousLock;
+            app.toolbar.setTool('select');
+            app.canvas.setPointerCapture = originalCapture;
+            app._refreshUI();
+        }
+    });
+    if (!Object.values(creationFlow).every(Boolean)) {
+        throw new Error('Drawing must return to Select with the new shape selected (unless the tool is locked), ' +
+            'and arrow-key nudges must merge into one undo step: ' + JSON.stringify(creationFlow));
+    }
+
     const transformCancelled = await page.evaluate(async () => {
         const app = window.__whiteboard;
         const { ShapeElement } = await import('/js/elements/ShapeElement.js');

@@ -9,6 +9,7 @@ import { QueueElement } from '../elements/QueueElement.js';
 import { PenElement } from '../elements/PenElement.js';
 import { MermaidElement } from '../elements/MermaidElement.js';
 import { MarkdownElement } from '../elements/MarkdownElement.js';
+import { ImageElement } from '../elements/ImageElement.js';
 import { TreeElement } from '../tree/TreeElement.js?v=2';
 import { GraphElement } from '../graph/GraphElement.js';
 import { validateWhiteboardElement } from './WhiteboardElementValidation.js?v=2';
@@ -48,7 +49,11 @@ const TYPE_MAP = {
     markdown: MarkdownElement,
     tree: TreeElement,
     graph: GraphElement,
+    image: ImageElement,
 };
+
+/** Element type → class used to rebuild serialized elements (read-only view for importers). */
+export const ELEMENT_TYPES = Object.freeze({ ...TYPE_MAP });
 
 export class Serializer {
     static exportJSON(app) {

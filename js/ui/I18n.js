@@ -444,7 +444,76 @@ Enter 完成 · Shift + Enter 換行 · Esc 取消|Enter to finish · Shift+Ente
 Markdown 渲染失敗，請檢查內容後重試。|Markdown rendering failed. Check the content and try again.
 Markdown 渲染失敗（無法產生預覽）。|Markdown rendering failed (preview could not be generated).
 Markdown 渲染失敗（預覽圖載入錯誤）。|Markdown rendering failed (preview image failed to load).
-
+橡皮擦|Eraser
+橡皮擦 (E)：擦除筆跡|Eraser (E): erase ink strokes
+粗細|Size
+橡皮擦大小|Eraser size
+畫筆粗細預設|Pen size presets
+橡皮擦大小預設|Eraser size presets
+線寬預設|Stroke width presets
+矩陣 (1)|Matrix (1)
+堆疊 (2)|Stack (2)
+佇列 (3)|Queue (3)
+樹 (4)|Tree (4)
+圖論 (5)|Graph (5)
+鎖定工具|Tool lock
+鎖定工具：繪製後保持目前工具 (Q)|Tool lock: keep the current tool after drawing (Q)
+已鎖定工具：繪製後保持目前工具|Tool locked: the tool stays active after drawing
+已解除工具鎖定：繪製後回到選取|Tool unlocked: returns to Select after drawing
+重置縮放為 100% (Ctrl+0)|Reset zoom to 100% (Ctrl+0)
+鎖定工具（畫完不回到選取）|Lock tool (stay on it after drawing)
+競程資料結構|Contest data structures
+微調位置（Shift 移動 10）|Nudge selection (Shift: 10 units)
+檢視|View
+捲動畫布|Scroll the canvas
+滾輪 / 觸控板|Wheel / trackpad
+縮放|Zoom
+滾輪 / 雙指縮放|Wheel / pinch
+暫時平移|Pan temporarily
+拖曳|Drag
+縮放 100%|Zoom to 100%
+檔案與對話框|Files and dialogs
+對話框確認|Confirm dialog
+對話框取消|Cancel dialog
+雙擊物件可編輯內容；右鍵拖曳空白處可暫時平移。|Double-click an object to edit it. Right-drag empty space to pan.
+直線筆畫（畫筆時）|Straight stroke (with pen)
+圖片|Image
+白板 JSON|Whiteboard JSON
+SVG／Mermaid|SVG / Mermaid
+自動偵測|Auto-detect
+匯入|Import
+匯入類型|Import type
+匯入內容|Content to import
+選擇檔案…|Choose file…
+選擇要匯入的檔案|Choose files to import
+貼上題目中的輸入資料，例如：|Paste input data from a problem statement, for example:
+也可以貼上圖片、白板 JSON，或把檔案拖到這裡。|You can also paste an image or whiteboard JSON, or drop files here.
+圖：「N M」加 M 行邊或鄰接列表；樹：「N」加 N−1 行邊或父節點陣列；矩陣：空白、逗號或 Tab 分隔的多行資料。|Graph: “N M” then M edge rows, or an adjacency list. Tree: “N” then N−1 edges, or a parent array. Matrix: rows separated by spaces, commas or tabs.
+Ctrl/⌘+Enter 匯入；Esc 取消|Ctrl/⌘+Enter to import; Esc to cancel
+請輸入或貼上要匯入的內容。|Type or paste something to import.
+匯入圖、樹、矩陣或圖片（也可直接貼上或拖放）|Import a graph, tree, matrix or image (or just paste / drop it)
+匯入為：|Import as:
+改為其他匯入類型|Import as another type
+偵測結果|Detected
+無法辨識格式|Format not recognized
+匯入失敗|Import failed
+已匯入並取代白板|Imported and replaced the board
+唯讀白板無法匯入內容。|This board is read-only; nothing can be imported.
+無法辨識要匯入的內容。|Could not recognize the content to import.
+無法匯入網頁上的遠端圖片；請先下載圖片，或複製圖片後貼上。|Images from other websites cannot be dropped in directly. Download the image, or copy and paste it.
+圖片格式不支援（僅限 PNG、JPEG、WebP、GIF）或超過 5 MB。|Unsupported image (PNG, JPEG, WebP or GIF only) or larger than 5 MB.
+圖片必須是 data:image/…;base64 格式（不接受遠端網址）。|Images must be data:image/…;base64 URLs (remote URLs are not accepted).
+圖片無法解碼，檔案可能已損毀。|The image could not be decoded; the file may be damaged.
+圖片超過 5 MB，且無法壓縮。|The image is larger than 5 MB and could not be compressed.
+圖片資料無效、格式不支援或超過 5 MB。|Invalid or unsupported image data, or larger than 5 MB.
+目前無法切換匯入類型（已有其他變更）。|The import type can no longer be switched (the board has changed since).
+無法解析為圖：需要「N M」加 M 行邊、鄰接列表，或每行「u v [w]」。|Could not read a graph: expected “N M” plus M edges, an adjacency list, or “u v [w]” rows.
+無法解析為樹：需要「N」加 N−1 行邊、父節點陣列或邊列表。|Could not read a tree: expected “N” plus N−1 edges, a parent array or an edge list.
+無法解析為矩陣：每行的欄數需一致，且不超過 200 × 200、10,000 格。|Could not read a matrix: rows need the same number of columns, within 200 × 200 and 10,000 cells.
+SVG 無法解析，或內容不安全。|The SVG could not be parsed or is unsafe.
+請先返回本機白板，再以取代模式匯入，以免覆蓋雲端內容。|Return to the local board before importing in replace mode, so cloud content is not overwritten.
+匯入請求過多，請稍後再試。|Too many import requests; try again shortly.
+雲端白板的單一物件不得超過 4 MB；請縮小圖片後再匯入。|Objects on cloud boards are limited to 4 MB each; shrink the image and try again.
 `.trim().split("\n");
 const TRADITIONAL_TO_ENGLISH = new Map(translationLines.map(line => {
     const split = line.indexOf("|");

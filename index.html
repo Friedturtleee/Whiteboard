@@ -113,22 +113,29 @@
         <button type="button" class="toolbar-btn" data-tool="pen" aria-label="畫筆" data-tooltip="畫筆 (P)">
             <span class="material-symbols-outlined">draw</span>
         </button>
+        <button type="button" class="toolbar-btn" data-tool="eraser" aria-label="橡皮擦" data-tooltip="橡皮擦 (E)：擦除筆跡">
+            <span class="material-symbols-outlined">ink_eraser</span>
+        </button>
         <div class="toolbar-separator"></div>
-        <button type="button" class="toolbar-btn" data-tool="matrix" aria-label="矩陣" data-tooltip="矩陣">
+        <button type="button" class="toolbar-btn" data-tool="matrix" aria-label="矩陣" data-tooltip="矩陣 (1)">
             <span class="material-symbols-outlined">grid_on</span>
         </button>
-        <button type="button" class="toolbar-btn" data-tool="stack" aria-label="堆疊" data-tooltip="堆疊">
+        <button type="button" class="toolbar-btn" data-tool="stack" aria-label="堆疊" data-tooltip="堆疊 (2)">
             <span class="material-symbols-outlined">layers</span>
         </button>
-        <button type="button" class="toolbar-btn" data-tool="queue" aria-label="佇列" data-tooltip="佇列">
+        <button type="button" class="toolbar-btn" data-tool="queue" aria-label="佇列" data-tooltip="佇列 (3)">
             <span class="material-symbols-outlined">queue</span>
         </button>
         <div class="toolbar-separator"></div>
-        <button type="button" class="toolbar-btn" data-tool="tree" aria-label="樹" data-tooltip="樹">
+        <button type="button" class="toolbar-btn" data-tool="tree" aria-label="樹" data-tooltip="樹 (4)">
             <span class="material-symbols-outlined">account_tree</span>
         </button>
-        <button type="button" class="toolbar-btn" data-tool="graph" aria-label="圖論" data-tooltip="圖論">
+        <button type="button" class="toolbar-btn" data-tool="graph" aria-label="圖論" data-tooltip="圖論 (5)">
             <span class="material-symbols-outlined">hub</span>
+        </button>
+        <div class="toolbar-separator"></div>
+        <button type="button" class="toolbar-btn toolbar-lock-btn" id="tool-lock" aria-label="鎖定工具" aria-pressed="false" data-tooltip="鎖定工具：繪製後保持目前工具 (Q)">
+            <span class="material-symbols-outlined">lock_open</span>
         </button>
     </div>
 
@@ -212,6 +219,23 @@
         <div class="panel-section" id="color-section">
             <div class="panel-section-title">色彩</div>
             <div class="color-grid" id="color-grid"></div>
+        </div>
+        <div class="panel-section" id="tool-options-section" hidden>
+            <div class="tool-option" id="tool-size-row" hidden>
+                <div class="tool-option-head">
+                    <label for="tool-size-range" id="tool-size-label">粗細</label>
+                    <span class="range-value" id="tool-size-val">2</span>
+                </div>
+                <div class="size-presets" id="tool-size-presets" role="group" aria-label="畫筆粗細預設"></div>
+                <input type="range" id="tool-size-range" min="1" max="40" step="1" value="2">
+            </div>
+            <div class="tool-option" id="tool-opacity-row" hidden>
+                <div class="tool-option-head">
+                    <label for="tool-opacity-range">透明度</label>
+                    <span class="range-value" id="tool-opacity-val">100%</span>
+                </div>
+                <input type="range" id="tool-opacity-range" min="10" max="100" step="5" value="100">
+            </div>
         </div>
         <div class="panel-section">
             <div class="panel-section-title">樣式</div>
@@ -313,7 +337,7 @@
                 <div class="settings-section-title">畫筆與線條</div>
                 <div class="settings-row">
                     <span>預設筆刷大小</span>
-                    <input type="range" id="settings-pen-size" min="1" max="20" step="1" value="2" aria-label="預設筆刷大小">
+                    <input type="range" id="settings-pen-size" min="1" max="40" step="1" value="2" aria-label="預設筆刷大小">
                     <span id="settings-pen-size-val" class="settings-val">2</span>
                 </div>
                 <div class="settings-row">
@@ -340,7 +364,7 @@
         <button type="button" class="zoom-bar-btn" id="btn-zoom-out" aria-label="縮小" data-tooltip="縮小 (Ctrl+-)">
             <span class="material-symbols-outlined">remove</span>
         </button>
-        <button type="button" class="zoom-display" id="zoom-display" aria-label="重置縮放為 100%" data-tooltip="重置縮放為 100%">100%</button>
+        <button type="button" class="zoom-display" id="zoom-display" aria-label="重置縮放為 100%" data-tooltip="重置縮放為 100% (Ctrl+0)">100%</button>
         <button type="button" class="zoom-bar-btn" id="btn-zoom-in" aria-label="放大" data-tooltip="放大 (Ctrl+=)">
             <span class="material-symbols-outlined">add</span>
         </button>
@@ -684,5 +708,7 @@
     })();
     </script>
 
+    <!-- Brush preview that follows the pointer for the pen / eraser tools (js/ui/BrushCursor.js) -->
+    <div id="brush-cursor" aria-hidden="true"></div>
 </body>
 </html>

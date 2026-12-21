@@ -1,4 +1,5 @@
 import { ColorPicker, PALETTE_COLORS } from './ColorPicker.js';
+import { TOOL_OPTIONS, TOOL_TITLES, TOOL_SETTING_DEFAULTS, clampSetting } from './ToolSettings.js';
 
 /**
  * PropertyPanel — right-side panel for editing element properties.
@@ -18,6 +19,7 @@ export class PropertyPanel {
         this._bindInputs();
         this._buildColorGrid();
         this._bindSelectionActions();
+        this._bindToolOptions();
     }
 
     /** Shared preset palette (see ColorPicker.js) + the custom "+" swatch. */
@@ -26,11 +28,137 @@ export class PropertyPanel {
     /** Tools that do not create anything; the colour-only panel is hidden for them. */
     static NON_DRAWING_TOOLS = ['select', 'pan'];
 
-    /** Colour-only mode: only the colour section is shown (see css `#property-panel.color-only`). */
-    _setColorOnly(on) {
+    /**
+     * Tool mode (css `#property-panel.color-only`): a drawing tool is active and nothing is selected,
+     * so only the colour grid and that tool's options (size / stroke / opacity) are shown.
+     */
+    _setColorOnly(on, tool = null) {
         this._panel.classList.toggle('color-only', on);
+        const options = on ? TOOL_OPTIONS[tool] : null;
+        this._panel.classList.toggle('no-color', Boolean(options && options.color === false));
         const title = document.getElementById('property-panel-title');
-        if (title) title.textContent = on ? '色彩' : '屬性';
+        const text = on ? (TOOL_TITLES[tool] || '色彩') : '屬性';
+        // Only write on change: the I18n observer translates the new text node in place.
+        if (title && title.dataset.source !== text) {
+            title.dataset.source = text;
+            title.textContent = text;
+        }
+        this._renderToolOptions(on ? tool : null);
+    }
+
+    _setting(key) {
+        return this.app.settings?.[key] ?? TOOL_SETTING_DEFAULTS[key];
+    }
+
+    /** Store a tool setting, persist it and keep the settings modal and brush preview in sync. */
+    _storeSetting(key, value) {
+        if (!this.app.settings) return;
+        this.app.settings[key] = clampSetting(key, value);
+        this.app._saveSettings?.();
+        this.app._syncSettingsUI?.();
+        this.app.brushCursor?.refresh();
+    }
+
+    _bindToolOptions() {
+        const $ = id => document.getElementById(id);
+        this._toolSizeRow = $('tool-size-row');
+        this._toolSizeLabel = $('tool-size-label');
+        this._toolSizeVal = $('tool-size-val');
+        this._toolSizePresets = $('tool-size-presets');
+        this._toolSizeRange = $('tool-size-range');
+        this._toolOpacityRow = $('tool-opacity-row');
+        this._toolOpacityRange = $('tool-opacity-range');
+        this._toolOpacityVal = $('tool-opacity-val');
+        this._toolSizeConfig = null;
+
+        this._toolSizeRange?.addEventListener('input', () => {
+            const config = this._toolSizeConfig;
+            if (!config) return;
+            this._storeSetting(config.key, Number(this._toolSizeRange.value));
+            this._syncToolSize();
+        });
+        this._toolOpacityRange?.addEventListener('input', () => {
+            this._storeSetting('defaultPenOpacity', Number(this._toolOpacityRange.value) / 100);
+            this._syncToolOpacity();
+        });
+        // The settings modal edits the same values; mirror them while the tool panel is open.
+        for (const id of ['settings-pen-size', 'settings-stroke-width']) {
+            // App's own listener may run after this one, so read the stored value on the next frame.
+            $(id)?.addEventListener('input', () => requestAnimationFrame(() => this._syncToolSize()));
+        }
+    }
+
+    /** Show the option rows for `tool` (or hide them all for null). Never rebuilds unless the tool kind changes. */
+    _renderToolOptions(tool) {
+        const options = tool ? TOOL_OPTIONS[tool] : null;
+        const section = document.getElementById('tool-options-section');
+        if (section) section.hidden = !options;
+        if (this._toolOpacityRow) this._toolOpacityRow.hidden = !options?.opacity;
+        if (this._toolSizeRow) this._toolSizeRow.hidden = !options?.size;
+        const config = options?.size || null;
+        if (config && config !== this._toolSizeConfig) this._buildSizePresets(config);
+        this._toolSizeConfig = config;
+        if (config) this._syncToolSize();
+        if (options?.opacity) this._syncToolOpacity();
+    }
+
+    _buildSizePresets(config) {
+        if (this._toolSizeLabel) this._toolSizeLabel.textContent = config.label;
+        if (this._toolSizeRange) {
+            this._toolSizeRange.hidden = !config.slider;
+            this._toolSizeRange.min = config.min;
+            this._toolSizeRange.max = config.max;
+        }
+        const group = this._toolSizePresets;
+        if (!group) return;
+        group.setAttribute('aria-label', config.group);
+        group.dataset.preview = config.preview;
+        const steps = Math.max(1, config.presets.length - 1);
+        group.replaceChildren(...config.presets.map((size, index) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'size-preset';
+            btn.dataset.size = String(size);
+            btn.setAttribute('aria-pressed', 'false');
+            btn.setAttribute('aria-label', `${config.label} ${size}`);
+            btn.title = `${config.label} ${size}`;
+            const mark = document.createElement('span');
+            mark.className = 'size-preset-mark';
+            mark.setAttribute('aria-hidden', 'true');
+            if (config.preview === 'line') mark.style.height = `${size}px`;
+            else {
+                // Dots / rings grow with the preset but stay inside the 28px button.
+                const d = config.preview === 'ring'
+                    ? Math.round(6 + 14 * index / steps)
+                    : Math.min(18, size + 1);
+                mark.style.width = mark.style.height = `${d}px`;
+            }
+            btn.appendChild(mark);
+            btn.addEventListener('click', () => {
+                this._storeSetting(config.key, size);
+                this._syncToolSize();
+            });
+            return btn;
+        }));
+    }
+
+    _syncToolSize() {
+        const config = this._toolSizeConfig;
+        if (!config) return;
+        const value = this._setting(config.key);
+        if (this._toolSizeRange && Number(this._toolSizeRange.value) !== value) this._toolSizeRange.value = value;
+        if (this._toolSizeVal && this._toolSizeVal.textContent !== String(value)) this._toolSizeVal.textContent = String(value);
+        this._toolSizePresets?.querySelectorAll('.size-preset').forEach(btn => {
+            const active = Number(btn.dataset.size) === value;
+            btn.classList.toggle('active', active);
+            btn.setAttribute('aria-pressed', String(active));
+        });
+    }
+
+    _syncToolOpacity() {
+        const percent = Math.round(this._setting('defaultPenOpacity') * 100);
+        if (this._toolOpacityRange && Number(this._toolOpacityRange.value) !== percent) this._toolOpacityRange.value = percent;
+        if (this._toolOpacityVal) this._toolOpacityVal.textContent = `${percent}%`;
     }
 
     /** Show / clear the valid-range helper text for a numeric field. */
@@ -122,6 +250,9 @@ export class PropertyPanel {
             s.classList.toggle('selected', s.dataset.color === activeColor);
             s.setAttribute('aria-pressed', String(s.dataset.color === activeColor));
         });
+        // Size previews and the brush cursor use the colour the next stroke will get.
+        this._toolSizePresets?.style.setProperty('--preset-color', this.app.currentColor || '');
+        this.app.brushCursor?.refresh();
     }
 
     _bindSelectionActions() {
@@ -682,12 +813,14 @@ export class PropertyPanel {
             // colour of the next shape can be chosen before drawing. Select / pan hide the panel.
             const tool = this.app.toolbar?.currentTool;
             const drawing = Boolean(tool) && !PropertyPanel.NON_DRAWING_TOOLS.includes(tool);
-            this._setColorOnly(drawing);
+            this._setColorOnly(drawing, tool);
             this._panel.classList.toggle('visible', drawing);
             if (drawing) this._updateColorSelection(this.app.currentColor);
+            this.app.brushCursor?.refresh();
             return;
         }
         this._setColorOnly(false);
+        this.app.brushCursor?.refresh();
         this._panel.classList.add('visible');
 
         const el = selected[0];
@@ -704,6 +837,9 @@ export class PropertyPanel {
         setVal('prop-rot', Math.round((el.rotation * 180) / Math.PI));
         setVal('prop-opacity', Math.round(el.opacity * 100));
         setVal('prop-saturation', Math.round(el.saturation * 100));
+        // Pen strokes go up to the pen tool's maximum size; other elements keep the 1–10 range.
+        const strokeInput = document.getElementById('prop-stroke-width');
+        if (strokeInput) strokeInput.max = selected.some(item => item.type === 'pen') ? 40 : 10;
         setVal('prop-stroke-width', el.strokeWidth);
 
         // Update display spans

@@ -4,6 +4,9 @@ const MAX_IMPORTED_PEN_POINTS = 100_000;
 const MAX_WORLD_COORDINATE = 100_000_000;
 const MAX_ELEMENT_DIMENSION = 10_000_000;
 const MAX_TEXT_BASE_DIMENSION = 1_000_000_000;
+// ≈ 5 MB of decoded image data (kept in sync with ImageElement).
+const MAX_IMPORTED_IMAGE_DATA_URL_LENGTH = 7_000_000;
+const IMAGE_DATA_URL_PATTERN = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]*={0,2}$/;
 
 function isSafeDisplayValue(value) {
     return value === null || typeof value === 'boolean' ||
@@ -120,6 +123,7 @@ export function validateWhiteboardElement(ed) {
     } else if (ed.type === 'pen') {
         if (!Array.isArray(ed.points) || ed.points.length > MAX_IMPORTED_PEN_POINTS || ed.points.some(point =>
             !point || !Number.isFinite(point.x) || !Number.isFinite(point.y) ||
+            (point.p !== undefined && (!Number.isFinite(point.p) || point.p < 0 || point.p > 1)) ||
             Math.abs(point.x) > MAX_WORLD_COORDINATE || Math.abs(point.y) > MAX_WORLD_COORDINATE)) {
             throw new TypeError('畫筆資料無效或點數超過上限。');
         }
@@ -201,7 +205,16 @@ export function validateWhiteboardElement(ed) {
     } else if (ed.type === 'mermaid' && ed.svgString !== undefined &&
         (typeof ed.svgString !== 'string' || ed.svgString.length > MAX_IMPORTED_SVG_LENGTH)) {
         throw new TypeError('Mermaid SVG 資料無效或超過上限。');
-    } else if (!['rectangle', 'circle', 'ellipse', 'line', 'arrow', 'matrix', 'queue', 'stack', 'pen', 'graph', 'tree', 'text', 'markdown', 'mermaid'].includes(ed.type)) {
+    } else if (ed.type === 'image') {
+        // Inline raster data URLs only: never a remote URL, SVG or script-capable type.
+        if (typeof ed.src !== 'string' || ed.src.length > MAX_IMPORTED_IMAGE_DATA_URL_LENGTH ||
+            !IMAGE_DATA_URL_PATTERN.test(ed.src) ||
+            ['naturalWidth', 'naturalHeight'].some(field => ed[field] !== undefined &&
+                (!Number.isFinite(ed[field]) || ed[field] < 0 || ed[field] > 100000)) ||
+            (ed.name !== undefined && (typeof ed.name !== 'string' || ed.name.length > 256))) {
+            throw new TypeError('圖片資料無效、格式不支援或超過 5 MB。');
+        }
+    } else if (!['rectangle', 'circle', 'ellipse', 'line', 'arrow', 'matrix', 'queue', 'stack', 'pen', 'graph', 'tree', 'text', 'markdown', 'mermaid', 'image'].includes(ed.type)) {
         throw new TypeError(`不支援的白板物件類型：${ed.type}`);
     }
     return true;

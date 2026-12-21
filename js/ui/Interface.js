@@ -3,24 +3,29 @@ import { bindModal } from './Modal.js';
 /** Real shortcuts (see Toolbar.js and app.js _bindKeyboard). "Mod" = Ctrl on Windows/Linux, ⌘ on macOS. */
 const SHORTCUT_GROUPS = [
     { title: '工具', items: [
-        ['選取', ['V']], ['平移（按住 Space 暫時平移）', ['H']], ['矩形', ['R']], ['圓形', ['C']],
-        ['線段', ['L']], ['箭頭', ['A']], ['文字', ['T']], ['Markdown', ['M']], ['畫筆', ['P']]
+        ['選取', ['V']], ['平移', ['H']], ['矩形', ['R']], ['圓形', ['C']],
+        ['線段', ['L']], ['箭頭', ['A']], ['文字', ['T']], ['Markdown', ['M']], ['畫筆', ['P']], ['橡皮擦', ['E']], ['直線筆畫（畫筆時）', ['Shift']],
+        ['鎖定工具（畫完不回到選取）', ['Q']]
+    ] },
+    { title: '競程資料結構', items: [
+        ['矩陣', ['1']], ['堆疊', ['2']], ['佇列', ['3']], ['樹', ['4']], ['圖論', ['5']]
     ] },
     { title: '編輯', items: [
-        ['復原', ['Mod', 'Z']], ['取消復原', ['Mod', 'Shift', 'Z']], ['取消復原（替代）', ['Mod', 'Y']],
+        ['復原', ['Mod', 'Z']], ['取消復原', ['Mod', 'Shift', 'Z']],
         ['複製／剪下／貼上物件', ['Mod', 'C / X / V']], ['建立副本', ['Mod', 'D']], ['全選', ['Mod', 'A']],
-        ['刪除選取', ['Delete']], ['取消目前操作並回到選取', ['Esc']]
+        ['微調位置（Shift 移動 10）', ['方向鍵']], ['刪除選取', ['Delete']], ['取消目前操作並回到選取', ['Esc']]
     ] },
-    { title: '檢視與檔案', items: [
-        ['放大／縮小', ['Mod', '= / -']], ['顯示全部', ['Shift', '1']], ['顯示選取物件', ['Shift', '2']],
-        ['匯出 JSON', ['Mod', 'S']], ['顯示此說明', ['?']]
+    { title: '檢視', items: [
+        ['捲動畫布', ['滾輪 / 觸控板']], ['縮放', ['Mod', '滾輪 / 雙指縮放']], ['暫時平移', ['Space', '拖曳']],
+        ['放大／縮小', ['Mod', '= / -']], ['縮放 100%', ['Mod', '0']],
+        ['顯示全部', ['Shift', '1']], ['顯示選取物件', ['Shift', '2']]
     ] },
     { title: '矩陣儲存格', items: [
         ['移動選取格', ['方向鍵 / Tab']], ['擴大選取範圍', ['Shift', '方向鍵']], ['編輯儲存格', ['Enter / F2']],
         ['複製／剪下／貼上格子', ['Mod', 'C / X / V']]
     ] },
-    { title: '對話框', items: [
-        ['確認', ['Mod', 'Enter']], ['取消', ['Esc']]
+    { title: '檔案與對話框', items: [
+        ['匯出 JSON', ['Mod', 'S']], ['對話框確認', ['Mod', 'Enter']], ['對話框取消', ['Esc']], ['顯示此說明', ['?']]
     ] }
 ];
 
@@ -36,6 +41,13 @@ function buildShortcutsDialog() {
     title.textContent = '快捷鍵';
     dialog.setAttribute('aria-labelledby', title.id);
     dialog.appendChild(title);
+    const hint = document.createElement('p');
+    hint.className = 'shortcuts-hint';
+    hint.textContent = '雙擊物件可編輯內容；右鍵拖曳空白處可暫時平移。';
+    dialog.appendChild(hint);
+    const columns = document.createElement('div');
+    columns.className = 'shortcuts-columns';
+    dialog.appendChild(columns);
 
     for (const group of SHORTCUT_GROUPS) {
         const section = document.createElement('section');
@@ -59,7 +71,7 @@ function buildShortcutsDialog() {
             list.append(dt, dd);
         }
         section.append(heading, list);
-        dialog.appendChild(section);
+        columns.appendChild(section);
     }
 
     const actions = document.createElement('div');

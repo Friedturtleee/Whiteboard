@@ -1,11 +1,21 @@
 /**
- * Force-directed layout for graphs.
+ * Graph layout entry point.
  *
- * The layout grows its working area with the node count, starts nodes on a
- * deterministic grid, and runs a final collision pass. This keeps the usual
- * spring layout while preventing dense inputs from collapsing into the canvas
- * boundaries or leaving nodes on top of each other.
+ * layout(nodes, edges, options) mutates node.x / node.y and returns the
+ * {width, height} content area (never smaller than options.width/height).
+ *
+ *  - iterations > 0 (a fresh build): structure-aware layout from
+ *    GraphAutoLayout.js — trees, paths, cycles, DAGs, dense bipartite and
+ *    small dense graphs get dedicated drawings, everything else stress
+ *    majorization; components are packed side by side. A shared polish pass
+ *    then enforces node clearance and visible edge lengths. Deterministic.
+ *    Pass `directed: true` so DAGs / arborescences are drawn top-down, and
+ *    `algorithm: 'force'` to get the legacy spring simulation instead.
+ *  - iterations = 0 or preservePositions (resize, JSON restore): positions
+ *    are kept and only repaired (collisions, node-on-edge, bounds).
  */
+import { computeAutoLayout } from './GraphAutoLayout.js';
+
 const topologyCache = new WeakMap();
 // Node-vs-edge clearance checks cost O(nodes * edges). Above this budget the
 // check is intentionally skipped (reported as "no conflict"): dense graphs
@@ -120,11 +130,10 @@ function getGraphTopology(nodes, nodesArr, edges) {
         const firstIndex = nodeIndex.get(first);
         const secondIndex = nodeIndex.get(second);
         if (firstIndex === undefined || secondIndex === undefined) continue;
-        const source = String(edge.u);
-        const target = String(edge.v);
-        const lowId = source <= target ? source : target;
-        const highId = source <= target ? target : source;
-        const key = `${lowId.length}:${lowId}${highId.length}:${highId}`;
+        // Numeric pair key on node indices (cheap on 100k-edge inputs).
+        const low = Math.min(firstIndex, secondIndex);
+        const high = Math.max(firstIndex, secondIndex);
+        const key = low * nodesArr.length + high;
         if (seenPairs.has(key)) continue;
         seenPairs.add(key);
         attractionFirstIndexes.push(firstIndex);
@@ -215,6 +224,16 @@ export class GraphLayout {
                 ? Math.max(0, Math.floor(Number(options.iterations)))
                 : 80;
         const iterations = Math.min(requestedIterations, budgetedIterations);
+
+        if (iterations > 0 && !options.preservePositions && options.algorithm !== 'force') {
+            return GraphLayout._structuredLayout(nodes, nodesArr, edges, topology, {
+                nodeRadius, minDistance, avoidNodeEdges,
+                width: requestedWidth, height: requestedHeight,
+                aspectRatio: Number.isFinite(options.aspectRatio) && options.aspectRatio > 0
+                    ? options.aspectRatio : requestedWidth / requestedHeight,
+                directed: options.directed === true
+            });
+        }
 
         const grid = GraphLayout._makeInitialGrid(nodesArr.length, width, height, minDistance);
         for (let gridIndex = 0; gridIndex < nodesArr.length; gridIndex++) {
@@ -359,6 +378,118 @@ export class GraphLayout {
         return GraphLayout._normalizeAndMeasure(nodesArr, margin, width, height);
     }
 
+    /**
+     * Structure-aware initial layout (trees, paths, cycles, DAGs, bipartite,
+     * stress for general graphs; components packed side by side), followed
+     * by the shared collision / node-edge clearance polish.
+     */
+    static _structuredLayout(nodes, nodesArr, edges, topology, opts) {
+        const { nodeRadius, minDistance, avoidNodeEdges, width, height } = opts;
+        const { attractionFirstIndexes, attractionSecondIndexes, degrees } = topology;
+        const count = nodesArr.length;
+        let maxLabel = 0;
+        for (const edge of edges) {
+            if (edge.w != null && edge.w !== '') {
+                maxLabel = Math.max(maxLabel, Math.min(12, String(edge.w).length));
+            }
+        }
+        const baseLength = Math.max(minDistance * 1.75, nodeRadius * 2 + 44);
+        const edgeLength = maxLabel
+            ? Math.max(baseLength, nodeRadius * 2 + maxLabel * 7 + 30)
+            : baseLength;
+        const siblingSpacing = Math.max(minDistance + 16, edgeLength * 0.76,
+            maxLabel ? 2 * (maxLabel * 7 + 16) : 0);
+
+        let arcs = null;
+        const indexOf = new Map();
+        topology.nodeKeys.forEach((id, index) => indexOf.set(id, index));
+        for (const edge of edges) {
+            if (!(edge.directed || opts.directed) || edge.u === edge.v) continue;
+            const from = indexOf.get(edge.u), to = indexOf.get(edge.v);
+            if (from === undefined || to === undefined) continue;
+            (arcs ||= []).push([from, to]);
+        }
+        const { xs, ys } = computeAutoLayout(count, attractionFirstIndexes, attractionSecondIndexes, {
+            edgeLength, minDistance, siblingSpacing, aspectRatio: opts.aspectRatio, arcs
+        });
+        for (let index = 0; index < count; index++) {
+            const node = nodesArr[index];
+            node.x = xs[index];
+            node.y = ys[index];
+        }
+
+        // Polish: structured layouts rarely need it, but stress layouts of
+        // dense graphs and big leaf fans can leave a few close pairs.
+        const margin = nodeRadius + 4;
+        GraphLayout._resolveOverlaps(nodesArr, minDistance, degrees);
+        // Dense neighborhoods can squeeze adjacent nodes until their edge is
+        // hidden between the circles; keep every edge visibly long.
+        GraphLayout._enforceEdgeLength(nodesArr, attractionFirstIndexes, attractionSecondIndexes,
+            Math.max(minDistance + 14, nodeRadius * 2 + 26), degrees, minDistance);
+        const edgeChecks = count * attractionFirstIndexes.length;
+        if (avoidNodeEdges && edgeChecks <= 40_000 && GraphLayout._hasNodeEdgeOverlaps(
+            nodesArr, attractionFirstIndexes, attractionSecondIndexes, nodeRadius
+        )) {
+            GraphLayout._resolveNodeAndEdgeOverlaps(
+                nodesArr, attractionFirstIndexes, attractionSecondIndexes,
+                nodeRadius, minDistance, degrees, Math.min(120, Math.max(24, count))
+            );
+            GraphLayout._resolveOverlaps(nodesArr, minDistance, degrees, 200);
+            GraphLayout._enforceEdgeLength(nodesArr, attractionFirstIndexes, attractionSecondIndexes,
+                Math.max(minDistance + 14, nodeRadius * 2 + 26), degrees, minDistance);
+            // Small graphs only: the clearance-safe polygon grows quickly
+            // with n and would blow larger drawings up.
+            if (count <= 12 && GraphLayout._hasNodeEdgeOverlaps(
+                nodesArr, attractionFirstIndexes, attractionSecondIndexes, nodeRadius
+            )) {
+                // A convex polygon keeps every chord clear of the other nodes.
+                const angle = 2 * Math.PI / count;
+                const radius = Math.max(
+                    (nodeRadius + 15) / (1 - Math.cos(angle)),
+                    minDistance / (2 * Math.sin(angle / 2)),
+                    edgeLength / (2 * Math.sin(angle / 2))
+                );
+                for (let index = 0; index < count; index++) {
+                    const phase = index * angle - Math.PI / 2;
+                    nodesArr[index].x = Math.cos(phase) * radius;
+                    nodesArr[index].y = Math.sin(phase) * radius;
+                }
+            }
+        }
+        if (GraphLayout._hasOverlaps(nodesArr, minDistance)) {
+            GraphLayout._resolveOverlaps(nodesArr, minDistance, degrees,
+                Math.min(1000, Math.max(160, count * 2)));
+        }
+        return GraphLayout._normalizeAndMeasure(nodesArr, margin, width, height);
+    }
+
+    /** Push apart adjacent nodes closer than `minLength`, then re-separate circles. */
+    static _enforceEdgeLength(nodes, firstIndexes, secondIndexes, minLength, degrees, minDistance) {
+        if (!firstIndexes.length || nodes.length * firstIndexes.length > 4_000_000) return;
+        for (let pass = 0; pass < 10; pass++) {
+            let moved = false;
+            for (let edge = 0; edge < firstIndexes.length; edge++) {
+                const a = nodes[firstIndexes[edge]], b = nodes[secondIndexes[edge]];
+                let dx = b.x - a.x, dy = b.y - a.y;
+                let length = Math.hypot(dx, dy);
+                if (length >= minLength - 0.5) continue;
+                if (length < 1e-6) {
+                    [dx, dy] = GraphLayout._stableDirection(firstIndexes[edge], secondIndexes[edge], 1);
+                    length = 1;
+                }
+                const mobilityA = 1 / (1 + degrees[firstIndexes[edge]]);
+                const mobilityB = 1 / (1 + degrees[secondIndexes[edge]]);
+                const push = (minLength - length) / (mobilityA + mobilityB);
+                a.x -= dx / length * push * mobilityA; a.y -= dy / length * push * mobilityA;
+                b.x += dx / length * push * mobilityB; b.y += dy / length * push * mobilityB;
+                moved = true;
+            }
+            if (!moved) break;
+            GraphLayout._resolveOverlaps(nodes, minDistance, degrees, 6);
+        }
+        GraphLayout._resolveOverlaps(nodes, minDistance, degrees);
+    }
+
     static _fitArea(count, width, height, minDistance, requestedAspectRatio) {
         // Keep the grid shape tied to the requested outer frame. Recomputing
         // the ratio from the expanded content area feeds the grid's rounded
@@ -404,6 +535,7 @@ export class GraphLayout {
      * each pass keeps each node's candidate set local while nodes are moved.
      */
     static _resolveOverlaps(nodes, minDistance, degrees = null, requestedPasses = null) {
+        const count = nodes.length;
         const minDistanceSquared = minDistance * minDistance;
         const cellSize = minDistance;
         // Large force simulations can leave a few hundred close pairs behind.
@@ -412,52 +544,48 @@ export class GraphLayout {
         // with graph size, with a cap to keep dense inputs responsive.
         const passes = Number.isFinite(requestedPasses)
             ? Math.max(0, Math.floor(requestedPasses))
-            : Math.min(1000, Math.max(40, nodes.length * 2));
-        const cellXs = new Int32Array(nodes.length);
-        const cellYs = new Int32Array(nodes.length);
-        const mobilities = new Float64Array(nodes.length);
-        for (let index = 0; index < nodes.length; index++) {
+            : Math.min(1000, Math.max(40, count * 2));
+        const cellXs = new Int32Array(count);
+        const cellYs = new Int32Array(count);
+        const mobilities = new Float64Array(count);
+        for (let index = 0; index < count; index++) {
             mobilities[index] = degrees ? 1 / (1 + degrees[index]) : 1;
         }
+        // Allocation-free spatial hash: a bucket head per hashed cell plus a
+        // per-node "next" link. Lists are built in ascending index order and
+        // filtered by exact cell, so hash collisions never pair far nodes.
+        let tableSize = 16;
+        while (tableSize < count * 2) tableSize <<= 1;
+        const mask = tableSize - 1;
+        const heads = new Int32Array(tableSize);
+        const links = new Int32Array(count);
+        const hashCell = (x, y) => (Math.imul(x, 73856093) ^ Math.imul(y, 19349663)) & mask;
 
         for (let pass = 0; pass < passes; pass++) {
-            const buckets = new Map();
-            for (let index = 0; index < nodes.length; index++) {
+            heads.fill(-1);
+            for (let index = count - 1; index >= 0; index--) {
                 const node = nodes[index];
                 const cellX = Math.floor(node.x / cellSize);
                 const cellY = Math.floor(node.y / cellSize);
                 cellXs[index] = cellX;
                 cellYs[index] = cellY;
-                let row = buckets.get(cellX);
-                if (!row) {
-                    row = new Map();
-                    buckets.set(cellX, row);
-                }
-                let bucket = row.get(cellY);
-                if (!bucket) {
-                    bucket = [];
-                    row.set(cellY, bucket);
-                }
-                bucket.push(index);
+                const bucket = hashCell(cellX, cellY);
+                links[index] = heads[bucket];
+                heads[bucket] = index;
             }
 
             let resolvedAny = false;
-            for (let firstIndex = 0; firstIndex < nodes.length; firstIndex++) {
+            for (let firstIndex = 0; firstIndex < count; firstIndex++) {
                 const first = nodes[firstIndex];
                 const cellX = cellXs[firstIndex];
                 const cellY = cellYs[firstIndex];
-                const leftRow = buckets.get(cellX - 1);
-                const centerRow = buckets.get(cellX);
-                const rightRow = buckets.get(cellX + 1);
                 for (let offsetY = -1; offsetY <= 1; offsetY++) {
                     for (let offsetX = -1; offsetX <= 1; offsetX++) {
-                        const row = offsetX === -1
-                            ? leftRow
-                            : offsetX === 0 ? centerRow : rightRow;
-                        const neighbors = row?.get(cellY + offsetY);
-                        if (!neighbors) continue;
-                        for (const secondIndex of neighbors) {
-                            if (secondIndex <= firstIndex) continue;
+                        const targetX = cellX + offsetX, targetY = cellY + offsetY;
+                        for (let secondIndex = heads[hashCell(targetX, targetY)]; secondIndex >= 0;
+                            secondIndex = links[secondIndex]) {
+                            if (secondIndex <= firstIndex ||
+                                cellXs[secondIndex] !== targetX || cellYs[secondIndex] !== targetY) continue;
                             const second = nodes[secondIndex];
                             let dx = second.x - first.x;
                             let dy = second.y - first.y;

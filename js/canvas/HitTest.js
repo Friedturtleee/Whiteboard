@@ -51,7 +51,7 @@ export class HitTest {
         if (!el || el.hidden || el.locked) return null;
         // ── Line / Arrow: only two endpoint handles ──────────────────────────
         if (el.shapeType === 'line' || el.shapeType === 'arrow') {
-            const tol = 8 / camera.zoom;
+            const tol = 11 / camera.zoom;   // generous grab area around the 5.5px endpoint dots
             const p1 = el.getEndpointWorld?.(0) ?? el.toWorldPoint(el.x, el.y);
             const p2 = el.getEndpointWorld?.(1) ?? el.toWorldPoint(el.x + el.width, el.y + el.height);
             if (Math.hypot(wx - p1.x, wy - p1.y) < tol)
@@ -63,7 +63,7 @@ export class HitTest {
 
         const bounds = el.getBounds();
         if (!bounds) return null;
-        const tol = 6 / camera.zoom;
+        const tol = 9 / camera.zoom;    // drawn handles are 10px; grab area is 18px
 
         const point = el.toLocalPoint(wx, wy);
         const lx = point.x, ly = point.y;
@@ -71,7 +71,7 @@ export class HitTest {
         // Rotation handle
         const rcx = bounds.x + bounds.w / 2;
         const rcy = bounds.y - 25 / camera.zoom;
-        if (Math.hypot(lx - rcx, ly - rcy) < tol) {
+        if (Math.hypot(lx - rcx, ly - rcy) < tol + 2 / camera.zoom) {
             return { type: 'rotate', index: -1, cursor: 'crosshair' };
         }
 

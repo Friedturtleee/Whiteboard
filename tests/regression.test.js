@@ -23,7 +23,7 @@ import { ShapeElement } from '../js/elements/ShapeElement.js';
 import { GraphElement } from '../js/graph/GraphElement.js';
 import { GraphParser } from '../js/graph/GraphParser.js';
 import { GraphLayout } from '../js/graph/GraphLayout.js';
-import { GraphRenderer } from '../js/graph/GraphRenderer.js';
+import { GraphRenderer, EDGE_LABEL_FONT } from '../js/graph/GraphRenderer.js';
 import { TreeElement } from '../js/tree/TreeElement.js';
 import { TreeLayout } from '../js/tree/TreeLayout.js';
 import { TreeParser } from '../js/tree/TreeParser.js';
@@ -148,7 +148,7 @@ test('English is the default UI language and Traditional Chinese is selectable',
 });
 
 test('translation dictionary has no conflicting reverse labels', () => {
-    const source = readFileSync(new URL('../js/ui/I18n.js', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../js/ui/I18n.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');  // Windows checkouts use CRLF
     const dictionary = source.match(/const translationLines = String\.raw`([\s\S]*?)`\.trim\(\)\.split\("\\n"\);/);
     assert.ok(dictionary, 'translation dictionary must remain available for both-language switching');
 
@@ -768,14 +768,16 @@ test('weighted star trees leave enough room between long sibling edge labels', (
 test('weighted parallel graph lanes stay attached and are selectable at their labels', () => {
     const paths = [], labels = [];
     let path;
+    // Edges are batched into one path: each moveTo starts an edge subpath.
+    let subpaths = [];
     const ctx = {
-        beginPath() { path = []; }, moveTo(x, y) { path.push([x, y]); },
+        beginPath() { subpaths = []; }, moveTo(x, y) { path = [[x, y]]; subpaths.push(path); },
         lineTo(x, y) { path.push([x, y]); },
         quadraticCurveTo(cx, cy, x, y) { path.push([cx, cy], [x, y]); },
-        stroke() { if (path.length === 2 || path.length === 3) paths.push(path); },
+        stroke() { for (const p of subpaths) if (p.length === 2 || p.length === 3) paths.push(p); },
         arc() {}, fill() {}, fillRect() {}, strokeRect() {}, save() {}, restore() {},
         measureText() { return { width: 8 }; },
-        fillText(text, x, y) { if (this.font === '10px Consolas, monospace') labels.push({ text, x, y }); }
+        fillText(text, x, y) { if (this.font === EDGE_LABEL_FONT) labels.push({ text, x, y }); }
     };
     const nodes = new Map([['1', { x: 0, y: 0 }], ['2', { x: 200, y: 0 }]]);
     const edges = Array.from({ length: 15 }, (_, index) => ({ u: '1', v: '2', w: String(index + 1) }));
@@ -812,7 +814,7 @@ test('parallel edges in opposite directions have separated selectable label lane
         arc() {}, fill() {}, fillRect() {}, strokeRect() {}, save() {}, restore() {},
         measureText() { return { width: 8 }; },
         fillText(text, x, y) {
-            if (this.font === '10px Consolas, monospace') labels.push({ text, x, y });
+            if (this.font === EDGE_LABEL_FONT) labels.push({ text, x, y });
         }
     };
     const nodes = new Map([['1', { x: 0, y: 0 }], ['2', { x: 200, y: 0 }]]);
@@ -1798,8 +1800,9 @@ test('parallel undirected graph edges render on distinct lanes', () => {
     const paths = [];
     let path = null;
     const ctx = {
-        beginPath() { path = []; paths.push(path); },
-        moveTo(x, y) { path.push([x, y]); },
+        // Edges are batched into one path: each moveTo starts an edge subpath.
+        beginPath() {}, save() {}, restore() {}, closePath() {},
+        moveTo(x, y) { path = [[x, y]]; paths.push(path); },
         lineTo(x, y) { path.push([x, y]); },
         quadraticCurveTo(cx, cy, x, y) { path.push([cx, cy], [x, y]); },
         arc() {}, stroke() {}, fill() {}, fillRect() {}, strokeRect() {}, fillText() {},
@@ -1826,10 +1829,12 @@ test('parallel undirected graph edges render on distinct lanes', () => {
         { u: '1', v: '1', directed: false }
     ];
     const loopNodes = new Map([['1', { id: '1', x: 0, y: 0, label: '1' }]]);
-    assert.equal(GraphRenderer.hitTestEdge(loopNodes, loopEdges, 0, -25, {
+    // Multiple loops fan out around the free direction (up): first loop
+    // leans left, second leans right.
+    assert.equal(GraphRenderer.hitTestEdge(loopNodes, loopEdges, -10, -22, {
         nodeRadius: 10
     }), loopEdges[0]);
-    assert.equal(GraphRenderer.hitTestEdge(loopNodes, loopEdges, 0, -41, {
+    assert.equal(GraphRenderer.hitTestEdge(loopNodes, loopEdges, 10, -22, {
         nodeRadius: 10
     }), loopEdges[1]);
 });
@@ -1940,8 +1945,9 @@ test('reciprocal directed graph edges keep their offset lanes and hit tests', ()
     const paths = [];
     let path = null;
     const ctx = {
-        beginPath() { path = []; paths.push(path); },
-        moveTo(x, y) { path.push([x, y]); },
+        // Edges are batched into one path: each moveTo starts an edge subpath.
+        beginPath() {}, save() {}, restore() {}, closePath() {},
+        moveTo(x, y) { path = [[x, y]]; paths.push(path); },
         lineTo(x, y) { path.push([x, y]); },
         quadraticCurveTo(cx, cy, x, y) { path.push([cx, cy], [x, y]); },
         arc() {}, stroke() {}, fill() {}, fillRect() {}, strokeRect() {}, fillText() {},

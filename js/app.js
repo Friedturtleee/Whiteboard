@@ -1,6 +1,8 @@
 /**
  * app.js — Main application entry point.
- * Initialises all subsystems, wires up events, drives the whiteboard.
+ * Initialises all subsystems and owns pointer / keyboard dispatch. Feature areas live in
+ * js/app/*.js (camera, dialogs, inline editors, matrix cells, settings, autosave) and are
+ * installed onto App.prototype; canvas tools live in js/tools/ (ToolRegistry).
  */
 
 // ── Canvas & Rendering ─────────────────────────────────
@@ -8,7 +10,7 @@ import { Camera } from './canvas/Camera.js';
 import { Grid } from './canvas/Grid.js';
 import { Renderer } from './canvas/Renderer.js';
 import { HitTest } from './canvas/HitTest.js';
-import { layoutCanvasCellText, clearCanvasTextCaches, getNodeTextBounds } from './core/CanvasTextFit.js';
+import { clearCanvasTextCaches } from './core/CanvasTextFit.js';
 
 // ── Core ────────────────────────────────────────────────
 import { SelectionManager } from './core/SelectionManager.js';
@@ -16,19 +18,18 @@ import { LayerManager } from './core/LayerManager.js';
 import { Transform } from './core/Transform.js';
 import { History } from './core/History.js';
 import { Serializer } from './core/Serializer.js?v=2';
-import { formatDataToken, splitDataTokens } from './core/DataTokens.js?v=2';
-import { MATRIX_CLIPBOARD_TYPE, encodeMatrixClipboard, planMatrixPaste } from './core/MatrixClipboard.js';
+
 import { AutosaveStore } from './core/AutosaveStore.js';
 
 // ── Elements ────────────────────────────────────────────
 import { ShapeElement } from './elements/ShapeElement.js';
-import { TextElement } from './elements/TextElement.js';
+
 import { MatrixElement } from './elements/MatrixElement.js?v=5';
 import { StackElement } from './elements/StackElement.js';
 import { QueueElement } from './elements/QueueElement.js';
-import { PenElement } from './elements/PenElement.js';
-import { MermaidElement } from './elements/MermaidElement.js';
-import { MarkdownElement } from './elements/MarkdownElement.js';
+
+import { createToolRegistry } from './tools/index.js';
+
 import { TreeElement } from './tree/TreeElement.js?v=2';
 import { GraphElement } from './graph/GraphElement.js';
 
@@ -38,52 +39,14 @@ import { PropertyPanel } from './ui/PropertyPanel.js';
 import { LayerPanel } from './ui/LayerPanel.js';
 import { TextInputDialog } from './ui/TextInputDialog.js';
 import { initInterface } from './ui/Interface.js';
+import { BrushCursor } from './ui/BrushCursor.js';
 import { bindModal } from './ui/Modal.js';
 import { CloudBoards } from './network/CloudBoards.js?v=2';
 import { i18n } from './ui/I18n.js';
+import { installImport } from './import/index.js';
 
-// ── Tunables ────────────────────────────────────────────
-const AUTOSAVE_DELAY_MS = 1200;            // debounce before writing the local snapshot
-const CAMERA_CLOUD_SYNC_DELAY_MS = 1500;   // trailing cloud notification for camera-only changes
-const CREATE_DRAG_THRESHOLD_PX = 8;        // pointer travel that turns a click into a sized drag
-const RUBBER_BAND_CLICK_THRESHOLD_PX = 4;  // below this a rubber band is just a click
-const DEFAULT_ZOOM = 1.5;                  // camera zoom displayed as "100%"
-const PASTE_OFFSET = 20;                   // world-unit offset for paste / duplicate
-const TOAST_DURATION_MS = 2000;
-const TOAST_ERROR_MIN_DURATION_MS = 6000;
-const DOUBLE_CLICK_CLEANUP_MS = 600;       // creations this recent belong to the double click
-const WHEEL_ZOOM_K = 0.01;                 // exp(-delta * k) zoom factor (ctrl+wheel / pinch)
-const WHEEL_ZOOM_MAX_DELTA_PX = 25;        // clamp one wheel event so a mouse notch is ~22%
-const WHEEL_LINE_PX = 16;
-const WHEEL_PAGE_PX = 200;
-
-// Element type name -> constructor (used by paste and duplicate).
-const ELEMENT_TYPE_MAP = {
-    rectangle: ShapeElement, circle: ShapeElement, ellipse: ShapeElement,
-    line: ShapeElement, arrow: ShapeElement,
-    text: TextElement, matrix: MatrixElement, stack: StackElement,
-    queue: QueueElement, mermaid: MermaidElement,
-    pen: PenElement, tree: TreeElement, graph: GraphElement,
-    markdown: MarkdownElement
-};
-
-const isEmptyDataStructureInput = value => {
-    const text = String(value ?? '');
-    return !text.includes('\u3000') && text.trim() === '';
-};
-const MAX_DATA_STRUCTURE_INPUT_LENGTH = 1_000_000;
-
-function inlineDataInputLength(element, index, value) {
-    if (element.type === 'matrix') {
-        const data = element.data.map((row, rowIndex) => rowIndex === index.row
-            ? row.map((item, colIndex) => colIndex === index.col ? value : item)
-            : row);
-        return element.getTextFromData(data).length;
-    }
-    return element.items.map((item, itemIndex) => formatDataToken(
-        itemIndex === index ? value : item
-    )).join(' ').length;
-}
+import { CREATE_DRAG_THRESHOLD_PX, RUBBER_BAND_CLICK_THRESHOLD_PX, DRAG_START_THRESHOLD_PX, DEFAULT_ZOOM, PASTE_OFFSET, TOAST_DURATION_MS, TOAST_ERROR_MIN_DURATION_MS, DOUBLE_CLICK_CLEANUP_MS, NUDGE_MERGE_MS, ELEMENT_TYPE_MAP } from './app/constants.js';
+import { installAppModules } from './app/index.js';
 
 // ═════════════════════════════════════════════════════════
 // Application Singleton
@@ -107,9 +70,7 @@ export class App {
         this._markdownDialogConfirm = null;
         this._markdownDialogClose = null;
         this._pendingElementDialogElement = null;
-        this._isPenDrawing = false;    // freehand pen drawing
-        this._penElement   = null;     // pen element currently being drawn
-        this._penLastPoint = null;     // last recorded world point
+        this.tools = createToolRegistry();   // pluggable tools: pen, eraser, plugins (js/tools/)
         this._snapPreview = null;      // connection-port snap while dragging a line endpoint
         this._creatingTool = null;     // tool of the shape currently being drag-created
         this._tempRightClickTool = null; // tool to restore after a right-button pan / select
@@ -158,7 +119,9 @@ export class App {
             gridSpacing: 40,
             defaultPenSize: 2,
             defaultPenSmoothing: 3,
-            defaultStrokeWidth: 2
+            defaultStrokeWidth: 2,
+            defaultPenOpacity: 1,
+            defaultEraserSize: 16
         };
         this._loadSettings();
 
@@ -166,6 +129,7 @@ export class App {
         
         window.appInstance = this;
         this._bindMouse();
+        this.brushCursor = new BrushCursor(this);
         this._bindWheel();
         this._bindKeyboard();
         this._bindMatrixClipboard();
@@ -191,7 +155,6 @@ export class App {
         this._bindResize();
         this._bindSettings();
 
-
         // ── Start Render Loop ───────────────────────────
         this.renderer.start();
         this._updateZoomDisplay();
@@ -204,13 +167,12 @@ export class App {
         this.autosaveKey = 'cp_whiteboard_autosave_whiteboard';
         this._tryLoadAutosave();
         this.cloudBoards = new CloudBoards(this);
+        // Paste / drag & drop / "匯入" dialog / window.CPWhiteboard (js/import/).
+        installImport(this).catch(error => console.error('[import] setup failed', error));
 
         this._fetchGitHubVersion();
     }
 
-    // ═════════════════════════════════════════════════════
-    // Helpers
-    // ═════════════════════════════════════════════════════
     // ═════════════════════════════════════════════════════
     // GitHub Version Tracking
     // ═════════════════════════════════════════════════════
@@ -328,45 +290,6 @@ export class App {
     }
 
     // ═════════════════════════════════════════════════════
-    // Zoom Display
-    // ═════════════════════════════════════════════════════
-    _updateZoomDisplay() {
-        const el = document.getElementById('zoom-display');
-        // 150% 實際縮放展示為 100%
-        const percent = this.camera.zoom / DEFAULT_ZOOM * 100;
-        if (el) el.textContent = (percent < 1 ? percent.toPrecision(2) : Math.round(percent)) + '%';
-    }
-
-    _fitView(elements = this.elements) {
-        this._finishInlineEditing();
-        this._finishTextEditing();
-        const present = new Set(this.elements);
-        const bounds = elements.filter(el => !el.hidden && present.has(el)).map(el => el.getRotatedBounds());
-        if (!bounds.length) return false;
-        const minX = Math.min(...bounds.map(b => b.x)), minY = Math.min(...bounds.map(b => b.y));
-        const maxX = Math.max(...bounds.map(b => b.x + b.w)), maxY = Math.max(...bounds.map(b => b.y + b.h));
-        const viewport = this._getCanvasWorkArea();
-        const changed = this.camera.fitBounds({ x: minX, y: minY, w: maxX - minX, h: maxY - minY }, viewport);
-        if (changed) {
-            this._updateZoomDisplay(); this.renderer.markDirty(); this._autosave({ camera: true });
-        }
-        return changed;
-    }
-
-    _getCanvasWorkArea() {
-        const canvas = this.canvas.getBoundingClientRect();
-        const toolbar = document.getElementById('toolbar').getBoundingClientRect();
-        const panels = document.getElementById('right-panels').getBoundingClientRect();
-        const topbar = document.getElementById('top-bar').getBoundingClientRect();
-        const zoombar = document.getElementById('zoom-bar').getBoundingClientRect();
-        const left = Math.max(24, toolbar.right - canvas.left + 20);
-        const top = Math.max(24, topbar.bottom - canvas.top + 20);
-        const right = Math.min(canvas.width - 24, panels.left - canvas.left - 20);
-        const bottom = Math.min(canvas.height - 24, zoombar.top - canvas.top - 20);
-        return { x: left, y: top, width: Math.max(24, right - left), height: Math.max(24, bottom - top) };
-    }
-
-    // ═════════════════════════════════════════════════════
     // Top Bar Buttons
     // ═════════════════════════════════════════════════════
     _bindTopBar() {
@@ -376,29 +299,10 @@ export class App {
         $('btn-redo')?.addEventListener('click', () => { this.history.redo(); this._refreshUI(); });
         $('btn-fit-view')?.addEventListener('click', () => this._fitView());
 
-        $('btn-zoom-in')?.addEventListener('click', () => {
-            const cx = this.canvas.clientWidth / 2;
-            const cy = this.canvas.clientHeight / 2;
-            this.camera.zoomAt(1, cx, cy);
-            this._updateZoomDisplay();
-            this.renderer.markDirty();
-            this._autosave({ camera: true });
-        });
-        $('btn-zoom-out')?.addEventListener('click', () => {
-            const cx = this.canvas.clientWidth / 2;
-            const cy = this.canvas.clientHeight / 2;
-            this.camera.zoomAt(-1, cx, cy);
-            this._updateZoomDisplay();
-            this.renderer.markDirty();
-            this._autosave({ camera: true });
-        });
-        $('zoom-display')?.addEventListener('click', () => {
-            this._finishInlineEditing();
-            this.camera.zoomTo(DEFAULT_ZOOM, this.canvas.clientWidth / 2, this.canvas.clientHeight / 2);
-            this._updateZoomDisplay();
-            this.renderer.markDirty();
-            this._autosave({ camera: true });
-        });
+        $('btn-zoom-in')?.addEventListener('click', () => this._zoomStep(1));
+        $('btn-zoom-out')?.addEventListener('click', () => this._zoomStep(-1));
+        // Reset is a snap back (instant), unlike the stepped zoom buttons.
+        $('zoom-display')?.addEventListener('click', () => this._zoomStep(0, DEFAULT_ZOOM, { animate: false }));
 
         $('btn-export-json')?.addEventListener('click', () => Serializer.exportJSON(this));
         $('btn-export-png')?.addEventListener('click', () => Serializer.exportPNG(this));
@@ -536,6 +440,17 @@ export class App {
     // Mouse Events
     // ═════════════════════════════════════════════════════
     _bindMouse() {
+        // Grabbing the canvas stops a running zoom/fit animation where it is.
+        this.canvas.addEventListener('pointerdown', () => this._cancelCameraAnimation(), true);
+        // Runs before _onDoubleClick: a double-click whose first click just dropped a default-size
+        // shape (and returned to Select) removes that shape, then edits whatever is underneath.
+        this.canvas.addEventListener('dblclick', () => this._discardClickCreatedShape(), true);
+        // When this press opened the inline text editor (Text tool), the browser's default mousedown
+        // would focus the canvas, blur the editor and commit "Text" before the user can type.
+        this.canvas.addEventListener('mousedown', e => {
+            const overlay = document.getElementById('text-edit-overlay');
+            if (this._textEditing && overlay && document.activeElement === overlay) e.preventDefault();
+        });
         this.canvas.addEventListener('pointerdown', e => this._onPointerDown(e));
         this.canvas.addEventListener('pointermove', e => this._onPointerMove(e));
         this.canvas.addEventListener('pointerup',   e => this._onPointerUp(e));
@@ -610,6 +525,9 @@ export class App {
             return;
         }
 
+        // ── Pluggable tools (pen, eraser, plugins) ─
+        if (e.button !== 2 && this.tools.pointerDown(this, e, { x: wx, y: wy }, tool)) return;
+
         // ── Select tool ────────────────────────────
         if (tool === 'select') {
             this._handleSelectDown(wx, wy, e);
@@ -625,7 +543,7 @@ export class App {
         // ── Text tool ──────────────────────────────
         if (tool === 'text') {
             this._createTextAt(wx, wy);
-            this.toolbar.setTool('select');
+            this.toolbar.finishCreation();
             return;
         }
 
@@ -651,19 +569,6 @@ export class App {
             return;
         }
 
-        // ── Pen tool: freehand drawing ────────────────
-        if (tool === 'pen') {
-            const penEl = new PenElement(wx, wy);
-            this._applyInheritedColor(penEl);
-            penEl.strokeWidth = this.settings.defaultPenSize || 2;
-            penEl.addPoint(wx, wy);
-            this.elements.push(penEl);
-            this._isPenDrawing = true;
-            this._penElement   = penEl;
-            this._penLastPoint = { wx, wy };
-            this.renderer.markDirty();
-            return;
-        }
     }
 
     // ────────── Pointer Move ────────────────────────────
@@ -691,17 +596,8 @@ export class App {
             return;
         }
 
-        // ── Pen drawing ──────────────────────────────
-        if (this._isPenDrawing && this._penElement) {
-            const minDist = (this.settings.defaultPenSmoothing || 3) / this.camera.zoom;
-            const last = this._penLastPoint;
-            if (Math.hypot(wx - last.wx, wy - last.wy) >= minDist) {
-                this._penElement.addPoint(wx, wy);
-                this._penLastPoint = { wx, wy };
-                this.renderer.markDirty();
-            }
-            return;
-        }
+        // ── Pluggable tool gesture (pen, eraser…) ────
+        if (this.tools.pointerMove(this, e, { x: wx, y: wy })) return;
 
         // ── Creating shape ─────────────────────────
         if (this._isCreating && this._creatingElement) {
@@ -716,6 +612,13 @@ export class App {
             return;
         }
         if (this.transform.mode) {
+            // A click (or the first click of a double-click) with a little hand jitter must not
+            // nudge the object and leave a pointless "Move" in the undo history.
+            if (this.transform.mode === 'drag' && !this._dragStarted) {
+                const start = this._pointerDownScreen;
+                if (start && Math.hypot(sx - start.sx, sy - start.sy) < DRAG_START_THRESHOLD_PX) return;
+                this._dragStarted = true;
+            }
             this.transform.update(wx, wy, e.shiftKey);
             // Compute snap preview for endpoint drag
             if (this.transform.mode === 'endpoint') {
@@ -796,27 +699,8 @@ export class App {
             return;
         }
 
-        // ── Finish pen drawing ─────────────────────
-        if (this._isPenDrawing && this._penElement) {
-            const el = this._penElement;
-            el.addPoint(wx, wy); // capture final position
-            if (el.points.length >= 2) {
-                if (el.optimize) el.optimize(2 / this.camera.zoom);
-                this.layerManager._reindex();
-                this._pushCreation(el);
-                // A finished stroke is not selected: no handles/box get in the way of the next stroke.
-                this.selectionManager.clear();
-            } else {
-                // Too few points — discard ghost element
-                const idx = this.elements.indexOf(el);
-                if (idx >= 0) this.elements.splice(idx, 1);
-            }
-            this._isPenDrawing = false;
-            this._penElement   = null;
-            this._penLastPoint = null;
-            this._refreshUI();
-            return;
-        }
+        // ── Finish a pluggable tool gesture ────────
+        if (this.tools.pointerUp(this, e, { x: wx, y: wy })) return;
 
         // ── Finish creating shape ──────────────────
         if (this._isCreating && this._creatingElement) {
@@ -964,7 +848,7 @@ export class App {
     _cancelPointerInteraction(pointerId = null, { preserveCreatedElements = false } = {}) {
         if (pointerId !== null && this._activePointerId !== null &&
             pointerId !== this._activePointerId) return;
-        const hasActiveInteraction = this._isPanning || this._isPenDrawing || this._isCreating ||
+        const hasActiveInteraction = this._isPanning || this.tools.active || this._isCreating ||
             this.transform.mode || this.selectionManager.rubberBand || this._edgePreview ||
             this._tempRightClickTool || this._matrixCellSelection;
         if (!hasActiveInteraction) {
@@ -982,13 +866,14 @@ export class App {
         this._lastPanScreen = null;
         this.canvas.style.cursor = '';
 
-        if (this._isPenDrawing && this._penElement && !preserveCreatedElements) {
-            const index = this.elements.indexOf(this._penElement);
-            if (index >= 0) this.elements.splice(index, 1);
+        if (this.tools.active) {
+            // preserveCreatedElements: keep a half-drawn stroke by finishing it instead of dropping it.
+            if (preserveCreatedElements && this.tools.active.id === 'pen') {
+                this.tools.pointerUp(this, { shiftKey: false }, null);
+            } else {
+                this.tools.cancel(this);
+            }
         }
-        this._isPenDrawing = false;
-        this._penElement = null;
-        this._penLastPoint = null;
 
         if (this._isCreating && this._creatingElement && !preserveCreatedElements) {
             const index = this.elements.indexOf(this._creatingElement);
@@ -1036,58 +921,6 @@ export class App {
         }
     }
 
-    // ═════════════════════════════════════════════════════
-    // Touch: two-finger pinch zoom + pan
-    // ═════════════════════════════════════════════════════
-    _pinchMetrics() {
-        const ids = this._pinch.ids;
-        const a = this._pointers.get(ids[0]);
-        const b = this._pointers.get(ids[1]);
-        if (!a || !b) return null;
-        return {
-            mx: (a.sx + b.sx) / 2,
-            my: (a.sy + b.sy) / 2,
-            dist: Math.max(1, Math.hypot(a.sx - b.sx, a.sy - b.sy))
-        };
-    }
-
-    _beginPinch() {
-        if (this._pinch) return;
-        // Drop whatever the first finger had started (drag, pen stroke, creation…).
-        this._cancelPointerInteraction();
-        this._finishTextEditing();
-        const ids = [...this._pointers.keys()].slice(0, 2);
-        this._pinch = { ids, mx: 0, my: 0, dist: 1 };
-        const m = this._pinchMetrics();
-        if (m) Object.assign(this._pinch, m);
-    }
-
-    _updatePinch() {
-        const m = this._pinchMetrics();
-        if (!m) return;
-        const p = this._pinch;
-        this.camera.pan(m.mx - p.mx, m.my - p.my);
-        this._zoomByFactor(m.dist / p.dist, m.mx, m.my);
-        Object.assign(p, m);
-        this._updateZoomDisplay();
-        this.renderer.markDirty();
-    }
-
-    _endTouchPointer(pointerId) {
-        if (!this._pointers.delete(pointerId)) return;
-        if (this._pinch && (this._pinch.ids.includes(pointerId) || this._pointers.size < 2)) {
-            this._pinch = null;
-            this._autosave({ camera: true });
-        }
-    }
-
-    /** Multiply the zoom by `factor` keeping the screen point (sx, sy) fixed. */
-    _zoomByFactor(factor, sx, sy) {
-        if (!Number.isFinite(factor) || factor <= 0) return;
-        if (typeof this.camera.zoomByFactor === 'function') this.camera.zoomByFactor(factor, sx, sy);
-        else this.camera.zoomTo(this.camera.zoom * factor, sx, sy);
-    }
-
     /** Add the freshly pushed "Add" history record to the double-click cleanup list. */
     _pushCreation(el, options) {
         this.history.pushAdd(this, el, options);
@@ -1100,6 +933,8 @@ export class App {
 
     _onDoubleClick(e) {
         if (this.cloudBoards?.isReadOnly) return;
+        // Freehand tools: two quick taps are two dots (e.g. a colon), never "leave the tool".
+        if (this.toolbar && this.tools.get(this.toolbar.currentTool)?.keepsToolOnDoubleClick) return;
         if (this.toolbar && this.toolbar.currentTool !== 'select') {
             this.toolbar.setTool('select');
             
@@ -1345,7 +1180,8 @@ export class App {
                 sel.select(hit);
             }
 
-            // Start drag
+            // Start drag (it only moves once the pointer leaves a small dead zone; see pointermove)
+            this._dragStarted = false;
             this.transform.startDrag(wx, wy);
             this.canvas.style.cursor = 'move';
         } else {
@@ -1536,9 +1372,10 @@ export class App {
         this.layerManager._reindex();
         const opensDataStructureDialog = ['matrix', 'stack', 'queue', 'tree', 'graph'].includes(tool);
         this._pushCreation(el, { discardable: opensDataStructureDialog });
-        // Plain shapes stay unselected after drawing; only elements that open an edit dialog are
-        // selected (the dialog and property actions operate on the selection).
-        if (opensDataStructureDialog) this.selectionManager.select(el);
+        // The new element is selected so it can be adjusted right away (handles, property panel),
+        // and the tool returns to Select. With the tool lock on (Q) the tool stays and nothing is
+        // selected, so handles never get in the way of the next shape.
+        if (opensDataStructureDialog || !this.toolbar.toolLocked) this.selectionManager.select(el);
         else this.selectionManager.clear();
         this._isCreating = false;
         this._creatingElement = null;
@@ -1559,7 +1396,10 @@ export class App {
             else if (tool === 'graph') this._showGraphDialog(el, true);
             else this._showDataStructureDialog(el, true);
         } else {
-            // Keep current tool
+            this._lastClickCreation = !isDrag && !this.toolbar.toolLocked
+                ? { command: this.history.undoStack[this.history.undoStack.length - 1], time: Date.now() }
+                : null;
+            this.toolbar.finishCreation();
         }
         this._refreshUI();
     }
@@ -1571,7 +1411,22 @@ export class App {
         this.layerManager._reindex();
     }
 
+    _discardClickCreatedShape() {
+        const record = this._lastClickCreation;
+        this._lastClickCreation = null;
+        if (!record || Date.now() - record.time > DOUBLE_CLICK_CLEANUP_MS) return false;
+        const { undoStack, redoStack } = this.history;
+        if (undoStack[undoStack.length - 1] !== record.command) return false;
+        this.history.undo();
+        if (redoStack[redoStack.length - 1] === record.command) redoStack.pop();
+        this._recentCreations = this._recentCreations.filter(item => item.command !== record.command);
+        this._refreshUI();
+        return true;
+    }
+
     _discardPendingElementCreation(el) {
+        // Cancelling a new matrix/tree/graph dialog should not leave a creation tool armed.
+        this.toolbar?.finishCreation?.();
         this._deleteElement(el);
         this.history?.discardAdd?.(el);
         this.renderer.markDirty();
@@ -1590,17 +1445,6 @@ export class App {
     // Data Structure Cell Selection Helpers
     // ═════════════════════════════════════════════════════
 
-    /** Clear all cell/item selections from every data structure element. */
-    _clearAllCellSelections() {
-        let dirty = false;
-        for (const el of this.elements) {
-            if (el.selectedCells && el.selectedCells.size > 0) { el.selectedCells.clear(); dirty = true; }
-            if (el.selectedCells) el._lastCellKey = el._activeCellKey = null;
-            if (el.selectedIndices && el.selectedIndices.size > 0) { el.selectedIndices.clear(); dirty = true; }
-        }
-        if (dirty) this.renderer.markDirty();
-    }
-
     _getInheritedColor() {
         const selected = this.selectionManager?.selectedElements || [];
         for (let index = selected.length - 1; index >= 0; index--) {
@@ -1610,1745 +1454,10 @@ export class App {
         return this.currentColor || '#e0e0e0';
     }
 
-    _updateMatrixCellSelection(wx, wy) {
-        const drag = this._matrixCellSelection;
-        if (!drag) return;
-        const el = drag.element;
-        if (el.locked || el.hidden || !this.elements.includes(el) || !el.rows || !el.cols) {
-            this._matrixCellSelection = null;
-            return;
-        }
-        const point = el.toLocalPoint(wx, wy);
-        const row = Math.max(0, Math.min(el.rows - 1, Math.floor((point.y - el.y - 10) / el.cellSize)));
-        const col = Math.max(0, Math.min(el.cols - 1, Math.floor((point.x - el.x - 10) / el.cellSize)));
-        const key = `${row},${col}`;
-        if (key === drag.endKey) return;
-        drag.endKey = key;
-        el.selectedCells = new Set(drag.baseCells);
-        for (let r = Math.min(drag.row, row); r <= Math.max(drag.row, row); r++) {
-            for (let c = Math.min(drag.col, col); c <= Math.max(drag.col, col); c++) {
-                el.selectedCells.add(`${r},${c}`);
-            }
-        }
-        el._lastCellKey = `${drag.row},${drag.col}`;
-        el._activeCellKey = key;
-        this.propertyPanel.update({ selectionOnly: true });
-        this.renderer.markDirty();
-    }
-
     _applyInheritedColor(element) {
         if (!element) return;
         element.color = this._getInheritedColor();
         this.currentColor = element.color;
-    }
-
-    _deleteSelectedMatrixCells(el) {
-        if (!el || el.locked) return;
-        if (!el.selectedCells || el.selectedCells.size === 0) return;
-        const selectedKeys = [...el.selectedCells].filter(key => {
-            const [row, col] = String(key).split(',').map(Number);
-            return Number.isInteger(row) && Number.isInteger(col) &&
-                row >= 0 && row < el.rows && col >= 0 && col < el.cols &&
-                Array.isArray(el.data[row]) && col < el.data[row].length;
-        });
-        if (selectedKeys.length === 0) {
-            el.selectedCells.clear();
-            return;
-        }
-        
-        const oldData = el.data.map(row => [...row]);
-        const oldHighlights = { ...el.highlights };
-
-        // Delete clears only the selected values. Row and column removal is
-        // reserved for the explicit grid controls so an empty cell never
-        // changes the shape of the matrix.
-        for (const key of selectedKeys) {
-            const [r, c] = key.split(',').map(Number);
-            el.data[r][c] = '';
-        }
-        el.selectedCells.clear();
-        el._lastCellKey = null;
-        el.updateTextFromData();
-
-        const newData = el.data.map(row => [...row]);
-        const applyMatrixState = (data, highlights) => {
-            el.data = data.map(row => [...row]);
-            el.highlights = { ...highlights };
-            el.selectedCells.clear();
-            el._lastCellKey = null;
-            el.updateTextFromData();
-        };
-
-        this.history.push({
-            description: 'Delete matrix cells',
-            undo: () => {
-                applyMatrixState(oldData, oldHighlights);
-                this.renderer.markDirty();
-            },
-            redo: () => {
-                applyMatrixState(newData, oldHighlights);
-                this.renderer.markDirty();
-            }
-        });
-        this._refreshUI();
-    }
-
-    _editSelectedMatrixCells(el) {
-        if (!el || el.type !== 'matrix' || el.locked || this.cloudBoards?.isReadOnly ||
-            !el.selectedCells || el.selectedCells.size < 2) return;
-
-        const cells = [...el.selectedCells]
-            .map(key => String(key).split(',').map(Number))
-            .filter(([row, col]) => Number.isInteger(row) && Number.isInteger(col) &&
-                row >= 0 && row < el.rows && col >= 0 && col < el.cols && el.data[row]?.[col] !== undefined)
-            .sort(([rowA, colA], [rowB, colB]) => rowA - rowB || colA - colB);
-        if (cells.length < 2) return;
-
-        this.textInputDialog.show({
-            element: el,
-            title: `編輯選取的 ${cells.length} 格`,
-            placeholder: `單一值填滿所有選取格；或輸入 ${cells.length} 個值。\n例：1 2 3`,
-            onConfirm: text => {
-                if (text.length > MAX_DATA_STRUCTURE_INPUT_LENGTH) {
-                    return '輸入資料不得超過 1 MB。';
-                }
-                const values = splitDataTokens(text, { multiline: true });
-                if (values.length !== 1 && values.length !== cells.length) {
-                    return `輸入 1 個值套用全部，或輸入 ${cells.length} 個值。`;
-                }
-
-                return this._applyMatrixCellValues(el, cells, values);
-            }
-        });
-    }
-
-    _applyMatrixCellValues(el, cells, values) {
-        const oldData = el.data.map(row => [...row]);
-        const newData = oldData.map(row => [...row]);
-        cells.forEach(([row, col], index) => {
-            newData[row][col] = values.length === 1 ? values[0] : values[index];
-        });
-        if (cells.every(([row, col]) => oldData[row][col] === newData[row][col])) return null;
-        const newText = el.getTextFromData(newData);
-        if (newText.length > MAX_DATA_STRUCTURE_INPUT_LENGTH) return '輸入資料不得超過 1 MB。已保留原值。';
-        const apply = data => {
-            el.data = data.map(row => [...row]); el.updateTextFromData(); this.renderer.markDirty();
-        };
-        apply(newData);
-        this.history.push({
-            description: 'Batch Edit Matrix Cells',
-            undo: () => apply(oldData), redo: () => apply(newData)
-        });
-        return null;
-    }
-
-    _selectedMatrixWithCells() {
-        const selected = this.selectionManager.selectedElements;
-        const el = selected.length === 1 ? selected[0] : null;
-        if (el?.type !== 'matrix' || el.locked || el.hidden || !el.selectedCells?.size) return null;
-        return el;
-    }
-
-    _matrixClipboardTarget() {
-        const el = this._selectedMatrixWithCells();
-        if (!el) return null;
-        const cells = [...el.selectedCells].map(key => key.split(',').map(Number))
-            .filter(([row, col]) => Number.isInteger(row) && Number.isInteger(col) &&
-                row >= 0 && col >= 0 && row < el.rows && col < el.cols)
-            .sort(([r1, c1], [r2, c2]) => r1 - r2 || c1 - c2);
-        return cells.length ? { el, cells } : null;
-    }
-
-    _bindMatrixClipboard() {
-        const target = event => {
-            if (event.defaultPrevented || this._pendingElementDialogElement ||
-                event.target.closest?.('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return null;
-            return this._matrixClipboardTarget();
-        };
-        for (const type of ['copy', 'cut']) document.addEventListener(type, event => {
-            const selected = target(event);
-            if (!selected || !event.clipboardData || (type === 'cut' && this.cloudBoards?.isReadOnly)) return;
-            const data = encodeMatrixClipboard(selected.el, selected.cells);
-            event.clipboardData.setData('text/plain', data.text);
-            event.clipboardData.setData(MATRIX_CLIPBOARD_TYPE, data.structured);
-            this._clipboard = null;
-            event.preventDefault();
-            if (type === 'cut') this._deleteSelectedMatrixCells(selected.el);
-        });
-        document.addEventListener('paste', event => {
-            const selected = target(event);
-            if (!selected || !event.clipboardData || this.cloudBoards?.isReadOnly) return;
-            event.preventDefault();
-            const text = event.clipboardData.getData('text/plain');
-            if (!text) return;
-            if (text.length > MAX_DATA_STRUCTURE_INPUT_LENGTH) {
-                this._toast('貼上資料不得超過 1 MB。'); return;
-            }
-            const { el } = selected;
-            const plan = planMatrixPaste(el, selected.cells, text, event.clipboardData.getData(MATRIX_CLIPBOARD_TYPE));
-            if (plan.error) { this._toast(plan.error); return; }
-            const { cells, values } = plan;
-            if (!values.length) return;
-            const error = this._applyMatrixCellValues(el, cells, values);
-            if (error) { this._toast(error); return; }
-            el.selectedCells = new Set(cells.map(([r, c]) => `${r},${c}`));
-            el._lastCellKey = el._activeCellKey = `${cells[0][0]},${cells[0][1]}`;
-            this._refreshUI();
-        });
-    }
-
-    _navigateMatrixCells(el, event) {
-        const deltas = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] };
-        if (!deltas[event.key] && !['Home', 'End', 'Tab'].includes(event.key)) return false;
-        const focusKey = [el._activeCellKey, el._lastCellKey].find(key => el.selectedCells.has(key)) || el.selectedCells.values().next().value;
-        let [row, col] = focusKey.split(',').map(Number);
-        if (!Number.isInteger(row) || !Number.isInteger(col) || row < 0 || col < 0 || row >= el.rows || col >= el.cols) return false;
-        const previousKey = `${row},${col}`;
-        const jump = event.ctrlKey || event.metaKey;
-        if (jump && event.key === 'Tab') return false;
-        if (deltas[event.key]) {
-            const [dr, dc] = deltas[event.key];
-            row = jump && dr ? (dr < 0 ? 0 : el.rows - 1) : Math.max(0, Math.min(el.rows - 1, row + dr));
-            col = jump && dc ? (dc < 0 ? 0 : el.cols - 1) : Math.max(0, Math.min(el.cols - 1, col + dc));
-        } else if (event.key === 'Tab') {
-            const index = row * el.cols + col + (event.shiftKey ? -1 : 1);
-            if (index < 0 || index >= el.rows * el.cols) return false;
-            row = Math.floor(index / el.cols); col = index % el.cols;
-        } else {
-            col = event.key === 'Home' ? 0 : el.cols - 1;
-            if (jump) row = event.key === 'Home' ? 0 : el.rows - 1;
-        }
-        event.preventDefault();
-        const key = `${row},${col}`;
-        if (event.shiftKey && event.key !== 'Tab') {
-            const anchorKey = el._lastCellKey && el.selectedCells.has(el._lastCellKey) ? el._lastCellKey : previousKey;
-            const [anchorRow, anchorCol] = anchorKey.split(',').map(Number);
-            el._lastCellKey = anchorKey;
-            el.selectedCells.clear();
-            for (let r = Math.min(anchorRow, row); r <= Math.max(anchorRow, row); r++) {
-                for (let c = Math.min(anchorCol, col); c <= Math.max(anchorCol, col); c++) el.selectedCells.add(`${r},${c}`);
-            }
-        } else {
-            el.selectedCells = new Set([key]); el._lastCellKey = key;
-        }
-        el._activeCellKey = key;
-        const panned = this._revealMatrixCell(el, row, col);
-        this.propertyPanel.update({ selectionOnly: true });
-        this.renderer.markDirty();
-        if (panned) this._autosave();
-        return true;
-    }
-
-    _revealMatrixCell(el, row, col) {
-        const x = el.x + 10 + col * el.cellSize, y = el.y + 10 + row * el.cellSize;
-        const points = [[x, y], [x + el.cellSize, y], [x, y + el.cellSize], [x + el.cellSize, y + el.cellSize]]
-            .map(([px, py]) => el.toWorldPoint(px, py)).map(p => this.camera.worldToScreen(p.x, p.y));
-        const left = Math.min(...points.map(p => p.x)), right = Math.max(...points.map(p => p.x));
-        const top = Math.min(...points.map(p => p.y)), bottom = Math.max(...points.map(p => p.y));
-        const area = this._getCanvasWorkArea();
-        const shift = (min, max, start, size) => max - min > size ? start + size / 2 - (min + max) / 2
-            : min < start ? start - min : max > start + size ? start + size - max : 0;
-        const dx = shift(left, right, area.x, area.width), dy = shift(top, bottom, area.y, area.height);
-        if (dx || dy) this.camera.pan(dx, dy);
-        return Boolean(dx || dy);
-    }
-
-    _deleteSelectedItems(el) {
-        if (!el || el.locked) return;
-        if (!el.selectedIndices || el.selectedIndices.size === 0) return;
-        
-        const oldItems = [...el.items];
-        const oldText = el.inputText;
-        const oldHighlights = { ...el.highlights };
-        const oldElementIndex = this.elements.indexOf(el);
-
-        // Sort descending so splicing doesn't shift indices
-        const indices = [...el.selectedIndices]
-            .filter(idx => Number.isInteger(idx) && idx >= 0 && idx < el.items.length)
-            .sort((a, b) => b - a);
-        if (indices.length === 0) {
-            el.selectedIndices.clear();
-            el._lastItemIdx = -1;
-            return;
-        }
-        for (const idx of indices) {
-            el.items.splice(idx, 1);
-        }
-        const removed = new Set(indices);
-        const nextHighlights = {};
-        for (const [key, color] of Object.entries(oldHighlights)) {
-            const index = Number(key);
-            if (!Number.isInteger(index) || index < 0 || removed.has(index)) continue;
-            const shift = indices.reduce((count, removedIndex) =>
-                count + (removedIndex < index ? 1 : 0), 0);
-            nextHighlights[index - shift] = color;
-        }
-        el.highlights = nextHighlights;
-        el.selectedIndices.clear();
-        el._lastItemIdx = -1;
-        el._updateSize();
-        if (typeof el.updateTextFromData === 'function') {
-            el.updateTextFromData();
-        } else {
-            el.inputText = el.items.join(' ');
-        }
-        
-        const newItems = [...el.items];
-        const newText = el.inputText;
-        const newHighlights = { ...el.highlights };
-        const newPresent = newItems.length > 0;
-        const applyItemState = (items, text, highlights, present) => {
-            if (present && !this.elements.includes(el)) {
-                const index = Math.max(0, Math.min(oldElementIndex, this.elements.length));
-                this.elements.splice(index, 0, el);
-                this.layerManager._reindex();
-            }
-            el.items = [...items];
-            el.inputText = text;
-            el.highlights = { ...highlights };
-            el.selectedIndices.clear();
-            el._lastItemIdx = -1;
-            el._updateSize();
-            if (!present) this._deleteElement(el);
-        };
-        
-        this.history.push({
-            description: 'Delete items',
-            undo: () => {
-                applyItemState(oldItems, oldText, oldHighlights, true);
-                this.renderer.markDirty();
-            },
-            redo: () => {
-                applyItemState(newItems, newText, newHighlights, newPresent);
-                this.renderer.markDirty();
-            }
-        });
-        // Auto-delete element if completely empty
-        if (!newPresent) {
-            this._deleteElement(el);
-            this.selectionManager.selectedElements = this.selectionManager.selectedElements.filter(e => e !== el);
-        }
-        this.renderer.markDirty();
-    }
-
-
-
-    // ═════════════════════════════════════════════════════
-    // Text Element Creation
-    // ═════════════════════════════════════════════════════
-    _createTextAt(wx, wy) {
-        const el = new TextElement(wx, wy);
-        this._applyInheritedColor(el);
-        el.autoSize(this.ctx);
-        this.elements.push(el);
-        this.layerManager._reindex();
-        this._pushCreation(el, { discardable: true });
-        this.selectionManager.select(el);
-        this._startTextEditing(el);
-        this._refreshUI();
-    }
-
-
-    // ═════════════════════════════════════════════════════
-    // Inline Text Editing
-    // ═════════════════════════════════════════════════════
-    _updateTextEditingOverlay() {
-        if (!this._textEditing) return;
-        const el = this._textEditing;
-        const overlay = document.getElementById('text-edit-overlay');
-        if (!overlay) return;
-
-        const scaleX = (el._baseWidth && el._baseWidth > 0) ? el.width / el._baseWidth : 1;
-        const scaleY = (el._baseHeight && el._baseHeight > 0) ? el.height / el._baseHeight : 1;
-        const screenTL = this.camera.worldToScreen(el.x, el.y);
-        const canvasRect = this.canvas.getBoundingClientRect();
-        const zoom = this.camera.zoom;
-        const rawLeft = canvasRect.left + screenTL.x;
-        const rawTop = canvasRect.top + screenTL.y;
-        const baseWidth = el._baseWidth || el.width;
-        const baseHeight = el._baseHeight || el.height;
-        const sx = scaleX * zoom, sy = scaleY * zoom;
-        const cos = Math.cos(el.rotation || 0), sin = Math.sin(el.rotation || 0);
-        const a = cos * sx, b = sin * sx, c = -sin * sy, d = cos * sy;
-        const cx = el.width * zoom / 2, cy = el.height * zoom / 2;
-        const originX = rawLeft + cx - cos * cx + sin * cy;
-        const originY = rawTop + cy - sin * cx - cos * cy;
-        // Find the visible text coordinates even when the first line is offscreen
-        // and the element is rotated. Moving and scrolling by the same local
-        // offset keeps native glyphs aligned with the canvas.
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-        for (const x of [16, Math.max(16, window.innerWidth - 24)]) {
-            for (const y of [16, Math.max(16, window.innerHeight - 24)]) {
-                const dx = x - originX, dy = y - originY;
-                const localX = (cos * dx + sin * dy) / sx;
-                const localY = (-sin * dx + cos * dy) / sy;
-                minX = Math.min(minX, localX); maxX = Math.max(maxX, localX);
-                minY = Math.min(minY, localY); maxY = Math.max(maxY, localY);
-            }
-        }
-        // Keep native text metrics in the element's unscaled coordinate system.
-        // The same transform as the canvas also preserves nonuniform resizing.
-        const editorHeight = Math.min(baseHeight + 2, Math.max(el.fontSize * 1.3,
-            maxY - Math.max(0, minY)));
-        const editorWidth = Math.min(baseWidth + 2, Math.max(el.fontSize * 2,
-            maxX - Math.max(0, minX)));
-        const cropX = Math.min(Math.max(0, minX), Math.max(0, baseWidth - editorWidth));
-        const cropY = Math.min(Math.max(0, minY), Math.max(0, baseHeight - editorHeight));
-
-        overlay.style.left = (originX + a * cropX + c * cropY) + 'px';
-        overlay.style.top = (originY + b * cropX + d * cropY) + 'px';
-        overlay.style.width = editorWidth + 'px';
-        overlay.style.height = editorHeight + 'px';
-        overlay.style.fontSize = el.fontSize + 'px';
-        overlay.style.lineHeight = '1.3';
-        overlay.style.transformOrigin = '0 0';
-        overlay.style.transform = `matrix(${a}, ${b}, ${c}, ${d}, 0, 0)`;
-        const nextCrop = { x: cropX, y: cropY };
-        const previousCrop = this._textEditorViewportOffset || { x: 0, y: 0 };
-        overlay.scrollLeft += nextCrop.x - previousCrop.x;
-        overlay.scrollTop += nextCrop.y - previousCrop.y;
-        this._textEditorViewportOffset = nextCrop;
-    }
-
-    _startTextEditing(el) {
-        const overlay = document.getElementById('text-edit-overlay');
-        if (!overlay) return;
-
-        this._textEditing = el;
-        this._textEditorViewportOffset = null;
-        el.isEditing = true;
-
-        overlay.style.cssText = '';
-        overlay.className = 'text-element-editor';
-        overlay.style.display = 'block';
-        
-        overlay.style.fontFamily = el.fontFamily;
-        overlay.style.textAlign = 'left';
-        overlay.style.whiteSpace = 'pre';
-        overlay.style.color = el.getEffectiveColor(el.color);
-        overlay.style.opacity = el.opacity;
-        overlay.style.overflow = 'auto';
-        overlay.style.overflowWrap = 'normal';
-        overlay.style.wordBreak = 'normal';
-        overlay.style.letterSpacing = '0px';
-        overlay.style.fontKerning = 'auto';
-        overlay.style.caretColor = el.color || 'var(--text-primary)';
-        
-        overlay.style.fontWeight = el.isBold ? 'bold' : 'normal';
-        overlay.style.fontStyle = el.isItalic ? 'italic' : 'normal';
-        overlay.style.textDecoration = el.isUnderline ? 'underline' : 'none';
-
-        overlay.value = el.text;
-        overlay.maxLength = MAX_DATA_STRUCTURE_INPUT_LENGTH;
-        this._updateTextEditingOverlay();
-        overlay.setAttribute('aria-label', '編輯文字');
-        overlay.title = 'Enter 換行 · Ctrl / ⌘ + Enter 完成 · Esc 取消';
-        overlay.focus({ preventScroll: true });
-        overlay.select();
-        overlay.scrollLeft = this._textEditorViewportOffset.x;
-        overlay.scrollTop = this._textEditorViewportOffset.y;
-        this.renderer.markDirty();
-
-        // Save old text for undo
-        this._textEditOld = el.text;
-
-        this._textInputHandler = () => {
-            if (this._textEditing) {
-                if (overlay.value.length > MAX_DATA_STRUCTURE_INPUT_LENGTH) {
-                    overlay.value = overlay.value.slice(0, MAX_DATA_STRUCTURE_INPUT_LENGTH);
-                }
-                this._textEditing.text = overlay.value;
-                this._textEditing.autoSize(this.ctx);
-                this._updateConnectedLines([this._textEditing.id]);
-                
-                this._updateTextEditingOverlay();
-                
-                this.renderer.markDirty();
-            }
-        };
-        overlay.addEventListener('input', this._textInputHandler);
-
-        overlay.onblur = () => this._finishTextEditing();
-        overlay.onkeydown = event => {
-            if (event.isComposing) return;
-            if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-                event.preventDefault();
-                event.stopPropagation();
-                this._finishTextEditing();
-                this.canvas.focus({ preventScroll: true });
-                return;
-            }
-            if (event.key !== 'Escape') return;
-            event.preventDefault();
-            event.stopPropagation();
-            this._finishTextEditing(true);
-            overlay.blur();
-        };
-    }
-
-    _finishTextEditing(cancel = false, preserveEmptyElement = false) {
-        if (!this._textEditing) return;
-        const overlay = document.getElementById('text-edit-overlay');
-        if (!overlay) {
-            this._textEditing.isEditing = false;
-            this._textEditing = null;
-            this._textInputHandler = null;
-            return;
-        }
-
-        overlay.removeEventListener('input', this._textInputHandler);
-
-        const el = this._textEditing;
-        const newText = overlay.value.slice(0, MAX_DATA_STRUCTURE_INPUT_LENGTH);
-        const oldText = this._textEditOld;
-        const discardingNewBlankText = el.type === 'text' && !oldText.trim() && !newText.trim();
-        const deletesExistingText = el.type === 'text' && !newText.trim() && oldText !== newText;
-
-        if (!cancel && el.text !== newText) {
-            el.text = newText;
-            el.autoSize(this.ctx);
-        }
-
-        if (cancel) {
-            el.text = oldText;
-            el.autoSize(this.ctx);
-        } else if (oldText !== newText && !discardingNewBlankText) {
-            const applyText = value => {
-                el.text = value;
-                el.autoSize(this.ctx);
-                this._updateConnectedLines([el.id]);
-            };
-            if (deletesExistingText) {
-                const oldIndex = this.elements.indexOf(el);
-                this.history.push({
-                    description: 'Delete text',
-                    undo: () => {
-                        if (!this.elements.includes(el)) {
-                            this.elements.splice(Math.max(0, Math.min(oldIndex, this.elements.length)), 0, el);
-                            this.layerManager._reindex();
-                        }
-                        applyText(oldText);
-                        this.selectionManager.select(el);
-                    },
-                    redo: () => {
-                        applyText('');
-                        this._deleteElement(el);
-                    }
-                });
-            } else {
-                this.history.push({
-                    description: 'Edit text',
-                    undo: () => applyText(oldText),
-                    redo: () => applyText(newText)
-                });
-            }
-        }
-
-        overlay.style.display = 'none';
-        overlay.onblur = null;
-        overlay.onkeydown = null;
-        if (document.activeElement === overlay) overlay.blur();
-        el.isEditing = false;
-        this._textEditing = null;
-        this._textInputHandler = null;
-
-        if (!preserveEmptyElement && !el.text.trim() && el.type === 'text') {
-            this._deleteElement(el);
-            if (!oldText.trim()) this.history.discardAdd?.(el);
-        }
-
-        this._updateConnectedLines([el.id]);
-
-        this.propertyPanel?.update();
-        this.renderer.markDirty();
-        this._autosave();
-    }
-
-    // ═════════════════════════════════════════════════════
-    // Data Structure Creation & Dialog
-    // ═════════════════════════════════════════════════════
-    /** Programmatically create a matrix/stack/queue and open its input dialog (also used by browser tests). */
-    _createDataStructure(type, wx, wy) {
-        let el;
-        if (type === 'matrix') el = new MatrixElement(wx, wy);
-        else if (type === 'stack') el = new StackElement(wx, wy);
-        else el = new QueueElement(wx, wy);
-        this._applyInheritedColor(el);
-        el.strokeWidth = this.settings.defaultStrokeWidth || 2;
-        this.elements.push(el);
-        this.layerManager._reindex();
-        this._pushCreation(el, { discardable: true });
-        this.selectionManager.select(el);
-        this._showDataStructureDialog(el, true);
-        this._refreshUI();
-    }
-
-    _showDataStructureDialog(el, isNew = false) {
-        const typeLabel = { matrix: '矩陣', stack: '堆疊', queue: '佇列' }[el.type] || el.type;
-        const placeholder = el.type === 'matrix'
-            ? '輸入矩陣資料；單一字元會填滿全部格子。'
-            : '數值以空格或換行分隔。\n例：1 2 3 4 5';
-        const oldText = el.inputText || '';
-        const originalState = JSON.parse(JSON.stringify(el.serialize()));
-        const originalIndex = this.elements.indexOf(el);
-        const restoreOriginal = () => this._restoreElementSnapshot(el, originalState, originalIndex);
-        this.textInputDialog.show({
-            element: el,
-            title: `編輯${typeLabel}`,
-            placeholder,
-            defaultText: oldText,
-            onInput: (text) => {
-                if (isEmptyDataStructureInput(text)) return;
-                const error = el.setFromText(text);
-                if (!error) this._updateConnectedLines([el.id]);
-                return error;
-            },
-            onCancel: () => {
-                if (isNew) {
-                    this._discardPendingElementCreation(el);
-                } else {
-                    restoreOriginal();
-                    this.selectionManager.clear();
-                }
-                this.renderer.markDirty();
-                this._refreshUI();
-            },
-            onConfirm: (text) => {
-                if (!isNew && text === oldText) {
-                    restoreOriginal();
-                    this.toolbar.setTool('select');
-                    this.renderer.markDirty();
-                    this._refreshUI();
-                    this._fitView([el]);
-                    return;
-                }
-                const error = el.setFromText(text);
-                if (error) {
-                    return error;
-                }
-                if (isEmptyDataStructureInput(text) || (el.width === 0 && el.height === 0)) {
-                    if (isNew) {
-                        this._discardPendingElementCreation(el);
-                    } else {
-                        this.history.push({
-                            description: `Delete ${el.type}`,
-                            undo: restoreOriginal,
-                            redo: () => this._deleteElement(el)
-                        });
-                    }
-                    this._deleteElement(el);
-                    this.renderer.markDirty();
-                    this._refreshUI();
-                    return;
-                }
-                this.toolbar.setTool('select');
-                this._updateConnectedLines([el.id]);
-                if (oldText !== text) {
-                    const newState = JSON.parse(JSON.stringify(el.serialize()));
-                    this.history.push({
-                        description: `Edit ${el.type}`,
-                        undo: restoreOriginal,
-                        redo: () => this._restoreElementSnapshot(el, newState, originalIndex)
-                    });
-                }
-                this.renderer.markDirty();
-                this._refreshUI();
-                this._fitView([el]);
-            }
-        });
-    }
-
-    // ═════════════════════════════════════════════════════
-    // Tree Creation & Dialog
-    // ═════════════════════════════════════════════════════
-    _createTree(wx, wy) {
-        const el = new TreeElement(wx, wy);
-        this._applyInheritedColor(el);
-        el.strokeWidth = this.settings.defaultStrokeWidth || 2;
-        this.elements.push(el);
-        this.layerManager._reindex();
-        this._pushCreation(el, { discardable: true });
-        this.selectionManager.select(el);
-        this._showTreeDialog(el, true);
-        this._refreshUI();
-    }
-
-    _showTreeDialog(el, isNew = false) {
-        const originalText = el.inputText || '';
-        const originalType = el.treeType;
-        const originalMode = el.inputMode || 'auto';
-        const originalZeroBased = el.zeroBased;
-        const originalState = JSON.parse(JSON.stringify(el.serialize()));
-        const originalIndex = this.elements.indexOf(el);
-        const restoreOriginal = () => this._restoreElementSnapshot(el, originalState, originalIndex);
-        this.textInputDialog.show({
-            element: el,
-            title: '編輯樹',
-            placeholder: 'N 後接 N−1 行：u v [w]\n編號預設從 1 起始；0 起始請勾選。單節點亦須指定。\n例：\n4\n1 2\n1 3\n3 4',
-            getPlaceholder: ({ mode }) => ({
-                rooted: 'N 後接 N−1 行：父節點 子節點 [w]\n例：\n4\n1 2\n1 3\n3 4',
-                parent: '每行填父節點編號；根填 0。\n例：\n0\n1\n1\n2',
-                edge: '每行輸入 u v [w]；不含節點數。\n例：\n1 2\n1 3\n2 4',
-                values: '依序輸入數值，以空格或換行分隔。\n例：5 2 8 1 3 7 9'
-            })[mode],
-            defaultText: originalText,
-            showTypeSelect: true,
-            showZeroBasedCheckbox: true,
-            zeroBasedModes: ['auto'],
-            zeroBased: originalZeroBased,
-            types: [
-                { value: 'tree', label: '一般樹', selected: el.treeType === 'tree' },
-                { value: 'binary', label: '二元樹', selected: el.treeType === 'binary' },
-                { value: 'bst', label: 'BST', selected: el.treeType === 'bst' },
-                { value: 'avl', label: 'AVL', selected: el.treeType === 'avl' },
-                { value: 'rb', label: '紅黑樹', selected: el.treeType === 'rb' },
-                ...(el.treeType === 'red-black'
-                    ? [{ value: 'red-black', label: '紅黑樹（舊版）', selected: true }]
-                    : []),
-                { value: 'euler', label: 'Euler Tour', selected: el.treeType === 'euler' }
-            ],
-            showModeSelect: true,
-            mode: el.inputMode || 'auto',
-            onInput: (text, type, mode, _directed, zeroBased) => {
-                if (!text.trim()) return;
-                const prevType = el.treeType;
-                if (type) el.treeType = type;
-                const error = el.buildFromText(text, mode || 'auto', zeroBased);
-                if (!type || error) el.treeType = prevType;
-                if (!error) this._updateConnectedLines([el.id]);
-                this.renderer.markDirty();
-                return error;
-            },
-            onCancel: () => {
-                if (isNew) {
-                    this._discardPendingElementCreation(el);
-                } else {
-                    restoreOriginal();
-                    this.selectionManager.clear();
-                }
-                this.renderer.markDirty();
-                this._refreshUI();
-            },
-            onConfirm: (text, type, mode, _directed, zeroBased) => {
-                if (!isNew && originalText === text && originalType === (type || originalType) &&
-                    originalMode === (mode || 'auto') &&
-                    (originalMode !== 'auto' || originalZeroBased === zeroBased)) {
-                    restoreOriginal();
-                    this.toolbar.setTool('select');
-                    this.renderer.markDirty();
-                    this._refreshUI();
-                    this._fitView([el]);
-                    return;
-                }
-                const prevType = el.treeType;
-                if (type) el.treeType = type;
-                const error = text.trim() ? el.buildFromText(text, mode || 'auto', zeroBased) : null;
-                if (error) {
-                    el.treeType = prevType;
-                    return error;
-                }
-                if (!text.trim() || (el.width === 0 && el.height === 0)) {
-                    if (isNew) {
-                        this._discardPendingElementCreation(el);
-                    } else {
-                        this.history.push({
-                            description: 'Delete Tree',
-                            undo: restoreOriginal,
-                            redo: () => this._deleteElement(el)
-                        });
-                    }
-                    this._deleteElement(el);
-                    this.renderer.markDirty();
-                    this._refreshUI();
-                    return;
-                }
-                this.toolbar.setTool('select');
-                const changed = originalText !== text || originalType !== el.treeType ||
-                    originalMode !== el.inputMode || originalZeroBased !== el.zeroBased;
-                // Preview parsing rebuilds the tree and clears inline overrides.
-                // Confirming the original input must retain those edits.
-                if (!isNew && !changed) restoreOriginal();
-                this._updateConnectedLines([el.id]);
-                if (changed) {
-                    const newState = JSON.parse(JSON.stringify(el.serialize()));
-                    this.history.push({
-                        description: 'Edit Tree',
-                        undo: restoreOriginal,
-                        redo: () => this._restoreElementSnapshot(el, newState, originalIndex)
-                    });
-                }
-                this.renderer.markDirty();
-                this._refreshUI();
-                this._fitView([el]);
-            }
-        });
-    }
-
-    // ═════════════════════════════════════════════════════
-    // Graph Creation & Dialog
-    // ═════════════════════════════════════════════════════
-    _createGraph(wx, wy) {
-        const el = new GraphElement(wx, wy);
-        this._applyInheritedColor(el);
-        el.strokeWidth = this.settings.defaultStrokeWidth || 2;
-        this.elements.push(el);
-        this.layerManager._reindex();
-        this._pushCreation(el, { discardable: true });
-        this.selectionManager.select(el);
-        this._showGraphDialog(el, true);
-        this._refreshUI();
-    }
-
-    _showGraphDialog(el, isNew = false) {
-        const originalText = el.inputText || '';
-        const originalDirected = el.directed;
-        const originalZeroBased = el.zeroBased;
-        const originalGraphMode = el.graphMode;
-        const originalState = JSON.parse(JSON.stringify(el.serialize()));
-        const originalIndex = this.elements.indexOf(el);
-        const restoreOriginal = () => this._restoreElementSnapshot(el, originalState, originalIndex);
-
-        this.textInputDialog.show({
-            element: el,
-            title: '編輯圖',
-            placeholder: 'N M 後接 M 行邊：u v [w]\n例：\n4 3\n1 2\n2 3 7\n3 4',
-            getPlaceholder: ({ graphMode, zeroBased }) => {
-                if (graphMode === 'adj-list') {
-                    return 'N 後接 N 行：每行先填 M，再填 M 個鄰點編號。\n例：\n4\n' +
-                        (zeroBased ? '2 1 2\n1 0\n2 0 3\n1 2' : '2 2 3\n1 1\n2 1 4\n1 3');
-                }
-                return 'N M 後接 M 行邊：u v [w]\n例：\n4 3\n' +
-                    (zeroBased ? '0 1\n1 2 7\n2 3' : '1 2\n2 3 7\n3 4');
-            },
-            defaultText: originalText,
-            showDirectedCheckbox: true,
-            showZeroBasedCheckbox: true,
-            showGraphModeSelect: true,
-            directed: originalDirected,
-            zeroBased: originalZeroBased,
-            graphMode: originalGraphMode,
-            onInput: (text, _type, _mode, directed, zeroBased, graphMode) => {
-                if (!text.trim()) return;
-                const error = el.buildFromText(text, directed, zeroBased, graphMode);
-                if (!error) this._updateConnectedLines([el.id]);
-                this.renderer.markDirty();
-                return error;
-            },
-            onCancel: () => {
-                if (isNew) {
-                    this._discardPendingElementCreation(el);
-                } else {
-                    restoreOriginal();
-                    this.selectionManager.clear();
-                }
-                this.renderer.markDirty();
-                this._refreshUI();
-            },
-            onConfirm: (text, _type, _mode, directed, zeroBased, graphMode) => {
-                if (!isNew && originalText === text && originalDirected === directed &&
-                    originalZeroBased === zeroBased && originalGraphMode === graphMode) {
-                    restoreOriginal();
-                    this.toolbar.setTool('select');
-                    this.renderer.markDirty();
-                    this._refreshUI();
-                    this._fitView([el]);
-                    return;
-                }
-                const error = el.buildFromText(text, directed, zeroBased, graphMode);
-                if (error) return error;
-                
-                if (!text.trim() || (el.width === 0 && el.height === 0)) {
-                    if (isNew) {
-                        this._discardPendingElementCreation(el);
-                    } else {
-                        this.history.push({
-                            description: 'Delete Graph',
-                            undo: restoreOriginal,
-                            redo: () => this._deleteElement(el)
-                        });
-                    }
-                    this._deleteElement(el);
-                    this.renderer.markDirty();
-                    this._refreshUI();
-                    return;
-                }
-                this.toolbar.setTool('select');
-                
-                const changed = originalText !== text ||
-                    originalDirected !== directed ||
-                    originalZeroBased !== zeroBased ||
-                    originalGraphMode !== graphMode;
-                if (!isNew && !changed) restoreOriginal();
-                this._updateConnectedLines([el.id]);
-                if (changed) {
-                    const newState = JSON.parse(JSON.stringify(el.serialize()));
-                    this.history.push({
-                        description: 'Edit Graph',
-                        undo: restoreOriginal,
-                        redo: () => this._restoreElementSnapshot(el, newState, originalIndex)
-                    });
-                }
-                this.renderer.markDirty();
-                this._refreshUI();
-                this._fitView([el]);
-            }
-        });
-    }
-
-    // ═════════════════════════════════════════════════════
-    // Matrix Cell Inline Edit
-    // ═════════════════════════════════════════════════════
-    _fitCellEditor(overlay, element, width, height, baseFontSize) {
-        overlay.setAttribute('aria-label', '編輯儲存格內容');
-        overlay.title = 'Enter 完成 · Shift + Enter 換行 · Esc 取消';
-        const fit = () => {
-            this.ctx.save();
-            this.ctx.font = `${baseFontSize}px Consolas, monospace`;
-            const layout = layoutCanvasCellText(this.ctx, overlay.value, baseFontSize,
-                typeof width === 'function' ? width() : width, typeof height === 'function' ? height() : height);
-            this.ctx.restore();
-            const zoom = this.camera.zoom;
-            overlay.style.fontSize = `${layout.fontSize * zoom}px`;
-            overlay.style.lineHeight = `${layout.lineHeight * zoom}px`;
-            const editorHeight = Number.parseFloat(overlay.style.height);
-            const borders = (Number.parseFloat(overlay.style.borderTopWidth) || 0) +
-                (Number.parseFloat(overlay.style.borderBottomWidth) || 0);
-            overlay.style.paddingTop = `${Math.max(0, (editorHeight - borders - layout.height * zoom) / 2)}px`;
-            overlay.style.paddingBottom = '0';
-            overlay.scrollLeft = overlay.scrollTop = 0;
-        };
-        overlay.style.whiteSpace = 'pre';
-        overlay.style.overflowWrap = 'normal';
-        overlay.style.color = element.getEffectiveColor(element.color);
-        overlay.style.opacity = element.opacity;
-        overlay.oninput = fit;
-        fit();
-        return fit;
-    }
-
-    _editMatrixCell(matrixEl, row, col) {
-        if (!matrixEl || matrixEl.locked || this.cloudBoards?.isReadOnly ||
-            !Number.isInteger(row) || !Number.isInteger(col) || row < 0 || col < 0 || row >= matrixEl.rows || col >= matrixEl.cols) return;
-        if (this._inlineEdit) this._inlineEdit.finish();
-        matrixEl.selectedCells = new Set([`${row},${col}`]);
-        matrixEl._lastCellKey = matrixEl._activeCellKey = `${row},${col}`;
-        if (this._revealMatrixCell(matrixEl, row, col)) this._autosave();
-        this.propertyPanel.update({ selectionOnly: true });
-        this.renderer.markDirty();
-        const pad = 10;
-        const cellCenter = matrixEl.toWorldPoint(
-            matrixEl.x + pad + (col + 0.5) * matrixEl.cellSize,
-            matrixEl.y + pad + (row + 0.5) * matrixEl.cellSize
-        );
-        const cellScreen = this.camera.worldToScreen(cellCenter.x, cellCenter.y);
-        const cellSizeScreen = matrixEl.cellSize * this.camera.zoom;
-
-        const overlay = document.getElementById('text-edit-overlay');
-        if (!overlay) return;
-
-        overlay.style.cssText = '';
-        overlay.className = '';
-        
-        // Style to match the matrix cell exactly (no visible "floating" box)
-        const cellColor = matrixEl.color || '#e0e0e0';
-        overlay.style.display = 'block';
-        const canvasRect = this.canvas.getBoundingClientRect();
-        overlay.style.left = `${canvasRect.left + cellScreen.x - cellSizeScreen / 2}px`;
-        overlay.style.top = `${canvasRect.top + cellScreen.y - cellSizeScreen / 2}px`;
-        overlay.style.width = cellSizeScreen + 'px';
-        overlay.style.height = cellSizeScreen + 'px';
-        overlay.style.fontSize = (matrixEl.fontSize * this.camera.zoom) + 'px';
-        overlay.style.textAlign = 'center';
-        overlay.style.lineHeight = cellSizeScreen + 'px';
-        overlay.style.padding = '0';
-        overlay.style.background = 'rgba(50,50,50,0.98)';
-        overlay.style.color = cellColor;
-        overlay.style.fontFamily = 'Consolas, monospace';
-        overlay.style.border = `1.5px solid ${cellColor}`;
-        overlay.style.boxSizing = 'border-box';
-        overlay.style.transformOrigin = 'center center';
-        const textAngle = Math.abs(Math.sin(matrixEl.rotation)) > Math.abs(Math.cos(matrixEl.rotation))
-            ? Math.PI / 2 : 0;
-        overlay.style.transform = `rotate(${textAngle}rad)`;
-        overlay.maxLength = MAX_DATA_STRUCTURE_INPUT_LENGTH;
-        // Strip full-width space sentinel when entering edit mode
-        const rawVal = String(matrixEl.data[row]?.[col] ?? '');
-        overlay.value = (rawVal === '' || rawVal === '\u3000') ? '' : rawVal;
-        this._fitCellEditor(overlay, matrixEl, matrixEl.cellSize - 8, matrixEl.cellSize - 8, matrixEl.fontSize);
-        overlay.focus();
-        overlay.select();
-
-        const oldValue = matrixEl.data[row]?.[col];
-
-        const resetOverlayStyle = () => {
-            overlay.style.lineHeight = '';
-            overlay.style.padding = '';
-            overlay.style.background = '';
-            overlay.style.color = '';
-            overlay.style.fontFamily = '';
-            overlay.style.border = '';
-            overlay.style.boxSizing = '';
-            overlay.style.textAlign = '';
-            overlay.style.transformOrigin = '';
-            overlay.style.transform = '';
-        };
-
-        let finished = false;
-        const finishEdit = (cancelled = false) => {
-            if (finished) return;
-            finished = true;
-            if (this._inlineEdit?.overlay === overlay) this._inlineEdit = null;
-            const editedValue = overlay.value;
-            const originalValue = oldValue == null || oldValue === '\u3000'
-                ? ''
-                : String(oldValue);
-            let newValue = cancelled || originalValue === editedValue ? oldValue : editedValue;
-            if (newValue !== oldValue && inlineDataInputLength(
-                matrixEl, { row, col }, newValue
-            ) > MAX_DATA_STRUCTURE_INPUT_LENGTH) {
-                this._toast('輸入資料不得超過 1 MB。已保留原值。', 4000);
-                newValue = oldValue;
-            }
-            if (matrixEl.data[row]) {
-                matrixEl.data[row][col] = newValue;
-                if (matrixEl.updateTextFromData) matrixEl.updateTextFromData();
-            }
-            overlay.style.display = 'none';
-            resetOverlayStyle();
-            overlay.onblur = null;
-            overlay.oninput = null;
-            overlay.onkeydown = null;
-            if (document.activeElement === overlay) overlay.blur();
-            if (oldValue !== newValue) {
-                const applyValue = value => {
-                    if (!matrixEl.data[row]) return;
-                    matrixEl.data[row][col] = value;
-                    matrixEl.updateTextFromData();
-                    matrixEl._updateSize();
-                };
-                this.history.push({
-                    description: 'Edit Matrix Cell',
-                    undo: () => { applyValue(oldValue); this.renderer.markDirty(); },
-                    redo: () => { applyValue(newValue); this.renderer.markDirty(); }
-                });
-            }
-            this.renderer.markDirty();
-        };
-
-        this._inlineEdit = {
-            element: matrixEl,
-            overlay,
-            finish: finishEdit,
-            cancel: () => finishEdit(true)
-        };
-
-        // The browser passes a FocusEvent to onblur; do not let it be treated
-        // as the boolean cancellation flag accepted by finishEdit.
-        overlay.onblur = () => finishEdit(false);
-        overlay.onkeydown = (e) => {
-            if (e.isComposing) return;
-            if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); overlay.blur(); }
-            if (e.key === 'Escape') { e.preventDefault(); finishEdit(true); }
-            // Tab to next cell
-            if (e.key === 'Tab') {
-                e.preventDefault();
-                finishEdit();
-                let nextCol = col + (e.shiftKey ? -1 : 1);
-                let nextRow = row;
-                if (nextCol >= matrixEl.cols) { nextCol = 0; nextRow++; }
-                if (nextCol < 0) { nextCol = matrixEl.cols - 1; nextRow--; }
-                if (nextRow >= 0 && nextRow < matrixEl.rows) {
-                    this._editMatrixCell(matrixEl, nextRow, nextCol);
-                }
-            }
-        };
-    }
-
-    // ═════════════════════════════════════════════════════
-    // Stack / Queue Item Inline Edit
-    // ═════════════════════════════════════════════════════
-    _editSequenceItem(element, index) {
-        if (!element || !['stack', 'queue'].includes(element.type) ||
-            !Number.isInteger(index) || index < 0 || index >= element.items.length) return;
-        if (this._inlineEdit) this._inlineEdit.finish();
-
-        const overlay = document.getElementById('text-edit-overlay');
-        if (!overlay) return;
-
-        let cell;
-        if (element.type === 'stack') {
-            const visibleCount = Math.min(element.items.length, element.maxDisplay);
-            const firstVisibleIndex = element.items.length - visibleCount;
-            const slot = index - firstVisibleIndex;
-            if (slot < 0 || slot >= visibleCount) return;
-            cell = {
-                x: element.x + 8,
-                y: element.y + element.height - 8 - (slot + 1) * element.cellHeight,
-                width: element.width - 16,
-                height: element.cellHeight
-            };
-        } else {
-            if (index >= element.maxDisplay) return;
-            cell = {
-                x: element.x + 8 + index * element.cellWidth,
-                y: element.y + 8,
-                width: element.cellWidth,
-                height: element.cellWidth
-            };
-        }
-
-        const center = element.toWorldPoint(
-            cell.x + cell.width / 2,
-            cell.y + cell.height / 2
-        );
-        const screen = this.camera.worldToScreen(center.x, center.y);
-        const canvasRect = this.canvas.getBoundingClientRect();
-        const width = cell.width * this.camera.zoom;
-        const height = cell.height * this.camera.zoom;
-        const oldValue = element.items[index];
-        const oldText = oldValue == null || oldValue === '\u3000' ? '' : String(oldValue);
-
-        overlay.style.cssText = '';
-        overlay.className = '';
-        overlay.style.display = 'block';
-        overlay.style.left = `${canvasRect.left + screen.x - width / 2}px`;
-        overlay.style.top = `${canvasRect.top + screen.y - height / 2}px`;
-        overlay.style.width = `${width}px`;
-        overlay.style.height = `${height}px`;
-        overlay.style.boxSizing = 'border-box';
-        overlay.style.padding = '0 3px';
-        overlay.style.textAlign = 'center';
-        overlay.style.lineHeight = `${height}px`;
-        overlay.style.fontFamily = 'Consolas, monospace';
-        overlay.style.fontSize = `${Math.max(8, element.fontSize * this.camera.zoom)}px`;
-        overlay.style.background = 'rgba(50,50,50,0.98)';
-        overlay.style.color = element.color || '#e0e0e0';
-        overlay.style.border = `1.5px solid ${element.color || '#e0e0e0'}`;
-        overlay.style.outline = 'none';
-        overlay.style.transformOrigin = 'center center';
-        overlay.style.transform = element.rotation ? `rotate(${element.rotation}rad)` : 'none';
-        overlay.maxLength = MAX_DATA_STRUCTURE_INPUT_LENGTH;
-        overlay.value = oldText;
-        const innerWidth = cell.width - (element.type === 'queue' ? 6 : 0);
-        const innerHeight = cell.height - (element.type === 'stack' ? 6 : 0);
-        const baseSize = Math.max(8, Math.min(element.fontSize, innerWidth * 0.6, innerHeight * 0.5, 36));
-        this._fitCellEditor(overlay, element, innerWidth, innerHeight, baseSize);
-        overlay.focus();
-        overlay.select();
-
-        const applyValue = value => {
-            if (index >= element.items.length) return;
-            element.items[index] = value;
-            element.updateTextFromData();
-            element._updateSize();
-        };
-        let cancelled = false;
-        let finished = false;
-        const finishEdit = () => {
-            if (finished) return;
-            finished = true;
-            if (this._inlineEdit?.overlay === overlay) this._inlineEdit = null;
-            const enteredValue = overlay.value;
-            let newValue = cancelled || enteredValue === oldText ? oldValue : enteredValue;
-            if (newValue !== oldValue && inlineDataInputLength(element, index, newValue) >
-                MAX_DATA_STRUCTURE_INPUT_LENGTH) {
-                this._toast('輸入資料不得超過 1 MB。已保留原值。', 4000);
-                newValue = oldValue;
-            }
-            applyValue(newValue);
-            overlay.style.display = 'none';
-            overlay.style.transform = '';
-            overlay.onblur = null;
-            overlay.oninput = null;
-            overlay.onkeydown = null;
-            if (document.activeElement === overlay) overlay.blur();
-            if (oldValue !== newValue) {
-                this.history.push({
-                    description: `Edit ${element.type} Item`,
-                    undo: () => { applyValue(oldValue); this.renderer.markDirty(); },
-                    redo: () => { applyValue(newValue); this.renderer.markDirty(); }
-                });
-                this._autosave();
-            }
-            this.renderer.markDirty();
-        };
-
-        this._inlineEdit = {
-            element,
-            overlay,
-            finish: finishEdit,
-            cancel: () => {
-                cancelled = true;
-                overlay.value = oldText;
-                finishEdit();
-            }
-        };
-        overlay.onblur = finishEdit;
-        overlay.onkeydown = event => {
-            if (event.isComposing) return;
-            if (event.key === 'Enter' && !event.shiftKey) {
-                event.preventDefault();
-                overlay.blur();
-            } else if (event.key === 'Escape') {
-                event.preventDefault();
-                cancelled = true;
-                overlay.value = oldText;
-                overlay.blur();
-            } else if (event.key === 'Tab') {
-                event.preventDefault();
-                const nextIndex = index + (event.shiftKey ? -1 : 1);
-                finishEdit();
-                if (nextIndex >= 0 && nextIndex < element.items.length) {
-                    this._editSequenceItem(element, nextIndex);
-                }
-            }
-        };
-    }
-
-    // ═════════════════════════════════════════════════════
-    // Tree Node Inline Value Edit
-    // ═════════════════════════════════════════════════════
-    _editTreeNodeValue(treeEl, treeNode, wx, wy) {
-        if (this._inlineEdit) this._inlineEdit.finish();
-        const nodePath = treeEl.getNodePath(treeNode);
-        if (!nodePath) return;
-        const { offsetX, offsetY } = treeEl._getCurrentOffsets();
-        const nodeWorldPos = treeEl.toWorldPoint(
-            treeNode.x + offsetX,
-            treeNode.y + offsetY
-        );
-        const nodeScreenPos = this.camera.worldToScreen(nodeWorldPos.x, nodeWorldPos.y);
-        const canvasRect = this.canvas.getBoundingClientRect();
-        const r = treeEl.nodeRadius * this.camera.zoom;
-        const fontSize = 13 * this.camera.zoom;
-
-        const overlay = document.getElementById('text-edit-overlay');
-        if (!overlay) return;
-
-        treeEl.isEditingNode = true;
-        treeEl._editingNodeReference = treeNode;
-        overlay.style.cssText = '';
-        overlay.className = '';
-        
-        overlay.style.display = 'block';
-        overlay.style.left = (canvasRect.left + nodeScreenPos.x - r) + 'px';
-        overlay.style.top = (canvasRect.top + nodeScreenPos.y - r) + 'px';
-        overlay.style.width = (r * 2) + 'px';
-        overlay.style.height = (r * 2) + 'px';
-        overlay.style.boxSizing = 'border-box';
-        overlay.style.padding = '0';
-        overlay.style.fontFamily = 'Consolas, monospace';
-        overlay.style.fontSize = fontSize + 'px';
-        overlay.style.lineHeight = '1.3';
-        overlay.style.textAlign = 'center';
-        overlay.style.background = 'transparent';
-        overlay.style.color = 'transparent';
-        overlay.style.caretColor = 'var(--text-primary, #fff)';
-        overlay.style.border = 'none';
-        overlay.style.outline = 'none';
-        overlay.style.transformOrigin = 'center center';
-        overlay.style.transform = treeEl.rotation ? `rotate(${treeEl.rotation}rad)` : 'none';
-        overlay.maxLength = MAX_DATA_STRUCTURE_INPUT_LENGTH;
-        overlay.value = String(treeNode.value);
-        const fitEditor = this._fitCellEditor(overlay, treeEl,
-            () => getNodeTextBounds(overlay.value, treeEl.nodeRadius).width,
-            () => getNodeTextBounds(overlay.value, treeEl.nodeRadius).height, 13);
-        overlay.focus({ preventScroll: true });
-        overlay.select();
-        this.renderer.markDirty();
-
-        const oldValue = treeNode.value;
-        const oldOverrides = { ...treeEl._nodeValueOverrides };
-        let cancelled = false;
-        let finished = false;
-        const applyNodeValue = value => {
-            const currentNode = treeEl.getNodeAtPath(nodePath);
-            if (currentNode) treeEl.setNodeValue(currentNode, value);
-        };
-        const updatePreview = () => {
-            if (overlay.value.length > MAX_DATA_STRUCTURE_INPUT_LENGTH) {
-                overlay.value = overlay.value.slice(0, MAX_DATA_STRUCTURE_INPUT_LENGTH);
-            }
-            applyNodeValue(overlay.value);
-            fitEditor();
-            this.renderer.markDirty();
-        };
-
-        const finishEdit = () => {
-            if (finished) return;
-            finished = true;
-            if (this._inlineEdit?.overlay === overlay) this._inlineEdit = null;
-            const newValue = cancelled || !overlay.value.trim() || overlay.value === String(oldValue) ? oldValue : overlay.value;
-            applyNodeValue(newValue);
-            if (oldValue === newValue) treeEl._nodeValueOverrides = { ...oldOverrides };
-            const newOverrides = { ...treeEl._nodeValueOverrides };
-            treeEl.isEditingNode = false;
-            treeEl._editingNodeReference = null;
-            overlay.style.display = 'none';
-            overlay.onblur = null;
-            overlay.oninput = null;
-            overlay.onkeydown = null;
-            if (document.activeElement === overlay) overlay.blur();
-            if (oldValue !== newValue) {
-                this.history.push({
-                    description: 'Edit Tree Node',
-                    undo: () => {
-                        applyNodeValue(oldValue); treeEl._nodeValueOverrides = { ...oldOverrides }; this.renderer.markDirty();
-                    },
-                    redo: () => {
-                        applyNodeValue(newValue); treeEl._nodeValueOverrides = { ...newOverrides }; this.renderer.markDirty();
-                    }
-                });
-                this._autosave();
-            }
-            this.renderer.markDirty();
-        };
-
-        this._inlineEdit = {
-            element: treeEl,
-            overlay,
-            finish: finishEdit,
-            cancel: () => {
-                cancelled = true;
-                overlay.value = String(oldValue);
-                finishEdit();
-            }
-        };
-
-        overlay.oninput = updatePreview;
-        overlay.onblur = finishEdit;
-        overlay.onkeydown = (e) => {
-            if (e.isComposing) return;
-            if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); overlay.blur(); }
-            if (e.key === 'Escape') {
-                e.preventDefault();
-                cancelled = true;
-                overlay.value = String(oldValue);
-                overlay.blur();
-            }
-        };
-    }
-
-    _editTreeEdgeWeight(treeEl, edgeNode) {
-        if (this._inlineEdit) this._inlineEdit.finish();
-        const parentNode = edgeNode?.parent;
-        if (!parentNode) return;
-        const nodePath = treeEl.getNodePath(edgeNode);
-        if (!nodePath || nodePath === 'r') return;
-
-        const { offsetX, offsetY } = treeEl._getCurrentOffsets();
-        const edgeMidpoint = treeEl.toWorldPoint(
-            (parentNode.x + edgeNode.x) / 2 + offsetX,
-            (parentNode.y + edgeNode.y) / 2 + offsetY
-        );
-        const screenPos = this.camera.worldToScreen(edgeMidpoint.x, edgeMidpoint.y);
-        const canvasRect = this.canvas.getBoundingClientRect();
-        const zoom = this.camera.zoom;
-        const fontSize = 11 * zoom;
-        const oldWeight = edgeNode.meta?.edgeWeight == null
-            ? null
-            : String(edgeNode.meta.edgeWeight);
-        const oldHasWeights = treeEl.hasWeights;
-        const oldWeightOverrides = { ...treeEl._edgeWeightOverrides };
-        const applyEdgeWeight = value => {
-            const currentNode = treeEl.getNodeAtPath(nodePath);
-            if (currentNode) treeEl.setEdgeWeight(currentNode, value ?? '');
-            this._updateConnectedLines([treeEl.id]);
-        };
-        const overlay = document.getElementById('text-edit-overlay');
-        if (!overlay) return;
-
-        treeEl.isEditingEdge = true;
-        treeEl.hasWeights = true;
-        const getEditorWidth = value => Math.max(fontSize * 0.7, (value.length || 1) * fontSize * 0.7);
-        const sizeEditor = value => {
-            const width = getEditorWidth(value);
-            overlay.style.left = `${canvasRect.left + screenPos.x - width / 2}px`;
-            overlay.style.width = `${width}px`;
-        };
-        overlay.style.cssText = '';
-        overlay.className = 'transparent-selection';
-        overlay.style.display = 'block';
-        overlay.style.top = `${canvasRect.top + screenPos.y - fontSize * 0.68}px`;
-        overlay.style.height = `${fontSize * 1.36}px`;
-        overlay.style.boxSizing = 'border-box';
-        overlay.style.padding = '0';
-        overlay.style.fontFamily = 'Consolas, monospace';
-        overlay.style.fontSize = `${fontSize}px`;
-        overlay.style.lineHeight = '1.3';
-        overlay.style.textAlign = 'center';
-        overlay.style.background = 'transparent';
-        overlay.style.color = 'transparent';
-        overlay.style.caretColor = 'var(--text-primary, #fff)';
-        overlay.style.border = 'none';
-        overlay.style.outline = 'none';
-        overlay.style.transformOrigin = 'center center';
-        overlay.style.transform = treeEl.rotation ? `rotate(${treeEl.rotation}rad)` : 'none';
-        overlay.maxLength = 64;
-        overlay.value = oldWeight ?? '';
-        sizeEditor(overlay.value);
-
-        let cancelled = false;
-        let finished = false;
-        const updatePreview = () => {
-            const value = overlay.value.trim();
-            const valid = value === '' || Number.isFinite(Number(value));
-            sizeEditor(overlay.value);
-            overlay.style.color = valid ? 'transparent' : 'var(--text-primary, #fff)';
-            if (valid) applyEdgeWeight(value);
-            this.renderer.markDirty();
-        };
-
-        const finishEdit = () => {
-            if (finished) return;
-            finished = true;
-            if (this._inlineEdit?.overlay === overlay) this._inlineEdit = null;
-            const value = overlay.value.trim();
-            const valid = cancelled || value === '' || Number.isFinite(Number(value));
-            const newWeight = cancelled ? oldWeight : (value === '' ? null : value);
-            if (cancelled || !valid || oldWeight === newWeight) {
-                edgeNode.meta ||= {};
-                if (oldWeight === null) delete edgeNode.meta.edgeWeight;
-                else edgeNode.meta.edgeWeight = oldWeight;
-                treeEl._edgeWeightOverrides = { ...oldWeightOverrides };
-                treeEl.hasWeights = oldHasWeights;
-            } else {
-                applyEdgeWeight(newWeight);
-                treeEl.hasWeights = true;
-            }
-            const newWeightOverrides = { ...treeEl._edgeWeightOverrides };
-            treeEl.isEditingEdge = false;
-            treeEl._layoutTree();
-            this._updateConnectedLines([treeEl.id]);
-            overlay.style.display = 'none';
-            overlay.onblur = null;
-            overlay.oninput = null;
-            overlay.onkeydown = null;
-            if (document.activeElement === overlay) overlay.blur();
-
-            if (!cancelled && !valid) this._toast('邊權重必須是有限數值。');
-            if (oldWeight !== newWeight && valid) {
-                this.history.push({
-                    description: 'Edit Tree Edge Weight',
-                    undo: () => {
-                        applyEdgeWeight(oldWeight);
-                        treeEl._edgeWeightOverrides = { ...oldWeightOverrides };
-                        treeEl.hasWeights = oldHasWeights;
-                        this.renderer.markDirty();
-                    },
-                    redo: () => {
-                        applyEdgeWeight(newWeight);
-                        treeEl._edgeWeightOverrides = { ...newWeightOverrides };
-                        treeEl.hasWeights = true;
-                        this.renderer.markDirty();
-                    }
-                });
-                this._autosave();
-            }
-            this.renderer.markDirty();
-        };
-
-        this._inlineEdit = {
-            element: treeEl,
-            overlay,
-            finish: finishEdit,
-            cancel: () => {
-                cancelled = true;
-                overlay.value = oldWeight ?? '';
-                finishEdit();
-            }
-        };
-
-        overlay.oninput = updatePreview;
-        overlay.onblur = finishEdit;
-        overlay.onkeydown = event => {
-            if (event.isComposing) return;
-            if (event.key === 'Enter') {
-                event.preventDefault();
-                overlay.blur();
-            } else if (event.key === 'Escape') {
-                event.preventDefault();
-                cancelled = true;
-                overlay.value = oldWeight ?? '';
-                overlay.blur();
-            }
-        };
-
-        this.renderer.markDirty();
-        overlay.focus();
-        if (oldWeight !== null) overlay.select();
-    }
-
-    // ═════════════════════════════════════════════════════
-    // Markdown Element
-    // ═════════════════════════════════════════════════════
-    _createMarkdown(wx, wy) {
-        const el = new MarkdownElement(wx, wy, '');
-        this._applyInheritedColor(el);
-        this._showMarkdownDialog(el, true);
-    }
-
-    _dismissPendingDialogs({ commitMarkdown = false, preservePreview = false } = {}) {
-        if (preservePreview) {
-            try {
-                this.textInputDialog?.flushPreview?.();
-            } catch (error) {
-                console.warn('[Whiteboard draft] Unable to flush the last dialog preview.', error);
-            } finally {
-                this.textInputDialog?.close?.();
-            }
-        } else if (!this.textInputDialog?.cancel?.()) {
-            this.textInputDialog?.close?.();
-        }
-        if (commitMarkdown) this._markdownDialogConfirm?.();
-        else this._markdownDialogCancel?.();
-        this._markdownDialogClose?.();
-    }
-
-    _clearPendingElementDialog(element) {
-        if (this._pendingElementDialogElement === element) {
-            this._pendingElementDialogElement = null;
-        }
-    }
-
-    _cancelInlineEditForElement(element) {
-        if (this._inlineEdit?.element !== element) return false;
-        this._inlineEdit.cancel();
-        return true;
-    }
-
-    _finishInlineEditing() {
-        if (!this._inlineEdit) return false;
-        this._inlineEdit.finish?.();
-        return true;
-    }
-
-    _dismissPendingDialogsForElement(element) {
-        if (!element || this._pendingElementDialogElement !== element) return false;
-        this.textInputDialog?.close?.();
-        this._markdownDialogClose?.();
-        this._clearPendingElementDialog(element);
-        return true;
-    }
-
-    /**
-     * Show the split-pane Markdown editor dialog.
-     * @param {MarkdownElement} el
-     * @param {boolean} isNew - if true, element hasn't been added yet
-     */
-    _showMarkdownDialog(el, isNew = false) {
-        this._markdownDialogCancel?.();
-        this._pendingElementDialogElement = el;
-        const oldText = el.markdownText;
-        const originalState = JSON.parse(JSON.stringify(el.serialize()));
-        const originalIndex = this.elements.indexOf(el);
-        const restoreOriginal = () => this._restoreElementSnapshot(el, originalState, originalIndex);
-
-        // ── Build overlay ───────────────────────────
-        const overlay = document.createElement('div');
-        overlay.className = 'markdown-dialog-overlay';
-
-        const dialog = document.createElement('div');
-        dialog.className = 'markdown-dialog';
-
-        // ── Header ──────────────────────────────────
-        const header = document.createElement('div');
-        header.className = 'markdown-dialog-header';
-        const h3 = document.createElement('h3');
-        h3.id = 'markdown-dialog-title';
-        const markdownIcon = document.createElement('span');
-        markdownIcon.className = 'md-icon';
-        markdownIcon.textContent = 'MD';
-        const markdownTitle = document.createElement('span');
-        markdownTitle.textContent = 'Markdown 編輯器';
-        h3.append(markdownIcon, markdownTitle);
-        dialog.setAttribute('aria-labelledby', h3.id);
-        header.appendChild(h3);
-        dialog.appendChild(header);
-
-        // ── Body (split pane) ───────────────────────
-        const body = document.createElement('div');
-        body.className = 'markdown-dialog-body';
-
-        // Left: editor
-        const editorPane = document.createElement('div');
-        editorPane.className = 'markdown-editor-pane';
-        const editorLabel = document.createElement('div');
-        editorLabel.className = 'pane-label';
-        editorLabel.textContent = '編輯';
-        const textarea = document.createElement('textarea');
-        textarea.setAttribute('aria-label', 'Markdown 原始碼');
-        textarea.dataset.tabIndent = '';
-        textarea.value = el.markdownText || '';
-        textarea.maxLength = MarkdownElement.MAX_SOURCE_LENGTH;
-        textarea.placeholder = '輸入 Markdown…\n\n# 標題\n\n- 清單項目\n- **粗體**、*斜體*';
-        textarea.spellcheck = false;
-
-        // Tab key inserts spaces
-        textarea.addEventListener('keydown', (e) => {
-            if (e.key === 'Tab' && !e.shiftKey && !e.isComposing) {
-                e.preventDefault();
-                const s = textarea.selectionStart, end = textarea.selectionEnd;
-                const available = Math.max(0, MarkdownElement.MAX_SOURCE_LENGTH -
-                    (textarea.value.length - (end - s)));
-                const indent = ' '.repeat(Math.min(4, available));
-                textarea.value = textarea.value.substring(0, s) + indent + textarea.value.substring(end);
-                textarea.selectionStart = textarea.selectionEnd = s + indent.length;
-                textarea.dispatchEvent(new Event('input'));
-            }
-        });
-
-        editorPane.appendChild(editorLabel);
-        editorPane.appendChild(textarea);
-
-        // Right: preview
-        const previewPane = document.createElement('div');
-        previewPane.className = 'markdown-preview-pane';
-        const previewLabel = document.createElement('div');
-        previewLabel.className = 'pane-label';
-        previewLabel.textContent = '預覽';
-        const previewContent = document.createElement('div');
-        previewContent.className = 'markdown-preview-content';
-        previewContent.setAttribute('aria-label', 'Markdown 預覽');
-        previewContent.addEventListener('click', event => {
-            // Preview links must not navigate away from an unfinished edit.
-            if (event.target.closest('a')) event.preventDefault();
-        });
-        previewPane.appendChild(previewLabel);
-        previewPane.appendChild(previewContent);
-
-        body.appendChild(editorPane);
-        body.appendChild(previewPane);
-        dialog.appendChild(body);
-
-        // ── Footer ──────────────────────────────────
-        const footer = document.createElement('div');
-        footer.className = 'markdown-dialog-footer';
-        const cancelBtn = document.createElement('button');
-        cancelBtn.className = 'md-btn-cancel';
-        cancelBtn.textContent = '取消';
-        const confirmBtn = document.createElement('button');
-        confirmBtn.className = 'md-btn-confirm';
-        confirmBtn.textContent = '確認';
-        footer.appendChild(cancelBtn);
-        footer.appendChild(confirmBtn);
-        dialog.appendChild(footer);
-
-        overlay.appendChild(dialog);
-        document.body.appendChild(overlay);
-
-        // ── Live preview ────────────────────────────
-        const updatePreview = () => {
-            const md = textarea.value;
-            try {
-                const previewHTML = MarkdownElement.renderToHTML(md)
-                    .replace('Markdown 預覽資料不得超過 1 MB。', i18n.t('Markdown 預覽資料不得超過 1 MB。'))
-                    .replace('Markdown 預覽上限為 2,000 行；請縮短內容。', i18n.t('Markdown 預覽上限為 2,000 行；請縮短內容。'));
-                previewContent.innerHTML = previewHTML;
-            } catch (_) {
-                previewContent.innerHTML = `<pre style="white-space:pre-wrap">${md.replace(/</g, '&lt;')}</pre>`;
-            }
-        };
-
-        // Initial preview
-        updatePreview();
-
-        // Debounced preview updates
-        let previewTimer = null;
-        let releaseModal = null;
-        textarea.addEventListener('input', () => {
-            clearTimeout(previewTimer);
-            previewTimer = setTimeout(updatePreview, 80);
-        });
-
-        // Focus textarea
-        requestAnimationFrame(() => {
-            if (!textarea.isConnected) return;
-            textarea.focus();
-            if (textarea.value) textarea.select();
-        });
-
-        // ── Close helper ────────────────────────────
-        const closeDialog = () => {
-            clearTimeout(previewTimer);
-            releaseModal?.();
-            releaseModal = null;
-            this._markdownDialogCancel = null;
-            this._markdownDialogConfirm = null;
-            this._markdownDialogClose = null;
-            this._clearPendingElementDialog(el);
-            if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
-        };
-        this._markdownDialogClose = closeDialog;
-
-        // ── Confirm ─────────────────────────────────
-        const confirm = () => {
-            const text = textarea.value.trim();
-            if (!text) {
-                // Empty text: if new, don't create; if existing, delete
-                if (!isNew) {
-                    if (oldText.trim()) {
-                        this.history.push({
-                            description: 'Delete Markdown',
-                            undo: restoreOriginal,
-                            redo: () => this._deleteElement(el)
-                        });
-                    }
-                    this._deleteElement(el);
-                    this.selectionManager.clear();
-                }
-                closeDialog();
-                this.toolbar.setTool('select');
-                this._refreshUI();
-                return;
-            }
-
-            el.markdownText = text;
-            el._render();
-            const newState = JSON.parse(JSON.stringify(el.serialize()));
-
-            if (isNew) {
-                this.elements.push(el);
-                this.layerManager._reindex();
-                this._pushCreation(el);
-            } else if (oldText !== text) {
-                this.history.push({
-                    description: 'Edit Markdown',
-                    undo: restoreOriginal,
-                    redo: () => this._restoreElementSnapshot(el, newState, originalIndex)
-                });
-            }
-
-            this.selectionManager.select(el);
-            closeDialog();
-            this.toolbar.setTool('select');
-            this._refreshUI();
-        };
-
-        // ── Cancel ──────────────────────────────────
-        const cancel = () => {
-            if (!isNew) {
-                restoreOriginal();
-            }
-            this.selectionManager.clear();
-            closeDialog();
-            this.toolbar.setTool('select');
-            this._refreshUI();
-        };
-        this._markdownDialogConfirm = confirm;
-        this._markdownDialogCancel = cancel;
-
-        confirmBtn.addEventListener('click', confirm);
-        cancelBtn.addEventListener('click', cancel);
-
-        // A backdrop click only cancels an untouched editor; edited text is never discarded silently.
-        const initialMarkdown = textarea.value;
-        overlay.addEventListener('click', (e) => {
-            if (e.target === overlay && textarea.value === initialMarkdown) cancel();
-        });
-        releaseModal = bindModal(dialog, {
-            onCancel: cancel, onConfirm: confirm, initialFocus: textarea
-        });
     }
 
     // ═════════════════════════════════════════════════════
@@ -3388,37 +1497,33 @@ export class App {
         this.renderer.markDirty();
     }
 
-    // ═════════════════════════════════════════════════════
-    // Wheel (Pan / Zoom)
-    // ═════════════════════════════════════════════════════
-    _bindWheel() {
-        this.canvas.addEventListener('wheel', e => {
-            e.preventDefault();
-            if (e.deltaX === 0 && e.deltaY === 0) return;
-            // Inline cell editors are absolutely positioned and do not follow the camera,
-            // so close them (this is a no-op when nothing is being edited).
-            this._finishInlineEditing();
-            const { sx, sy } = this._screenPos(e);
-            const unit = e.deltaMode === 1 ? WHEEL_LINE_PX : e.deltaMode === 2 ? WHEEL_PAGE_PX : 1;
-            const dx = e.deltaX * unit, dy = e.deltaY * unit;
-
-            if (e.ctrlKey) {
-                // Pinch gesture (ctrlKey=true on trackpad pinch) or Ctrl+scroll → exponential ZOOM
-                const delta = Math.max(-WHEEL_ZOOM_MAX_DELTA_PX, Math.min(WHEEL_ZOOM_MAX_DELTA_PX, dy));
-                this._zoomByFactor(Math.exp(-delta * WHEEL_ZOOM_K), sx, sy);
-                this._updateZoomDisplay();
-            } else {
-                // Regular scroll → PAN (反轉方向：向下滚 = 畫布向上移)
-                this.camera.pan(-dx, -dy);
-            }
-
-            this.renderer.markDirty();
-            this._autosave({ camera: true });
-            
-            if (this._textEditing) {
-                this._updateTextEditingOverlay();
-            }
-        }, { passive: false });
+    /** Move the selection by (dx, dy) world units; quick repeats merge into one undo step. */
+    _nudgeSelection(dx, dy) {
+        const movable = this.selectionManager.selectedElements.filter(el => !el.locked && !el.hidden);
+        if (!movable.length || this.transform.mode) return false;
+        this.transform.startDrag(0, 0);
+        if (this.transform.mode !== 'drag') return false;
+        this.transform.update(dx, dy);
+        const moves = this.transform.finish()?.elements || [];
+        const ids = moves.map(move => move.el.id);
+        const now = Date.now();
+        const session = this._nudgeSession;
+        const top = this.history.undoStack[this.history.undoStack.length - 1];
+        const sameElements = session && session.moves.length === moves.length &&
+            moves.every((move, index) => session.moves[index].el === move.el);
+        if (session && top === session.command && sameElements && now - session.time < NUDGE_MERGE_MS &&
+            this.history.redoStack.length === 0) {
+            moves.forEach((move, index) => Object.assign(session.moves[index], {
+                toX: move.toX, toY: move.toY, toPoints: move.toPoints
+            }));
+            session.time = now;
+        } else {
+            this.history.pushMove(moves, () => this._updateConnectedLines(ids));
+            this._nudgeSession = { command: this.history.undoStack[this.history.undoStack.length - 1], moves, time: now };
+        }
+        this._updateConnectedLines(ids);
+        this._refreshUI();
+        return true;
     }
 
     // ═════════════════════════════════════════════════════
@@ -3442,7 +1547,6 @@ export class App {
                 this._fitView(e.code === 'Digit2' ? this.selectionManager.selectedElements : this.elements);
                 return;
             }
-
 
             const boardKey = e.target === this.canvas || e.target === document || e.target === document.body || e.target === document.documentElement;
             const matrix = boardKey ? this._selectedMatrixWithCells() : null;
@@ -3548,6 +1652,8 @@ export class App {
             // ── Ctrl+V  Paste ─────────────────────
             if (ctrl && isPaste) {
                 if (this._selectedMatrixWithCells()) return;
+                // Let the native paste event import system-clipboard text/images (js/import/PasteDrop.js).
+                if (this.importer?.handlePasteShortcut(e)) return;
                 e.preventDefault();
                 this._pasteFromClipboard();
                 return;
@@ -3568,23 +1674,20 @@ export class App {
                 return;
             }
 
-            // ── Ctrl+=  Zoom In / Ctrl+-  Zoom Out ─
-            if (ctrl && (e.key === '=' || e.key === '+')) {
+            // ── Ctrl+=  Zoom In / Ctrl+-  Zoom Out / Ctrl+0  100% ─
+            if (ctrl && !e.altKey && (e.key === '=' || e.key === '+' || e.key === '-' || e.key === '0')) {
                 e.preventDefault();
-                const rect = this.canvas.getBoundingClientRect();
-                this.camera.zoomAt(1, rect.width / 2, rect.height / 2);
-                this._updateZoomDisplay();
-                this.renderer.markDirty();
-                this._autosave({ camera: true });
+                if (e.key === '0') this._zoomStep(0, DEFAULT_ZOOM);
+                else this._zoomStep(e.key === '-' ? -1 : 1);
                 return;
             }
-            if (ctrl && e.key === '-') {
-                e.preventDefault();
-                const rect = this.canvas.getBoundingClientRect();
-                this.camera.zoomAt(-1, rect.width / 2, rect.height / 2);
-                this._updateZoomDisplay();
-                this.renderer.markDirty();
-                this._autosave({ camera: true });
+
+            // ── Arrow keys  Nudge selection (Shift = 10) ─
+            if (boardKey && !ctrl && !e.altKey && e.key.startsWith('Arrow') && this.toolbar?.currentTool === 'select') {
+                const step = e.shiftKey ? 10 : 1;
+                const [dx, dy] = { ArrowLeft: [-step, 0], ArrowRight: [step, 0],
+                    ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key] || [0, 0];
+                if ((dx || dy) && this._nudgeSelection(dx, dy)) e.preventDefault();
                 return;
             }
 
@@ -3691,13 +1794,6 @@ export class App {
             if (updated) portCache.delete(el.id);
         }
         this.renderer.markDirty();
-    }
-
-    // ═════════════════════════════════════════════════════
-    // Focus Camera on Element
-    // ═════════════════════════════════════════════════════
-    _focusOnElement(el) {
-        this._fitView([el]);
     }
 
     // ═════════════════════════════════════════════════════
@@ -3877,6 +1973,7 @@ export class App {
         const sel = this.selectionManager.selectedElements;
         if (!sel.length) return;
         this._clipboard = sel.map(el => JSON.parse(JSON.stringify(el.serialize())));
+        this.importer?.onElementsCopied(this._clipboard);
     }
 
     _remapDuplicatedConnections(elements, idMap) {
@@ -4079,281 +2176,9 @@ export class App {
         this._refreshUI();
     }
 
-    // ═════════════════════════════════════════════════════
-    // Settings
-    // ═════════════════════════════════════════════════════
-    _bindSettings() {
-        // Close on backdrop click
-        document.getElementById('settings-modal')?.addEventListener('click', (e) => {
-            if (e.target.id === 'settings-modal') {
-                this._closeSettings();
-            }
-        });
-        document.getElementById('settings-close')?.addEventListener('click', () => {
-            this._closeSettings();
-        });
-
-        const $s = id => document.getElementById(id);
-
-        $s('settings-show-grid')?.addEventListener('change', (e) => {
-            this.settings.showGrid = e.target.checked;
-            this.renderer.markDirty();
-            this._saveSettings();
-        });
-        $s('settings-grid-spacing')?.addEventListener('input', (e) => {
-            const v = parseInt(e.target.value);
-            this.settings.gridSpacing = v;
-            const disp = $s('settings-grid-spacing-val');
-            if (disp) disp.textContent = v;
-            this.grid.baseSpacing = v;
-            this.renderer.markDirty();
-            this._saveSettings();
-        });
-        $s('settings-pen-size')?.addEventListener('input', (e) => {
-            const v = parseInt(e.target.value);
-            this.settings.defaultPenSize = v;
-            const disp = $s('settings-pen-size-val');
-            if (disp) disp.textContent = v;
-            this._saveSettings();
-        });
-        $s('settings-pen-smoothing')?.addEventListener('input', (e) => {
-            const v = parseInt(e.target.value);
-            this.settings.defaultPenSmoothing = v;
-            const disp = $s('settings-pen-smoothing-val');
-            if (disp) disp.textContent = v;
-            this._saveSettings();
-        });
-        $s('settings-stroke-width')?.addEventListener('input', (e) => {
-            const v = parseInt(e.target.value);
-            this.settings.defaultStrokeWidth = v;
-            const disp = $s('settings-stroke-width-val');
-            if (disp) disp.textContent = v;
-            this._saveSettings();
-        });
-    }
-
-    _syncSettingsUI() {
-        const s = this.settings;
-        const $s = id => document.getElementById(id);
-        const setCb = (id, val) => { const el = $s(id); if (el) el.checked = !!val; };
-        const setRange = (id, val, dispId) => {
-            const el = $s(id); if (el) el.value = val;
-            const d  = $s(dispId); if (d) d.textContent = val;
-        };
-        setCb('settings-show-grid', s.showGrid !== false);
-        setRange('settings-grid-spacing',  s.gridSpacing     || 40, 'settings-grid-spacing-val');
-        setRange('settings-pen-size',      s.defaultPenSize  || 2,  'settings-pen-size-val');
-        setRange('settings-pen-smoothing', s.defaultPenSmoothing || 3, 'settings-pen-smoothing-val');
-        setRange('settings-stroke-width',  s.defaultStrokeWidth ?? 2, 'settings-stroke-width-val');
-    }
-
-    _closeSettings() {
-        this._releaseSettingsModal?.();
-        this._releaseSettingsModal = null;
-        document.getElementById('settings-modal')?.classList.remove('open');
-    }
-
-    _saveSettings() {
-        try { localStorage.setItem('wb_settings', JSON.stringify(this.settings)); } catch (_) {}
-    }
-
-    _loadSettings() {
-        try {
-            const raw = localStorage.getItem('wb_settings');
-            if (raw) {
-                const saved = JSON.parse(raw);
-                if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
-                    if (typeof saved.showGrid === 'boolean') this.settings.showGrid = saved.showGrid;
-                    for (const [key, min, max, step] of [
-                        ['gridSpacing', 20, 120, 10],
-                        ['defaultPenSize', 1, 20, 1],
-                        ['defaultPenSmoothing', 1, 10, 1],
-                        ['defaultStrokeWidth', 1, 10, 1]
-                    ]) {
-                        const value = saved[key];
-                        if (Number.isInteger(value) && value >= min && value <= max &&
-                            (value - min) % step === 0) {
-                            this.settings[key] = value;
-                        }
-                    }
-                }
-            }
-        } catch (_) {}
-        if (this.grid) this.grid.baseSpacing = this.settings.gridSpacing;
-    }
-
-    // ═════════════════════════════════════════════════════
-    // localStorage Autosave (see core/AutosaveStore.js)
-    // ═════════════════════════════════════════════════════
-    _buildSnapshot() {
-        return {
-            version: 1,
-            elements: this.elements.map(el => el.serialize()),
-            camera: { x: this.camera.x, y: this.camera.y, zoom: this.camera.zoom }
-        };
-    }
-
-    /**
-     * Schedule a debounced local save (and a cloud-sync notification).
-     * { camera: true } marks a view-only change (pan / zoom): it is still saved
-     * locally but only notifies the cloud via a long trailing debounce.
-     */
-    _autosave({ camera = false } = {}) {
-        this._updateHistoryButtons();
-        if (this._skipAutosave) return;
-        if (camera) {
-            clearTimeout(this._cameraCloudTimer);
-            this._cameraCloudTimer = setTimeout(() => {
-                this._cameraCloudTimer = null;
-                this.cloudBoards?.onLocalChange();
-            }, CAMERA_CLOUD_SYNC_DELAY_MS);
-        } else {
-            this.cloudBoards?.onLocalChange();
-        }
-        if (this._autosaveTimer) clearTimeout(this._autosaveTimer);
-        const autosaveKey = this.autosaveKey;
-        this._autosaveTimer = setTimeout(() => {
-            this._autosaveTimer = null;
-            // Read-only shared views are never restored from local storage;
-            // avoid leaving a guest's private board copy on a shared device.
-            if (this.cloudBoards?.isCloudBoard && this.cloudBoards.isReadOnly) return;
-            // A delayed save must never write one board's snapshot under a
-            // different board's key after the user switches boards.
-            if (this.autosaveKey !== autosaveKey) return;
-            this._writeAutosave(autosaveKey);
-        }, AUTOSAVE_DELAY_MS);
-    }
-
-    /** Serialize and store the board under `key`; updates the "unsaved" indicator. */
-    _writeAutosave(key) {
-        let result;
-        try {
-            result = this.autosaveStore.save(key, this._buildSnapshot());
-        } catch (error) {
-            result = { ok: false, reason: 'error', error };
-        }
-        if (result.ok) {
-            this._autosaveFailed = false;
-            this._setAutosaveStatus(null);
-            return true;
-        }
-        if (result.reason === 'locked') {
-            this._setAutosaveStatus('locked');
-        } else {
-            console.warn('[Autosave]', result.reason, result.error);
-            const firstFailure = !this._autosaveFailed;
-            this._autosaveFailed = true;
-            this._setAutosaveStatus('failed');
-            if (firstFailure) {
-                this._toast(result.reason === 'quota'
-                    ? '自動儲存失敗：瀏覽器儲存空間不足，目前內容尚未儲存。請立即匯出 JSON 備份。'
-                    : '自動儲存失敗，目前內容尚未儲存。請立即匯出 JSON 備份。', 'error', 12000);
-            }
-        }
-        return false;
-    }
-
-    /** Immediate save (pagehide, import). Returns true when the snapshot was stored. */
-    _flushAutosave() {
-        if (this._autosaveTimer) clearTimeout(this._autosaveTimer);
-        this._autosaveTimer = null;
-        if (this._skipAutosave || (this.cloudBoards?.isCloudBoard && this.cloudBoards.isReadOnly)) return false;
-        return this._writeAutosave(this.autosaveKey);
-    }
-
-    _getAutosaveStatusEl() {
-        let el = document.getElementById('autosave-status');
-        if (el) return el;
-        el = document.createElement('button');
-        el.type = 'button';
-        el.id = 'autosave-status';
-        el.hidden = true;
-        el.setAttribute('role', 'status');
-        el.setAttribute('aria-live', 'polite');
-        el.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:11000;display:none;' +
-            'padding:6px 12px;border-radius:4px;border:1px solid #e57373;background:#3a2222;' +
-            'color:#ffb4b4;font-size:12px;cursor:pointer;';
-        el.addEventListener('click', () => this._onAutosaveStatusClick());
-        document.body.appendChild(el);
-        return el;
-    }
-
-    /** state: null (hide) | 'failed' | 'locked' */
-    _setAutosaveStatus(state) {
-        if (!state && !document.getElementById('autosave-status')) return;
-        const el = this._getAutosaveStatusEl();
-        el.dataset.state = state || '';
-        el.hidden = !state;
-        el.style.display = state ? '' : 'none';
-        if (state === 'locked') {
-            el.textContent = '未儲存（自動儲存已暫停）';
-            el.title = '自動存檔損毀，已暫停寫入以保護原始資料。點擊可選擇是否覆寫。';
-        } else if (state === 'failed') {
-            el.textContent = '未儲存';
-            el.title = '自動儲存失敗（可能是儲存空間不足）。點擊可匯出 JSON。';
-        }
-    }
-
-    _onAutosaveStatusClick() {
-        const state = this._getAutosaveStatusEl().dataset.state;
-        if (state === 'locked') {
-            if (confirm('要用目前白板內容覆寫損毀的自動存檔嗎？（損毀的原始資料已另外備份）')) {
-                this._resumeAutosave(this.autosaveKey);
-            }
-        } else if (state === 'failed') {
-            Serializer.exportJSON(this);
-        }
-    }
-
-    /** Explicit user action: allow writing over the (backed-up) corrupt autosave again. */
-    _resumeAutosave(key) {
-        this.autosaveStore.unlock(key);
-        this._setAutosaveStatus(null);
-        if (key === this.autosaveKey) this._autosave();
-    }
-
-    _tryLoadAutosave() {
-        const key = this.autosaveKey;
-        const result = this.autosaveStore.load(key, data => this._restoreFromData(data));
-        if (result.status === 'ok') {
-            const previousSkipAutosave = this._skipAutosave;
-            this._skipAutosave = true;   // restoring must not immediately re-save
-            try { this._refreshUI(); } finally { this._skipAutosave = previousSkipAutosave; }
-        } else if (result.status === 'corrupt') {
-            console.error('[Autosave load ERROR]', result.error?.stack || result.error);
-            this._handleCorruptAutosave(key, result);
-        }
-    }
-
-    /** Validate and apply autosave data; throws (leaving the board untouched) when invalid. */
-    _restoreFromData(data) {
-        const previousSkipAutosave = this._skipAutosave;
-        this._skipAutosave = true;
-        try {
-            Serializer.loadJSONData(this, data);
-        } finally {
-            this._skipAutosave = previousSkipAutosave;
-        }
-    }
-
-    _handleCorruptAutosave(key, { backupKey, error }) {
-        this._setAutosaveStatus('locked');
-        // Translate each sentence separately: the dictionary matches whole lines only.
-        const sep = i18n.locale === 'zh-TW' ? '' : ' ';
-        this._toast(i18n.t(backupKey
-            ? '自動存檔已損毀，原始資料已備份。'
-            : '自動存檔已損毀，且無法建立備份（原資料仍保留在瀏覽器中）。') +
-            sep + i18n.t('為避免覆蓋，自動儲存已暫停。') +
-            (error?.message ? ` (${error.message})` : ''), 'error', 15000);
-        // Deferred so the page can paint before the blocking prompt appears.
-        setTimeout(() => {
-            if (!this.autosaveStore.isLocked(key)) return;
-            if (confirm('存檔損毀，已備份。是否從空白白板開始？\n\n「確定」：從空白開始並恢復自動儲存。\n「取消」：維持暫停，原始資料不會被覆寫。')) {
-                this._resumeAutosave(key);
-            }
-        }, 0);
-    }
 }
+
+installAppModules(App);
 
 // ── Boot ────────────────────────────────────────────────
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {

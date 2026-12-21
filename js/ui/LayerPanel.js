@@ -4,12 +4,12 @@ import { i18n } from './I18n.js';
 /** Friendly layer names (translated through the i18n dictionary, which has these tool labels). */
 const TYPE_NAMES = {
     rectangle: '矩形', circle: '圓形', line: '線段', arrow: '箭頭', text: '文字', markdown: 'Markdown',
-    pen: '畫筆', matrix: '矩陣', stack: '堆疊', queue: '佇列', tree: '樹', graph: '圖論'
+    pen: '畫筆', matrix: '矩陣', stack: '堆疊', queue: '佇列', tree: '樹', graph: '圖論', image: '圖片'
 };
 const SNIPPET_LENGTH = 18;
 /** Element.label starts out as the English type name; only a different value is a user's rename. */
 const DEFAULT_LABELS = new Set(['rectangle', 'circle', 'ellipse', 'line', 'arrow', 'text', 'markdown', 'matrix',
-    'pen', 'queue', 'stack', 'tree', 'graph']);
+    'pen', 'queue', 'stack', 'tree', 'graph', 'image']);
 const customLabel = el => el.label && !DEFAULT_LABELS.has(String(el.label).toLowerCase()) ? el.label : '';
 
 /** First non-empty line of text/markdown content, trimmed for the layer list. */

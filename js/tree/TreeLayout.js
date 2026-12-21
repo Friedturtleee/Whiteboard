@@ -1,3 +1,5 @@
+import { tidyTreeX, treeLevelOffsets } from '../graph/GraphAutoLayout.js';
+
 export class TreeLayout {
     static layout(root, options = {}) {
         if (!root || root.value === null) return;
@@ -28,57 +30,38 @@ export class TreeLayout {
         const startX = options.startX || 0;
         const startY = options.startY || 0;
 
-        // Assign horizontal space to leaves, then center each parent over its
-        // child span. Unlike a plain in-order index, this keeps unary chains
-        // vertical and avoids reserving a full column for every node.
-        let leafX = startX;
-        const visited = new Set([root]);
-        const stack = [{
-            node: root,
-            depth: 0,
-            nextChildIndex: 0,
-            firstChild: null,
-            lastChild: null
-        }];
-
-        // Iterative postorder avoids call-stack overflow for imported chains
-        // and skips per-node filtered child arrays.
-        while (stack.length) {
-            const frame = stack[stack.length - 1];
-            const children = frame.node.children || [];
-            let child = null;
-            while (frame.nextChildIndex < children.length) {
-                const candidate = children[frame.nextChildIndex++];
-                if (candidate && candidate.value !== null) {
-                    child = candidate;
-                    break;
-                }
+        // Collect the tree top-down. Placeholder children (null or value
+        // null) are skipped, and a node reachable twice is placed once.
+        const nodes = [root];
+        const indexOf = new Map([[root, 0]]);
+        const children = [];
+        const depth = [0];
+        for (let head = 0; head < nodes.length; head++) {
+            const node = nodes[head];
+            const kids = [];
+            for (const child of node.children || []) {
+                if (!child || child.value === null || indexOf.has(child)) continue;
+                indexOf.set(child, nodes.length);
+                kids.push(nodes.length);
+                depth.push(depth[head] + 1);
+                nodes.push(child);
             }
+            children.push(kids);
+        }
+        const order = nodes.map((_, index) => index);
 
-            if (child) {
-                if (!frame.firstChild) frame.firstChild = child;
-                frame.lastChild = child;
-                if (!visited.has(child)) {
-                    visited.add(child);
-                    stack.push({
-                        node: child,
-                        depth: frame.depth + 1,
-                        nextChildIndex: 0,
-                        firstChild: null,
-                        lastChild: null
-                    });
-                }
-                continue;
-            }
-
-            if (frame.firstChild) {
-                frame.node.x = (frame.firstChild.x + frame.lastChild.x) / 2;
-            } else {
-                frame.node.x = leafX;
-                leafX += spacingX;
-            }
-            frame.node.y = startY + frame.depth * spacingY;
-            stack.pop();
+        // Reingold–Tilford: subtrees are packed as tightly as their
+        // contours allow (not one column per leaf) and each parent is
+        // centered over its children; unary chains stay vertical.
+        const xs = tidyTreeX(children, order, depth, spacingX);
+        const levelY = options.fanClearance === false
+            ? null
+            : treeLevelOffsets(children, order, xs, depth, spacingY, nodeRadius + 12);
+        let minX = Infinity;
+        for (let index = 0; index < nodes.length; index++) minX = Math.min(minX, xs[index]);
+        for (let index = 0; index < nodes.length; index++) {
+            nodes[index].x = startX + xs[index] - minX;
+            nodes[index].y = startY + (levelY ? levelY[depth[index]] : depth[index] * spacingY);
         }
     }
 
