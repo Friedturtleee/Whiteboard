@@ -12,8 +12,8 @@
 import { GraphElement } from '../graph/GraphElement.js';
 import { DEFAULT_OPTIONS, GENERATED_KINDS, generateStructure, randomSource, structureOptions } from '../graph/StructureGenerators.js';
 import { parseStructure } from '../graph/StructureInput.js';
-import { TreeElement } from '../tree/TreeElement.js?v=2';
-import { TreeParser } from '../tree/TreeParser.js?v=2';
+import { TreeElement } from '../tree/TreeElement.js';
+import { TreeParser } from '../tree/TreeParser.js';
 import { createDataTextArea } from '../ui/DataTextArea.js';
 import { h, joinStatus, segments } from './DataEditor.js';
 

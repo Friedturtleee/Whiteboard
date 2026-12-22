@@ -2,7 +2,7 @@
  * PNG export and "copy as image", for the selected objects or the whole board.
  * Installed onto App.prototype (see installAppModules in ./index.js).
  */
-import { renderElements, canvasToPNG, downloadBlob, exportName } from '../core/Serializer.js?v=2';
+import { renderElements, canvasToPNG, downloadBlob, exportName } from '../core/Serializer.js';
 import { i18n } from '../ui/I18n.js';
 
 const BOARD_PADDING = 40, SELECTION_PADDING = 24;

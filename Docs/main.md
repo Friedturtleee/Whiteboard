@@ -20,6 +20,9 @@ npm run test:browser
 ## 從哪裡開始讀
 
 - `index.html`：頁面 DOM、工具列／面板容器、CDN 函式庫與載入流程；最後由 loader 載入 `js/app.js`。
+  - 自己的 JS／CSS 一律以 `檔名?v=發布時間` 載入（`<head>` 第一段 script：用頁面的 Last-Modified 產生 import map 與 preload），因為 Cloudflare 會讓瀏覽器保留檔案 4 小時。**import 不要自己加 `?v=`**，同一個檔案會變成兩份。新增、刪除或改名 `js/` 的檔案後執行 `node tools/module-list.mjs`（`upload-to-github.cmd` 也會執行），新增 CSS 則加進 `STYLES`；`tests/page-files.test.js` 會檢查。
+  - 圖示字型只下載 `icon_names` 列出的圖示，用到新圖示要按字母順序加進去。文字物件專用的字型由 `js/core/WebFonts.js` 用到才下載。
+  - 啟動失敗時先自動重新下載所有檔案一次，仍失敗才顯示錯誤畫面；啟動後的錯誤只顯示提示，不蓋住白板。
 - `js/app.js`：`App` 主控制器。建立所有 manager/UI 元件，負責指標／鍵盤事件分派與元素建立流程。其餘功能拆在 `js/app/`（見下方「App 模組與工具」）。
 - `js/app/`：以 mixin 方式安裝到 `App.prototype` 的功能模組——`CameraView`（縮放動畫、滾輪、雙指）、`DataEditor`（側邊編輯器的共用流程與矩陣／堆疊／佇列）、`StructureEditor`（圖／樹編輯器與畫布上的節點操作）、`MarkdownEditor`（Markdown 側欄編輯器，文字操作在 `js/core/MarkdownEditing.js`）、`ElementDialogs`（關閉目前的編輯器）、`InlineEditing`（畫布上的文字與儲存格編輯器）、`MatrixCells`（儲存格選取、導覽、剪貼簿）、`MatrixMarks`（儲存格標記，存在 `highlights`）、`Settings`、`Autosave`；共用常數在 `constants.js`。
 - `js/app/`：以 mixin 方式安裝到 `App.prototype` 的功能模組——`CameraView`（縮放動畫、滾輪、雙指）、`DataEditor`（側邊編輯器的共用流程與矩陣／堆疊／佇列）、`StructureEditor`（圖／樹編輯器與畫布上的節點操作）、`MarkdownEditor`（Markdown 側欄編輯器，文字操作在 `js/core/MarkdownEditing.js`）、`ElementDialogs`（關閉目前的編輯器）、`InlineEditing`（畫布上的文字與儲存格編輯器）、`MatrixCells`（儲存格選取、導覽、剪貼簿）、`LineConnections`（線段／箭頭的吸附、跟隨與脫離；端點停在節點圓周）、`SequenceKeys`（堆疊／佇列項目的鍵盤操作）、`Settings`、`Autosave`；共用常數在 `constants.js`。

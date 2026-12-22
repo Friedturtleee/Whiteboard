@@ -8,7 +8,7 @@ import { withStore } from '../core/BrowserDatabase.js';
 import { MAX_BACKUP_BYTES, backupFileName, createBackup, isBackupText, readBackup, textKey } from '../core/BackupFile.js';
 import { Serializer } from '../core/Serializer.js';
 import { i18n } from '../ui/I18n.js';
-import { bindModal } from '../ui/Modal.js';
+import { bindModal, dialogHeader } from '../ui/Modal.js';
 
 const SETTINGS_KEY = 'backup-folder';
 const IS_SAFARI = typeof navigator !== 'undefined' && /^((?!chrome|chromium|android|crios|fxios|edg).)*safari/i.test(navigator.userAgent ?? '');
@@ -247,14 +247,10 @@ export class BackupModule {
 
     _openBackupDialog() {
         const overlay = make('div', 'modal-overlay'), dialog = make('div', 'modal-dialog backup-dialog');
-        const title = make('h3', '', '備份與還原');
-        title.id = 'backup-dialog-title';
-        dialog.setAttribute('aria-labelledby', title.id);
+        const { header, close } = dialogHeader('backup-dialog-title', '備份與還原');
+        dialog.setAttribute('aria-labelledby', 'backup-dialog-title');
         const content = make('div', 'backup-content');
-        const actions = make('div', 'modal-actions'), close = make('button', 'btn-primary', '關閉');
-        close.type = 'button';
-        actions.append(close);
-        dialog.append(title, content, actions);
+        dialog.append(header, content);
         overlay.append(dialog);
         const button = (label, run, className = 'btn-secondary') => {
             const element = make('button', className, label);

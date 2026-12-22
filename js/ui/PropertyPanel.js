@@ -1,4 +1,5 @@
 import { ColorPalette } from './ColorPalette.js';
+import { primaryFont } from '../core/WebFonts.js';
 import { i18n } from './I18n.js';
 
 /**
@@ -640,6 +641,46 @@ export class PropertyPanel {
         bindTextStyle('prop-underline', 'isUnderline');
     }
 
+    /**
+     * Keep the panel off the objects it belongs to: it sits on the right, or beside the toolbar when it would
+     * cover them there. It stays where it is while something is being dragged.
+     */
+    place() {
+        const { selectionManager, canvas, camera } = this.app, panel = this._panel;
+        const selected = selectionManager.selectedElements;
+        if (!selected.length || window.innerWidth <= 640) {
+            this._placedFor = '';
+            panel.classList.remove('on-left');
+            return;
+        }
+        const key = selected.map(el => el.id).join();
+        const isNew = key !== this._placedFor;
+        if (!isNew && this.app._activePointerId !== null) return;
+        this._placedFor = key;
+
+        const area = canvas.getBoundingClientRect();
+        const box = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+        for (const el of selected) {
+            const { x, y, w, h } = el.getBounds();
+            const from = camera.worldToScreen(x, y), to = camera.worldToScreen(x + w, y + h);
+            box.left = Math.min(box.left, from.x + area.left); box.right = Math.max(box.right, to.x + area.left);
+            box.top = Math.min(box.top, from.y + area.top); box.bottom = Math.max(box.bottom, to.y + area.top);
+        }
+        /** Share of the visible part of the selection that the panel hides on that side. */
+        const hidden = onLeft => {
+            panel.classList.toggle('on-left', onLeft);
+            const rect = panel.getBoundingClientRect();
+            const overlap = (from, to, start, end) => Math.max(0, Math.min(to, end) - Math.max(from, start));
+            const seen = Math.max(1, overlap(box.left, box.right, area.left, area.right)) *
+                Math.max(1, overlap(box.top, box.bottom, area.top, area.bottom));
+            return overlap(box.left, box.right, rect.left, rect.right) * overlap(box.top, box.bottom, rect.top, rect.bottom) / seen;
+        };
+        const wasLeft = panel.classList.contains('on-left');
+        const right = hidden(false), left = hidden(true);
+        const stay = !isNew && (wasLeft ? left : right) <= 0.15;
+        panel.classList.toggle('on-left', stay ? wasLeft : right > 0.15 && left < right);
+    }
+
     update({ selectionOnly = false } = {}) {
         const sel = this.app.selectionManager;
         const selected = editableSelection(sel);
@@ -716,6 +757,8 @@ export class PropertyPanel {
         // One current colour, or none marked when the selected objects differ.
         const colored = selected.filter(usesColor);
         document.getElementById('color-section').hidden = colored.length === 0;
+        // Next to the colours for marking nodes or cells, say what these are for.
+        document.getElementById('color-label').hidden = selected.length > 1 || !['graph', 'matrix'].includes(el.type);
         this._palette.setCurrent(colored.every(item => item.color === colored[0].color) ? colored[0]?.color : null);
 
         // Font family & text styles: show only for text elements
@@ -728,8 +771,8 @@ export class PropertyPanel {
             fontFamilyRow.hidden = textStylesRow.hidden = !text;
             if (text) {
                 if (fontSelect) {
-                    const opts = Array.from(fontSelect.options).map(o => o.value);
-                    fontSelect.value = opts.includes(text.fontFamily) ? text.fontFamily : opts[0];
+                    const font = primaryFont(text.fontFamily);
+                    fontSelect.value = [...fontSelect.options].find(option => primaryFont(option.value) === font)?.value ?? '';
                 }
                 // Update button states
                 const setBtn = (id, prop) => {

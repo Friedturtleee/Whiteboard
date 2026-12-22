@@ -2,7 +2,7 @@
  * Local autosave (AutosaveStore), status indicator and corrupt-snapshot recovery.
  * Installed onto App.prototype (see installAppModules in ./index.js).
  */
-import { Serializer } from '../core/Serializer.js?v=2';
+import { Serializer } from '../core/Serializer.js';
 
 import { withStore } from '../core/BrowserDatabase.js';
 import { i18n } from '../ui/I18n.js';

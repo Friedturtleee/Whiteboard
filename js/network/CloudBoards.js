@@ -1,5 +1,5 @@
 import { i18n } from '../ui/I18n.js';
-import { Serializer } from '../core/Serializer.js?v=2';
+import { Serializer } from '../core/Serializer.js';
 import { SharePanel } from './SharePanel.js';
 
 const CLOUD_CACHE_PREFIX = 'cp_whiteboard_cloud_v1';
@@ -44,7 +44,7 @@ export class CloudBoards {
         this.statusOverride = '';
         // Visitors of a site without a cloud server should not see a button that cannot work.
         const trigger = document.getElementById('btn-cloud-boards');
-        if (trigger?.style && !this._configured() && !LOCAL_HOSTS.includes(location.hostname)) trigger.style.display = 'none';
+        if (trigger && !this._configured() && !LOCAL_HOSTS.includes(location.hostname)) trigger.hidden = true;
         this._renderStatus();
         const openingSharedBoard = this._hasShareParams();
         this._openSharedUrl();
@@ -707,7 +707,7 @@ export class CloudBoards {
             }
             if (connection.board.id !== board.id) throw new Error('分享連結與白板不相符。');
             const [{ BoardCollaboration }, { PendingUpdates }] = await Promise.all([
-                import('./BoardCollaboration.js?v=2'), import('./PendingUpdates.js')
+                import('./BoardCollaboration.js'), import('./PendingUpdates.js')
             ]);
             const pendingUpdates = requestedUserId ? new PendingUpdates(requestedUserId, board.id) : null;
             const unsentRecords = pendingUpdates ? await pendingUpdates.load() : [];

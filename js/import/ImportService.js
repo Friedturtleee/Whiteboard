@@ -5,10 +5,10 @@
  *
  * Imports run one at a time (queued). Read-only cloud boards reject imports.
  */
-import { ELEMENT_TYPES } from '../core/Serializer.js?v=2';
-import { Serializer } from '../core/Serializer.js?v=2';
+import { ELEMENT_TYPES } from '../core/Serializer.js';
+import { Serializer } from '../core/Serializer.js';
 import { freeSpot } from '../core/FreeSpot.js';
-import { validateWhiteboardElement } from '../core/WhiteboardElementValidation.js?v=2';
+import { validateWhiteboardElement } from '../core/WhiteboardElementValidation.js';
 import { IMPORT_LIMITS, importError, normalizeImportInput, normalizeHint, sanitizeOptions } from './ImportInput.js';
 
 const RASTER_EXTENSIONS = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;

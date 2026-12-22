@@ -1,4 +1,4 @@
-import { bindModal } from './Modal.js';
+import { bindModal, dialogHeader } from './Modal.js';
 import { Flyout } from './Flyout.js';
 
 /** Real shortcuts (see Toolbar.js and app.js _bindKeyboard). "Mod" = Ctrl on Windows/Linux, ⌘ on macOS. */
@@ -41,11 +41,9 @@ function buildShortcutsDialog() {
     overlay.className = 'modal-overlay';
     const dialog = document.createElement('div');
     dialog.className = 'modal-dialog shortcuts-dialog';
-    const title = document.createElement('h3');
-    title.id = 'shortcuts-dialog-title';
-    title.textContent = '快捷鍵';
-    dialog.setAttribute('aria-labelledby', title.id);
-    dialog.appendChild(title);
+    const { header, close } = dialogHeader('shortcuts-dialog-title', '快捷鍵');
+    dialog.setAttribute('aria-labelledby', 'shortcuts-dialog-title');
+    dialog.appendChild(header);
     const hint = document.createElement('p');
     hint.className = 'shortcuts-hint';
     hint.textContent = '雙擊物件可編輯內容；右鍵拖曳空白處可暫時平移。';
@@ -79,14 +77,6 @@ function buildShortcutsDialog() {
         columns.appendChild(section);
     }
 
-    const actions = document.createElement('div');
-    actions.className = 'modal-actions';
-    const close = document.createElement('button');
-    close.type = 'button';
-    close.className = 'btn-primary';
-    close.textContent = '關閉';
-    actions.appendChild(close);
-    dialog.appendChild(actions);
     overlay.appendChild(dialog);
     return { overlay, dialog, close };
 }
@@ -135,6 +125,9 @@ export function labelTooltipControls(root) {
 /** Labels, bounded tooltips, number steppers, shortcut help and collapsible panels for the canvas UI. */
 export function initInterface(app) {
     labelTooltipControls(document);
+    document.querySelectorAll('kbd[data-keys]').forEach(kbd => {
+        kbd.textContent = kbd.dataset.keys.replace('Mod+', isMac ? '⌘' : 'Ctrl+');
+    });
     document.querySelectorAll('button .material-symbols-outlined').forEach(icon =>
         icon.setAttribute('aria-hidden', 'true'));
     const fields = { 'prop-x': 'X 位置', 'prop-y': 'Y 位置', 'prop-w': '寬度',

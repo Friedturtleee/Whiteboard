@@ -1,3 +1,23 @@
+/** Title row of a dialog with its close button: { header, close }. */
+export function dialogHeader(id, text) {
+    const header = document.createElement('div');
+    header.className = 'dialog-header';
+    const title = document.createElement('h3');
+    title.id = id;
+    title.textContent = text;
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'dialog-close';
+    close.setAttribute('aria-label', '關閉');
+    const icon = document.createElement('span');
+    icon.className = 'material-symbols-outlined';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = 'close';
+    close.append(icon);
+    header.append(title, close);
+    return { header, close };
+}
+
 /** Keep keyboard focus and shortcuts inside an open modal. */
 export function bindModal(dialog, { onCancel, onConfirm, initialFocus } = {}) {
     const overlay = dialog.parentElement;

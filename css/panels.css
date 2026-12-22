@@ -35,6 +35,15 @@
     scrollbar-color: var(--border-strong) transparent;
 }
 #property-panel.visible { display: block; }
+/* Beside the toolbar instead, when it would cover the selected objects (PropertyPanel.place). */
+#property-panel.on-left {
+    position: fixed;
+    top: 10px;
+    left: calc(var(--edge) + var(--tool-btn-size) + 14px + 8px);
+    width: 228px;
+    max-height: calc(100dvh - 20px);
+}
+@media (max-width: 1000px) { #property-panel.on-left { top: 62px; max-height: calc(100dvh - 72px); } }
 
 .property-panel-header {
     display: flex;
@@ -228,7 +237,7 @@ html:lang(en) .panel-row label { flex-basis: 74px; }
 /* ===== Colour palette (js/ui/ColorPalette.js) ===== */
 .color-palette {
     display: grid;
-    grid-template-columns: repeat(5, var(--swatch-size));
+    grid-template-columns: repeat(var(--swatch-columns), var(--swatch-size));
     justify-content: space-between;
     gap: 6px 0;
 }
@@ -331,7 +340,7 @@ input.color-hue[type="range"]::-webkit-slider-thumb { margin-top: calc((10px - v
 .color-done:hover { background: var(--accent-hover); }
 
 button:disabled { opacity: 0.45; cursor: default; }
-.selection-actions > button { width: 100%; min-height: 32px; font-size: 13px; border-radius: var(--radius-control); }
+.selection-actions > button, #play-algorithm, #play-matrix-algorithm { width: 100%; min-height: 34px; padding: 4px 6px; font-size: 13px; border-radius: var(--radius-control); }
 .selection-actions p { margin-top: 8px; font-size: 12px; color: var(--text-secondary); }
 .selection-action-buttons { display: flex; gap: 6px; margin-top: 6px; }
 .selection-action-buttons button { flex: 1; min-height: var(--control-height); padding: 0 3px; font-size: 12px; border-radius: var(--radius-control); }
@@ -464,8 +473,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 .modal-overlay {
     position: fixed;
     top: 0; left: 0; right: 0; bottom: 0;
-    background: rgba(0, 0, 0, 0.65);
-    backdrop-filter: blur(3px);
+    background: var(--bg-overlay);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -475,32 +483,54 @@ button:disabled { opacity: 0.45; cursor: default; }
 }
 
 .modal-dialog {
-    background: var(--bg-primary);
+    background: var(--bg-panel);
     border: 1px solid var(--border-color);
-    border-top: 2px solid var(--accent);
-    border-radius: 10px;
-    padding: 20px 22px 18px;
+    border-radius: var(--radius-panel);
+    padding: 0 20px 18px;
     width: 480px;
     max-width: 94vw;
     max-height: calc(100dvh - 32px);
     overflow-y: auto;
     overscroll-behavior: contain;
-    box-shadow: 0 16px 56px rgba(0,0,0,0.7), 0 2px 12px rgba(0,0,0,0.4);
-    animation: dialogIn 0.18s cubic-bezier(0.2, 0.8, 0.4, 1);
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55);
+    animation: dialogIn 0.15s ease;
 }
 @keyframes dialogIn {
-    from { opacity: 0; transform: scale(0.95) translateY(-10px); }
-    to   { opacity: 1; transform: scale(1) translateY(0); }
+    from { opacity: 0; transform: translateY(-8px); }
+    to   { opacity: 1; transform: translateY(0); }
 }
-.modal-dialog h3 {
+/* The title row of every dialog; it stays in view while the rest scrolls. */
+.dialog-header, .settings-header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 10px 10px 20px;
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--border-color);
     font-size: 15px;
     font-weight: 600;
     color: var(--text-primary);
-    margin-bottom: 14px;
-    letter-spacing: 0.3px;
-    padding-bottom: 10px;
-    border-bottom: 1px solid var(--border-color);
 }
+.dialog-header { margin: 0 -20px 14px; }
+.dialog-header h3 { margin: 0; font: inherit; }
+.dialog-close {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    border-radius: var(--radius-control);
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+.dialog-close:hover { background: var(--bg-hover); color: var(--text-primary); }
+.dialog-close .material-symbols-outlined { font-size: 20px; line-height: 1; }
 
 .modal-dialog select {
     width: 100%;
@@ -620,12 +650,11 @@ button:disabled { opacity: 0.45; cursor: default; }
 }
 
 /* ===== Keyboard shortcut overlay ===== */
-.shortcuts-dialog { width: 980px; padding-bottom: 0; }
-.shortcuts-dialog .modal-actions { position: sticky; bottom: 0; margin: 0; padding: 10px 0 14px; background: inherit; }
+.shortcuts-dialog { width: 980px; }
 .shortcuts-hint {
     font-size: 12px;
     color: var(--text-muted);
-    margin: -4px 0 12px;
+    margin: 0 0 12px;
 }
 /* Columns on wide screens so the whole reference fits without scrolling. */
 .shortcuts-columns {
@@ -707,6 +736,7 @@ button:disabled { opacity: 0.45; cursor: default; }
     font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 20;
     flex-shrink: 0;
 }
+.ctx-item kbd { margin-inline-start: auto; padding-inline-start: 20px; font: inherit; font-size: 12px; color: var(--text-muted); }
 .ctx-item:hover,
 .ctx-item:focus-visible {
     background: var(--bg-hover);
@@ -761,8 +791,8 @@ button:disabled { opacity: 0.45; cursor: default; }
 #settings-panel {
     background: var(--bg-secondary);
     border: 1px solid var(--border-color);
-    border-radius: 8px;
-    width: 320px;
+    border-radius: var(--radius-panel);
+    width: 340px;
     max-width: 100%;
     max-height: calc(100dvh - 32px);
     overflow-y: auto;
@@ -774,32 +804,6 @@ button:disabled { opacity: 0.45; cursor: default; }
     to   { opacity: 1; transform: translateY(0); }
 }
 
-.settings-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 12px 16px;
-    border-bottom: 1px solid var(--border-color);
-    font-size: 14px;
-    font-weight: 500;
-    color: var(--text-primary);
-}
-#settings-close {
-    width: 28px;
-    height: 28px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: transparent;
-    border: none;
-    border-radius: 4px;
-    color: var(--text-secondary);
-    cursor: pointer;
-    padding: 0;
-    font-size: 0;
-}
-#settings-close:hover { background: var(--bg-hover); color: var(--text-primary); }
-#settings-close .material-symbols-outlined { font-size: 18px; line-height: 1; }
 
 .settings-body {
     padding: 10px 0 12px;
@@ -855,6 +859,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 /* ===== Touch screens ===== */
 @media (pointer: coarse) {
     #right-panels { width: 256px; }
+    #property-panel.on-left { width: 256px; }
     .property-panel-header button,
     .layer-panel-header button { width: 40px; height: 40px; }
     .layer-panel-header h2, .property-panel-header h2 { font-size: 15px; }
@@ -868,7 +873,7 @@ button:disabled { opacity: 0.45; cursor: default; }
     .num-field input[type="number"] { font-size: 16px; }
     .num-spinners button { width: 34px; height: 20px; font-size: 12px; }
     .text-style-btn { font-size: 14px; }
-    .selection-actions > button,
+    .selection-actions > button, #play-algorithm, #play-matrix-algorithm,
     .selection-action-buttons button { min-height: 40px; font-size: 14px; }
         /* No hover on touch: the buttons and the drag grip are always there. */
     .layer-item { font-size: 15px; }
@@ -883,13 +888,14 @@ button:disabled { opacity: 0.45; cursor: default; }
     .modal-dialog input[type="checkbox"] { width: 22px; height: 22px; }
     .modal-dialog label { font-size: 15px; }
     .ctx-item { min-height: 44px; font-size: 15px; }
+    .ctx-item kbd { display: none; }
     #rename-input { font-size: 16px; min-height: 44px; }
     .color-popover { width: 272px; }
     .color-popover .color-hex { font-size: 16px; }
     .settings-row { min-height: 44px; font-size: 15px; }
     .settings-row input[type="checkbox"] { width: 24px; height: 24px; }
-    #settings-close { width: 44px; height: 44px; }
-    #settings-close .material-symbols-outlined { font-size: 24px; }
+    .dialog-close { width: 44px; height: 44px; }
+    .dialog-close .material-symbols-outlined { font-size: 24px; }
     select, input[type="number"], input[type="text"] { font-size: 16px; }
 }
 

@@ -3,16 +3,16 @@
  */
 import { ShapeElement } from '../elements/ShapeElement.js';
 import { TextElement } from '../elements/TextElement.js';
-import { MatrixElement } from '../elements/MatrixElement.js?v=5';
+import { MatrixElement } from '../elements/MatrixElement.js';
 import { StackElement } from '../elements/StackElement.js';
 import { QueueElement } from '../elements/QueueElement.js';
 import { PenElement } from '../elements/PenElement.js';
 import { MermaidElement } from '../elements/MermaidElement.js';
 import { MarkdownElement } from '../elements/MarkdownElement.js';
 import { ImageElement } from '../elements/ImageElement.js';
-import { TreeElement } from '../tree/TreeElement.js?v=2';
+import { TreeElement } from '../tree/TreeElement.js';
 import { GraphElement } from '../graph/GraphElement.js';
-import { validateWhiteboardElement } from './WhiteboardElementValidation.js?v=2';
+import { validateWhiteboardElement } from './WhiteboardElementValidation.js';
 import { MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM } from '../canvas/Camera.js';
 import { elementsInPaintOrder } from './ElementOrder.js';
 

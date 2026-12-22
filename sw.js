@@ -1,12 +1,13 @@
 /**
  * Service worker: the board opens without a network, and browsers offer to install it as an app.
  *
- * The site's own files always come from the network when there is one, so a new version shows up at the next
- * load as usual; the copy in the cache is only used when the network fails. Versioned libraries and fonts from
+ * The page always comes from the network when there is one, so a new version shows up at the next load as usual;
+ * the copy in the cache is only used when the network fails. The page asks for its files as `name?v=<publish time>`
+ * (see index.html), which never change under the same address and are served from the cache. Versioned libraries and fonts from
  * CDNs never change under the same address and are served from the cache. Nothing else (cloud API, sign-in)
  * passes through here.
  */
-const CACHE = 'cp-whiteboard-1';
+const CACHE = 'cp-whiteboard-2';
 const LIBRARY_HOSTS = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('install', () => self.skipWaiting());
@@ -40,6 +41,26 @@ async function networkFirst(event) {
     }
 }
 
+/** One of the app's files under its versioned address: stored once, replacing the copy of the version before. */
+async function versionedFile(event) {
+    const { request } = event;
+    const cache = await caches.open(CACHE);
+    const cached = await cache.match(request);
+    if (cached) return cached;
+    try {
+        const response = await fetch(request);
+        if (response.ok) event.waitUntil((async copy => {
+            await cache.delete(request, { ignoreSearch: true });
+            await store(request, copy);
+        })(response.clone()));
+        return response;
+    } catch (error) {
+        const older = await cache.match(request, { ignoreSearch: true });
+        if (older) return older;
+        throw error;
+    }
+}
+
 async function cacheFirst(event) {
     const cached = await caches.match(event.request);
     if (cached) return cached;
@@ -55,6 +76,6 @@ self.addEventListener('fetch', event => {
     if (url.origin === self.location.origin) {
         // Only the app: not 404 pages or other documents that may live on the same site.
         if (request.mode === 'navigate' && url.pathname !== new URL(self.registration.scope).pathname && !url.pathname.endsWith('/index.html')) return;
-        event.respondWith(networkFirst(event));
+        event.respondWith(url.searchParams.has('v') ? versionedFile(event) : networkFirst(event));
     } else if (LIBRARY_HOSTS.includes(url.hostname)) event.respondWith(cacheFirst(event));
 });

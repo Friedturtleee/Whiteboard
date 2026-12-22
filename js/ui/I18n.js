@@ -84,7 +84,6 @@ Enter 編輯；Ctrl/⌘+C/X/V 複製、剪下或貼上。|Press Enter to edit. C
 物件操作|Object actions
 物件名稱|Object name
 重新命名|Rename
-複製|Duplicate
 轉換為前綴和|Convert to prefix sum
 轉換為差分|Convert to difference array
 上移一層|Move up one layer
@@ -92,12 +91,8 @@ Enter 編輯；Ctrl/⌘+C/X/V 複製、剪下或貼上。|Press Enter to edit. C
 移至最上層|Bring to front
 移至最下層|Send to back
 刪除|Delete
-載入失敗|Load failed
-必要模組載入失敗|A required module failed to load
-錯誤資訊|Error details
-錯誤位置|Error location
 重新載入|Reload
-清除本機暫存並重載|Clear local cache and reload
+發生錯誤，剛才的操作可能沒有完成。白板會照常自動儲存。|Something went wrong, so the last action may not have finished. The board is still saved as usual.
 未知錯誤|Unknown error
 就緒|Ready
 載入字型…|Loading fonts…
@@ -108,6 +103,7 @@ Enter 編輯；Ctrl/⌘+C/X/V 複製、剪下或貼上。|Press Enter to edit. C
 初始化…|Initializing…
 載入中|Loading
 語言|Language
+圓體|Rounded
 介面語言|Interface language
 格線|Grid
 顯示格線|Show grid
@@ -134,7 +130,6 @@ CP WhiteBoard (檢查中...)|CP WhiteBoard (checking…)
 例：|Example:
 版本|Version
 重新命名|Rename
-複製|Duplicate
 轉換為前綴和|Convert to prefix sum
 轉換為差分|Convert to difference array
 上移一層|Move up one layer
@@ -220,6 +215,7 @@ Safari 會刪除七天沒有使用的網站資料，請記得下載備份。|Saf
 標記節點與邊|Mark nodes and edges
 清除標記|Clear marks
 標記顏色|Mark colour
+線條顏色|Line colour
 點節點或邊來標記，再點一次取消。|Click a node or edge to mark it, click again to clear.
 起點|Start
 演算法|Algorithm
@@ -424,7 +420,7 @@ Y 位置|Y position
 平移（按住 Space 暫時平移）|Pan (hold Space to pan temporarily)
 取消復原（替代）|Redo (alternative)
 複製／剪下／貼上物件|Copy / cut / paste objects
-建立副本|Create duplicate
+建立副本|Duplicate
 全選|Select all
 刪除選取|Delete selection
 取消目前操作並回到選取|Cancel the current action and return to Select

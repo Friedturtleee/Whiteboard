@@ -88,9 +88,9 @@ test('interface text translates both ways between Traditional Chinese and Englis
     assert.equal(translateText('Before switching boards, export or clear the previous account\'s recovery draft.', 'zh-TW'), '切換白板前，請先匯出或清除舊帳號的復原草稿。');
     assert.equal(translateText('矩陣'), 'Matrix');
     assert.equal(translateText('繁體中文'), 'Traditional Chinese');
-    assert.equal(translateText('必要模組載入失敗'), 'A required module failed to load');
+    assert.equal(translateText('字型載入失敗'), 'Font loading failed');
     assert.equal(translateText('Traditional Chinese', 'zh-TW'), '繁體中文');
-    assert.equal(translateText('A required module failed to load', 'zh-TW'), '必要模組載入失敗');
+    assert.equal(translateText('Font loading failed', 'zh-TW'), '字型載入失敗');
     assert.equal(translateText('第 3 行：每行一條邊，權重寫在最後。'), 'Line 3: Write one edge per line, with the weight last.');
     assert.equal(translateText('編輯文字'), 'Edit text');
     assert.equal(translateText('文字編輯器'), 'Text editor');
@@ -1674,7 +1674,7 @@ test('text hydration normalizes legacy fonts without mutating saved data', () =>
     assert.equal(element.text, 'Text');
     element.deserialize(data);
     assert.equal(element.text, 'legacy text');
-    assert.equal(element.fontFamily, "'Zen Maru Gothic', sans-serif");
+    assert.equal(element.fontFamily, "'Chiron GoRound TC', sans-serif");
     assert.equal(element.isBold, true);
     assert.equal(data.fontFamily, 'Segoe UI');
 });

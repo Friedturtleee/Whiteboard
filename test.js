@@ -828,6 +828,7 @@ try {
         }
         const { width, height } = note;
         const wideHeight = height;
+        note._layoutCost = 0;                 // a slow machine would only lay out again after the drag
         note.onResizeStart();
         const narrowHeight = note.reflow(width / 3);
         note.onResizeEnd();
@@ -1513,7 +1514,7 @@ try {
     }
     const structureEditor = await page.evaluate(async () => {
         const [{ TreeElement }, { GraphElement }] = await Promise.all([
-            import('/js/tree/TreeElement.js?v=2'),
+            import('/js/tree/TreeElement.js'),
             import('/js/graph/GraphElement.js')
         ]);
         const app = window.__whiteboard;

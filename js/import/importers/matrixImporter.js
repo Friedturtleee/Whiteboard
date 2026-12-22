@@ -8,10 +8,10 @@
  * stack / queue: a flat list of values (offered as alternatives; JSON arrays
  *   with an explicit hint are accepted too).
  */
-import { MatrixElement } from '../../elements/MatrixElement.js?v=5';
+import { MatrixElement } from '../../elements/MatrixElement.js';
 import { StackElement } from '../../elements/StackElement.js';
 import { QueueElement } from '../../elements/QueueElement.js';
-import { parsePastedMatrixRows, formatDataToken, isTabularMatrixInput } from '../../core/DataTokens.js?v=2';
+import { parsePastedMatrixRows, formatDataToken, isTabularMatrixInput } from '../../core/DataTokens.js';
 import { importError, IMPORT_LIMITS } from '../ImportInput.js';
 import { inputText, splitWhitespace, isIntegerToken, isNumberToken } from '../textUtils.js';
 

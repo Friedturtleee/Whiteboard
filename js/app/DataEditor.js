@@ -5,10 +5,10 @@
  * graph and tree in StructureEditor.js): preview while typing, one undo step on confirm, exact
  * restoration on cancel. Installed onto App.prototype (see installAppModules in ./index.js).
  */
-import { MatrixElement } from '../elements/MatrixElement.js?v=5';
+import { MatrixElement } from '../elements/MatrixElement.js';
 import { StackElement } from '../elements/StackElement.js';
 import { QueueElement } from '../elements/QueueElement.js';
-import { splitDataTokens, formatDataToken } from '../core/DataTokens.js?v=2';
+import { splitDataTokens, formatDataToken } from '../core/DataTokens.js';
 import { getOpenSidePanel, openSidePanel } from '../ui/SidePanel.js';
 import { createDataTextArea } from '../ui/DataTextArea.js';
 import { i18n } from '../ui/I18n.js';

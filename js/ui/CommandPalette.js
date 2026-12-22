@@ -87,7 +87,7 @@ export class CommandPalette {
         return [...edit,
             command('fit_screen', '顯示全部', () => app._fitView(), 'Shift+1'),
             ...(app.cloudBoards?.isCloudBoard ? [] : [command('add', '新增白板', () => app._addLocalBoard())]), ...boards,
-            command('backup', '備份與還原…', () => app._openBackupDialog()),
+            command('cloud_upload', '備份與還原…', () => app._openBackupDialog()),
             command('download', '匯出 JSON', press('btn-export-json'), 'Ctrl+S'), command('image', '匯出 PNG', press('btn-export-png')),
             command('cloud', '雲端白板', press('btn-cloud-boards')), command('settings', '設定', press('btn-settings')),
             command('help', '快捷鍵', press('btn-shortcuts'), '?'), ...objects];

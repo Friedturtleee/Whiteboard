@@ -17,7 +17,7 @@ import { SelectionManager } from './core/SelectionManager.js';
 import { LayerManager } from './core/LayerManager.js';
 import { Transform } from './core/Transform.js';
 import { History } from './core/History.js';
-import { Serializer } from './core/Serializer.js?v=2';
+import { Serializer } from './core/Serializer.js';
 
 import { AutosaveStore } from './core/AutosaveStore.js';
 import { LocalBoardIndex } from './core/LocalBoardIndex.js';
@@ -25,7 +25,7 @@ import { LocalBoardIndex } from './core/LocalBoardIndex.js';
 // ── Elements ────────────────────────────────────────────
 import { ShapeElement } from './elements/ShapeElement.js';
 
-import { MatrixElement } from './elements/MatrixElement.js?v=5';
+import { MatrixElement } from './elements/MatrixElement.js';
 import { StackElement } from './elements/StackElement.js';
 import { QueueElement } from './elements/QueueElement.js';
 
@@ -43,7 +43,7 @@ import { getOpenSidePanel } from './ui/SidePanel.js';
 import { initInterface } from './ui/Interface.js';
 import { BrushCursor } from './ui/BrushCursor.js';
 import { bindModal } from './ui/Modal.js';
-import { CloudBoards } from './network/CloudBoards.js?v=2';
+import { CloudBoards } from './network/CloudBoards.js';
 import { i18n } from './ui/I18n.js';
 import { installImport } from './import/index.js';
 
@@ -392,6 +392,7 @@ export class App {
     _updatePanels() {
         this.propertyPanel.update();
         this._updateMarkControls();
+        this.propertyPanel.place();
         this.layerPanel.update();
         this._updateEmptyHint();
         this._updateZoomDisplay();
@@ -709,6 +710,7 @@ export class App {
         } finally {
             if (this._activePointerId === e.pointerId) this._activePointerId = null;
         }
+        this.propertyPanel?.place();        // a dragged object may have ended up behind the panel
     }
 
     /** Back from the temporary tool of a right-button drag on empty canvas. */
@@ -1810,7 +1812,7 @@ export class App {
         // Show all element-specific items
         ['ctx-rename', 'ctx-duplicate', 'ctx-bring-front', 'ctx-send-back',
          'ctx-layer-up', 'ctx-layer-down',
-         'ctx-delete', 'ctx-sep1', 'ctx-sep2'].forEach(id => {
+         'ctx-delete', 'ctx-sep2'].forEach(id => {
             const node = document.getElementById(id);
             if (node) node.style.display = '';
         });

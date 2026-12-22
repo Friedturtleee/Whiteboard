@@ -8,7 +8,7 @@
     position: fixed; left: -99999px; top: 0;
     display: flow-root; box-sizing: border-box; padding: 6px 8px;
     pointer-events: none;
-    font-family: Inter, 'Zen Maru Gothic', -apple-system, 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
+    font-family: Inter, 'Chiron GoRound TC', -apple-system, 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
     font-weight: 400;
     line-height: 1.6;
     text-align: left;
@@ -59,7 +59,7 @@
 
 .md-render-container code {
     padding: 0.12em 0.35em; border-radius: 4px;
-    font-family: 'JetBrains Mono', 'Fira Code', Consolas, 'Zen Maru Gothic', 'Noto Sans TC', monospace;
+    font-family: 'JetBrains Mono', 'Fira Code', Consolas, 'Chiron GoRound TC', 'Noto Sans TC', monospace;
     font-size: 0.88em; color: #e6b8a2; background: rgba(255, 255, 255, 0.08);
 }
 .md-render-container pre {
@@ -105,7 +105,7 @@
     flex: 1; min-height: 120px; width: 100%; padding: 10px 12px; box-sizing: border-box; resize: none;
     color: var(--text-primary); background: var(--bg-primary);
     border: 1px solid var(--border-color); border-radius: 8px;
-    font-family: 'JetBrains Mono', 'Fira Code', Consolas, 'Zen Maru Gothic', monospace;
+    font-family: 'JetBrains Mono', 'Fira Code', Consolas, 'Chiron GoRound TC', monospace;
     font-size: 14px; line-height: 1.6; tab-size: 4;
 }
 .markdown-source::placeholder { color: var(--text-muted); }

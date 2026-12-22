@@ -49,6 +49,10 @@ if "!GIT_EMAIL!"=="" (
 set "MSG=%~1"
 if "!MSG!"=="" set "MSG=Update whiteboard"
 
+rem A file added to js\ has to be listed in index.html; this updates the list (skipped without Node.js).
+where node >nul 2>nul
+if not errorlevel 1 node tools\module-list.mjs >nul 2>nul
+
 echo.
 echo [1/3] Commit on branch !BRANCH!
 rem Everything except the vendored node_modules folders.

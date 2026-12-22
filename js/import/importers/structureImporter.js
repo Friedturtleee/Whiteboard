@@ -7,7 +7,7 @@
  */
 import { GraphElement } from '../../graph/GraphElement.js';
 import { MAX_GRAPH_EDGES, parseStructure } from '../../graph/StructureInput.js';
-import { TreeElement } from '../../tree/TreeElement.js?v=2';
+import { TreeElement } from '../../tree/TreeElement.js';
 import { importError, IMPORT_LIMITS } from '../ImportInput.js';
 import { inputText, isNumberToken, boolOption } from '../textUtils.js';
 

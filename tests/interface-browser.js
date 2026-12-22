@@ -15,8 +15,6 @@ export async function checkInterface(page) {
     const translated = value => translateText(value, locale);
     assert.equal(await page.$eval('#settings-language option[value=\"zh-TW\"]', element => element.textContent),
         translated('繁體中文'));
-    assert.equal(await page.$eval('.err-subtitle', element => element.textContent),
-        translated('必要模組載入失敗'));
     for (const [selector, label] of [
         ['#btn-undo', '復原'],
         ['#btn-redo', '取消復原'],
@@ -122,7 +120,7 @@ export async function checkInterface(page) {
         ['ctx-graph-root', '設為根'],
         ['ctx-graph-relayout', '重新排版'],
         ['ctx-rename', '重新命名'],
-        ['ctx-duplicate', '複製'],
+        ['ctx-duplicate', '建立副本'],
         ['ctx-copy-image', '複製成圖片'],
         ['ctx-matrix-prefix', '轉換為前綴和'],
         ['ctx-matrix-diff', '轉換為差分'],

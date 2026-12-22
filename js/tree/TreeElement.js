@@ -5,7 +5,7 @@
  */
 import { i18n } from '../ui/I18n.js';
 import { Element } from '../core/Element.js';
-import { MAX_TREE_INPUT_LENGTH, MAX_TREE_NODES, TreeParser } from './TreeParser.js?v=2';
+import { MAX_TREE_INPUT_LENGTH, MAX_TREE_NODES, TreeParser } from './TreeParser.js';
 import { TreeLayout } from './TreeLayout.js';
 import { TreeRenderer } from './TreeRenderer.js';
 

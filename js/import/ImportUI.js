@@ -2,7 +2,7 @@
  * Import UI: the top-bar "匯入" button, the import dialog, and the result
  * toast with a quick "匯入為：…" switch for ambiguous text.
  */
-import { bindModal } from '../ui/Modal.js';
+import { bindModal, dialogHeader } from '../ui/Modal.js';
 import { i18n } from '../ui/I18n.js';
 
 const STYLE_ID = 'cp-import-style';
@@ -158,9 +158,9 @@ export class ImportUI {
         const errorBox = element('div', { class: 'dialog-error', hidden: true, role: 'alert' });
         const cancel = element('button', { type: 'button', text: '取消' });
         const confirm = element('button', { type: 'button', class: 'btn-primary', text: '匯入' });
-        const title = element('h3', { id: 'import-dialog-title', text: '匯入' });
+        const { header, close: closeButton } = dialogHeader('import-dialog-title', '匯入');
         const dialog = element('div', { class: 'modal-dialog import-dialog', 'aria-labelledby': 'import-dialog-title' }, [
-            title,
+            header,
             element('div', { class: 'import-dialog-row' }, [select, fileButton, fileInput]),
             textarea,
             detect,
@@ -182,6 +182,7 @@ export class ImportUI {
             overlay.remove();
         };
         this._closeDialog = close;
+        closeButton.addEventListener('click', () => cancel.click());
 
         const showError = message => {
             errorBox.textContent = message || '';

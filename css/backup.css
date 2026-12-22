@@ -5,9 +5,16 @@
 .backup-info { flex: 1; min-width: 0; }
 .backup-info h4 { margin: 0 0 4px; font-size: 14px; font-weight: 500; color: var(--text-primary); }
 .backup-info p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--text-secondary); overflow-wrap: anywhere; }
-.backup-section button { flex: none; }
+.backup-section button {
+    flex: none; min-height: 32px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-control);
+    background: var(--bg-tertiary); color: var(--text-primary); font-size: 13px; cursor: pointer;
+}
+.backup-section button:hover { background: var(--bg-hover); }
+.backup-section .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--text-on-accent); }
+.backup-section .btn-primary:hover { background: var(--accent-hover); }
 .backup-status[data-state="on"] span { color: var(--success); }
 .backup-status[data-state="paused"] span, .backup-status[data-state="failed"] span { color: var(--danger); }
 .boards-menu .flyout-label small[data-state="paused"], .boards-menu .flyout-label small[data-state="failed"] { color: var(--danger); }
 #btn-boards[data-backup="paused"] .board-name::after, #btn-boards[data-backup="failed"] .board-name::after { content: ' •'; color: var(--danger); }
+@media (pointer: coarse) { .backup-section button { min-height: 44px; font-size: 15px; } }
 @media (max-width: 480px) { .backup-section { flex-wrap: wrap; } .backup-info { flex-basis: 100%; } }

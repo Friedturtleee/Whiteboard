@@ -5,25 +5,79 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="referrer" content="no-referrer">
     <title>CP WhiteBoard — Competitive Programming Whiteboard</title>
-    <script src="js/cloud-config.js"></script>
-    <link rel="modulepreload" href="js/app.js?v=9">
+    <script>
+    /*
+     * Loads the app's own files as `name?v=<publish time>`.
+     *
+     * Browsers keep a site's scripts for hours while the page itself is refreshed, so right after an update they
+     * would run new and old files together. With the publish time in the address (the page's Last-Modified date)
+     * all files belong to the same version, without a build step. The import map gives the modules imported by
+     * other modules the same treatment; browsers without import maps just load them as before.
+     */
+    (function () {
+        /* module-list */
+        var MODULES = `
+            app.js app/Arrange.js app/Autosave.js app/Backup.js app/CameraView.js app/CopyAsInput.js app/DataEditor.js
+            app/ElementDialogs.js app/ExampleBoard.js app/GraphMarks.js app/ImageExport.js app/InlineEditing.js
+            app/LineConnections.js app/LocalBoards.js app/MarkdownEditor.js app/MatrixCells.js app/MatrixMarks.js
+            app/SequenceKeys.js app/Settings.js app/StructureEditor.js app/constants.js app/index.js canvas/Camera.js
+            canvas/Grid.js canvas/HitTest.js canvas/Renderer.js canvas/SceneCache.js canvas/Viewport.js
+            core/AutosaveStore.js core/BackupFile.js core/BrowserDatabase.js core/CanvasTextFit.js core/DataTokens.js
+            core/Element.js core/ElementOrder.js core/FreeSpot.js core/History.js core/InputText.js core/LayerManager.js
+            core/LayerNames.js core/LocalBoardIndex.js core/MarkdownEditing.js core/MatrixClipboard.js
+            core/SelectionManager.js core/Serializer.js core/Snapping.js core/Transform.js core/WebFonts.js
+            core/WhiteboardElementValidation.js elements/ImageElement.js elements/MarkdownElement.js
+            elements/MarkdownLayout.js elements/MatrixElement.js elements/MermaidElement.js elements/PenElement.js
+            elements/QueueElement.js elements/ShapeElement.js elements/StackElement.js elements/TextElement.js
+            graph/Algorithms.js graph/GraphAutoLayout.js graph/GraphElement.js graph/GraphLayout.js graph/GraphRenderer.js
+            graph/GridAlgorithms.js graph/StructureGenerators.js graph/StructureInput.js import/ExternalBridge.js
+            import/ImportInput.js import/ImportRegistry.js import/ImportService.js import/ImportUI.js import/PasteDrop.js
+            import/importers/boardImporter.js import/importers/contentImporters.js import/importers/matrixImporter.js
+            import/importers/structureImporter.js import/index.js import/mediaUtils.js import/textUtils.js
+            network/CloudBoards.js network/SharePanel.js tools/EraserTool.js tools/PenTool.js tools/ToolRegistry.js
+            tools/index.js tree/TreeElement.js tree/TreeLayout.js tree/TreeParser.js tree/TreeRenderer.js
+            ui/AlgorithmPlayer.js ui/BrushCursor.js ui/ColorPalette.js ui/CommandPalette.js ui/DataTextArea.js
+            ui/Flyout.js ui/I18n.js ui/Interface.js ui/LayerPanel.js ui/Modal.js ui/PropertyPanel.js ui/SidePanel.js
+            ui/ToolOptions.js ui/ToolSettings.js ui/Toolbar.js ui/palette.js vendor/perfect-freehand.js`;
+        var LAZY = `
+            core/TreeSourceValidation.js network/BoardCollaboration.js network/PendingUpdates.js network/Presence.js
+            vendor/clerk-zh-TW.js vendor/yjs.js`;
+        /* module-list end */
+        var STYLES = 'colors main toolbar panels side-panel data-editor command-palette backup arrange matrix-marks markdown';
+        var published = Date.parse(document.lastModified);
+        var testing = false;
+        try { testing = localStorage.getItem('wb_offline_test') === '1'; } catch (e) { /* private mode */ }
+        // Local servers never cache; a server that sends no date reports the current time.
+        var isLocal = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) && !testing;
+        var version = !isLocal && Date.now() - published > 5000 ? '?v=' + (published / 1000).toString(36) : '';
+        var list = function (text) { return text.trim().split(/\s+/); };
+        var modules = list(MODULES), html = '';
+        if (version) {
+            var map = {};
+            modules.concat(list(LAZY)).forEach(function (name) { map['./js/' + name] = './js/' + name + version; });
+            html += '<script type="importmap">' + JSON.stringify({ imports: map }) + '<\/script>';
+        }
+        html += '<script src="js/cloud-config.js' + version + '"><\/script>';
+        list(STYLES).forEach(function (name) { html += '<link rel="stylesheet" href="css/' + name + '.css' + version + '">'; });
+        modules.forEach(function (name) { html += '<link rel="modulepreload" href="js/' + name + version + '">'; });
+        document.write(html);
+        window.WHITEBOARD_FILES = {
+            app: 'js/app.js' + version,
+            all: modules.concat(list(LAZY)).map(function (name) { return 'js/' + name; })
+                .concat(list(STYLES).map(function (name) { return 'css/' + name + '.css'; }), 'js/cloud-config.js'),
+            version: version
+        };
+    })();
+    </script>
     <link rel="icon" type="image/svg+xml" href="costume1.svg">
     <link rel="manifest" href="manifest.webmanifest">
     <meta name="theme-color" content="#1e1e1e">
-    <link rel="stylesheet" href="css/colors.css?v=2">
-    <link rel="stylesheet" href="css/main.css?v=3">
-    <link rel="stylesheet" href="css/toolbar.css?v=2">
-    <link rel="stylesheet" href="css/panels.css?v=2">
-    <link rel="stylesheet" href="css/side-panel.css">
-    <link rel="stylesheet" href="css/data-editor.css">
-    <link rel="stylesheet" href="css/command-palette.css">
-    <link rel="stylesheet" href="css/backup.css">
-    <link rel="stylesheet" href="css/arrange.css">
-    <link rel="stylesheet" href="css/matrix-marks.css">
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200">
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;700&family=Roboto:wght@300;400&family=Fira+Code:wght@300;400&family=JetBrains+Mono:wght@300;400&family=Space+Mono&display=swap">
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@300;400;500;700&display=swap">
-    <link rel="stylesheet" href="css/markdown.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <!-- Only the icons listed here are downloaded (the whole font is 4 MB). A new icon has to be added, in alphabetical order. -->
+    <link rel="stylesheet" id="icon-font" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,300..400,0,0&icon_names=account_tree,add,align_horizontal_center,align_horizontal_left,align_horizontal_right,align_vertical_bottom,align_vertical_center,align_vertical_top,arrow_right_alt,arrow_selector_tool,category,check,checklist,chevron_left,chevron_right,circle,close,cloud,cloud_upload,code,code_blocks,content_copy,content_paste_go,delete,difference,download,draft,drag_indicator,draw,edit,edit_note,error,expand_less,expand_more,first_page,fit_screen,flip_to_back,flip_to_front,folder_open,format_bold,format_italic,format_list_bulleted,format_list_numbered,format_quote,function,functions,grid_on,help,horizontal_distribute,hub,image,ink_eraser,input,keyboard_arrow_down,keyboard_arrow_up,layers,link,lock,lock_open,markdown,my_location,north_east,pan_tool,pause,pen_size_2,photo_library,play_arrow,play_circle,rectangle,redo,refresh,remove,schema,search,settings,table,table_rows,timeline,title,undo,vertical_distribute,view_column,view_week,visibility,visibility_off,warning&display=block">
+    <!-- Interface, Markdown and code. Fonts that only some text objects use: js/core/WebFonts.js -->
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chiron+GoRound+TC:wght@400..700&family=Inter:wght@400..700&family=JetBrains+Mono:wght@400..700&display=swap">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.47/dist/katex.min.css"
           integrity="sha384-nH0MfJ44wi1dd7w6jinlyBgljjS8EJAh2JBoRad8a3VDw2K69vfaaqm4WnR+gXtA" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.2/styles/atom-one-dark.min.css"
@@ -257,6 +311,7 @@
             <button type="button" data-distribute="y" title="垂直均分間距" aria-label="垂直均分間距"><span class="material-symbols-outlined" aria-hidden="true">vertical_distribute</span></button>
         </div>
         <div class="panel-section" id="color-section">
+            <div class="graph-marks-head" id="color-label" hidden>線條顏色</div>
             <div id="color-grid" role="group" aria-label="色彩"></div>
         </div>
         <div class="panel-section">
@@ -281,7 +336,8 @@
             <div class="panel-row" id="font-family-row" hidden>
                 <label for="prop-font-family">字體</label>
                 <select id="prop-font-family">
-                    <option value="Zen Maru Gothic, sans-serif">Zen Maru Gothic</option>
+                    <option value="'Chiron GoRound TC', sans-serif">圓體</option>
+                    <option value="'Zen Maru Gothic', sans-serif">Zen Maru Gothic</option>
                     <option value="Inter, sans-serif">Inter</option>
                     <option value="Roboto, sans-serif">Roboto</option>
                     <option value="JetBrains Mono, monospace">JetBrains Mono</option>
@@ -392,7 +448,7 @@
         <div id="settings-panel" aria-labelledby="settings-title">
             <div class="settings-header">
                 <span id="settings-title">設定</span>
-                <button id="settings-close" aria-label="關閉設定"><span class="material-symbols-outlined" aria-hidden="true">close</span></button>
+                <button type="button" class="dialog-close" id="settings-close" aria-label="關閉設定"><span class="material-symbols-outlined" aria-hidden="true">close</span></button>
             </div>
             <div class="settings-body">
                 <div class="settings-section-title">語言</div>
@@ -463,7 +519,7 @@
         <button type="button" role="menuitem" class="ctx-item" id="ctx-graph-root" style="display:none;"><span class="material-symbols-outlined">account_tree</span><span class="ctx-label">設為根</span></button>
         <button type="button" role="menuitem" class="ctx-item" id="ctx-graph-relayout" style="display:none;"><span class="material-symbols-outlined">refresh</span><span class="ctx-label">重新排版</span></button>
         <button type="button" role="menuitem" class="ctx-item" id="ctx-rename"><span class="material-symbols-outlined">edit</span><span class="ctx-label">重新命名</span></button>
-        <button type="button" role="menuitem" class="ctx-item" id="ctx-duplicate"><span class="material-symbols-outlined">content_copy</span><span class="ctx-label">複製</span></button>
+        <button type="button" role="menuitem" class="ctx-item" id="ctx-duplicate"><span class="material-symbols-outlined">content_copy</span><span class="ctx-label">建立副本</span><kbd data-keys="Mod+D" data-no-i18n></kbd></button>
         <button type="button" role="menuitem" class="ctx-item" id="ctx-copy-input" style="display:none;"><span class="material-symbols-outlined">input</span><span class="ctx-label">複製成輸入資料</span></button>
         <button type="button" role="menuitem" class="ctx-item" id="ctx-copy-image"><span class="material-symbols-outlined">photo_library</span><span class="ctx-label">複製成圖片</span></button>
         <button type="button" role="menuitem" class="ctx-item" id="ctx-matrix-prefix" style="display:none;"><span class="material-symbols-outlined">functions</span><span class="ctx-label">轉換為前綴和</span></button>
@@ -471,11 +527,10 @@
         <div class="ctx-separator"></div>
         <button type="button" role="menuitem" class="ctx-item" id="ctx-layer-up"><span class="material-symbols-outlined">keyboard_arrow_up</span><span class="ctx-label">上移一層</span></button>
         <button type="button" role="menuitem" class="ctx-item" id="ctx-layer-down"><span class="material-symbols-outlined">keyboard_arrow_down</span><span class="ctx-label">下移一層</span></button>
-        <div class="ctx-separator" id="ctx-sep1"></div>
         <button type="button" role="menuitem" class="ctx-item" id="ctx-bring-front"><span class="material-symbols-outlined">flip_to_front</span><span class="ctx-label">移至最上層</span></button>
         <button type="button" role="menuitem" class="ctx-item" id="ctx-send-back"><span class="material-symbols-outlined">flip_to_back</span><span class="ctx-label">移至最下層</span></button>
         <div class="ctx-separator" id="ctx-sep2"></div>
-        <button type="button" role="menuitem" class="ctx-item ctx-danger" id="ctx-delete"><span class="material-symbols-outlined">delete</span><span class="ctx-label">刪除</span></button>
+        <button type="button" role="menuitem" class="ctx-item ctx-danger" id="ctx-delete"><span class="material-symbols-outlined">delete</span><span class="ctx-label">刪除</span><kbd data-keys="Delete" data-no-i18n></kbd></button>
     </div>
 
     <!-- Inline Rename Input -->
@@ -487,29 +542,23 @@
     <!-- ═══════════════════════════════════════
          Error Overlay  (shown on module crash)
          ═══════════════════════════════════════ -->
-    <div id="error-overlay" role="alertdialog" aria-modal="true" aria-labelledby="err-title" style="display:none">
-        <div class="err-bg-grid"></div>
+    <div id="error-overlay" data-no-i18n role="alertdialog" aria-modal="true" aria-labelledby="err-title" style="display:none">
         <div class="err-panel">
             <div class="err-header">
                 <span class="err-icon material-symbols-outlined" aria-hidden="true">error</span>
                 <div>
-                    <div class="err-code" id="err-title">Load failed</div>
-                    <div class="err-subtitle">A required module failed to load</div>
+                    <div class="err-code" id="err-title">Could not start the whiteboard</div>
+                    <div class="err-subtitle" id="err-subtitle">Your boards are still in this browser. Reloading usually fixes this.</div>
                 </div>
             </div>
-            <div class="err-divider"></div>
-            <div class="err-section-label">Error details</div>
-            <pre id="err-message" class="err-message"></pre>
-            <div class="err-section-label err-section-spaced">Error location</div>
-            <pre id="err-stack" class="err-stack"></pre>
             <div class="err-actions">
-                <button class="err-btn err-btn-primary" type="button" id="err-reload">
-                    <span class="material-symbols-outlined" aria-hidden="true">refresh</span> Reload
-                </button>
-                <button class="err-btn" type="button" id="err-clear-reload">
-                    <span class="material-symbols-outlined" aria-hidden="true">delete_sweep</span> Clear local cache and reload
-                </button>
+                <button class="err-btn err-btn-primary" type="button" id="err-reload">Reload</button>
+                <button class="err-btn" type="button" id="err-clear-reload">Delete the autosaved board and reload</button>
             </div>
+            <details class="err-details">
+                <summary id="err-details-label">Error details</summary>
+                <pre id="err-stack" class="err-stack"></pre>
+            </details>
         </div>
     </div>
 
@@ -523,34 +572,17 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        font-family: 'Inter', 'Fira Code', monospace;
         overflow: auto;
-        animation: errFadeIn .25s ease;
-    }
-    @keyframes errFadeIn {
-        from { opacity: 0; transform: scale(.97); }
-        to   { opacity: 1; transform: scale(1); }
-    }
-    .err-bg-grid {
-        position: absolute;
-        inset: 0;
-        background-image:
-            linear-gradient(rgba(238,123,132,.05) 1px, transparent 1px),
-            linear-gradient(90deg, rgba(238,123,132,.05) 1px, transparent 1px);
-        background-size: 40px 40px;
-        pointer-events: none;
     }
     .err-panel {
         position: relative;
         background: var(--bg-secondary, #252526);
-        border: 1px solid var(--danger-line, rgba(238,123,132,.45));
+        border: 1px solid var(--border-color, #404040);
         border-radius: 12px;
-        padding: 30px 36px;
-        max-width: 680px;
+        padding: 28px 32px;
+        max-width: 560px;
         width: calc(100% - 48px);
-        box-shadow:
-            0 0 60px var(--danger-soft, rgba(238,123,132,.12)),
-            0 8px 40px rgba(0,0,0,.6);
+        box-shadow: 0 8px 40px rgba(0,0,0,.6);
     }
     .err-header {
         display: flex;
@@ -558,46 +590,19 @@
         gap: 16px;
     }
     .err-icon {
-        font-size: 42px;
+        font-size: 36px;
         color: var(--danger, #ee7b84);
-        filter: drop-shadow(0 0 12px var(--danger-line, rgba(238,123,132,.45)));
     }
     .err-code {
-        font-size: 22px;
+        font-size: 18px;
         font-weight: 600;
-        color: var(--danger, #ee7b84);
-        letter-spacing: .5px;
+        color: var(--text-primary, #e0e0e0);
     }
     .err-subtitle {
-        font-size: 12px;
-        color: var(--text-muted, #959595);
-        margin-top: 2px;
-    }
-    .err-divider {
-        height: 1px;
-        background: linear-gradient(90deg, var(--danger-line, rgba(238,123,132,.45)), transparent);
-        margin: 20px 0 16px;
-    }
-    .err-section-label {
-        font-size: 11px;
+        font-size: 14px;
+        line-height: 1.6;
         color: var(--text-secondary, #b3b3b3);
-        letter-spacing: 1px;
-        text-transform: uppercase;
-        margin-bottom: 8px;
-    }
-    .err-message {
-        background: var(--danger-soft, rgba(238,123,132,.12));
-        border: 1px solid var(--danger-line, rgba(238,123,132,.45));
-        border-radius: 6px;
-        padding: 12px 16px;
-        color: var(--danger, #ee7b84);
-        font-family: 'Fira Code', 'JetBrains Mono', monospace;
-        font-size: 13px;
-        white-space: pre-wrap;
-        word-break: break-all;
-        margin: 0;
-        max-height: 120px;
-        overflow-y: auto;
+        margin-top: 4px;
     }
     .err-stack {
         background: rgba(0,0,0,.3);
@@ -609,16 +614,16 @@
         font-size: 12px;
         white-space: pre-wrap;
         word-break: break-all;
-        margin: 0;
+        margin: 8px 0 0;
         max-height: 200px;
         overflow-y: auto;
         line-height: 1.65;
     }
-    .err-stack .err-hl {
-        color: var(--warning, #e5c07b);
-    }
+    .err-details { margin-top: 18px; font-size: 13px; color: var(--text-muted, #959595); }
+    .err-details summary { cursor: pointer; }
     .err-actions {
         display: flex;
+        flex-wrap: wrap;
         gap: 10px;
         margin-top: 22px;
     }
@@ -637,14 +642,7 @@
         transition: all .15s;
     }
     .err-btn:hover { background: var(--bg-hover, #3a3a3a); border-color: var(--border-strong, #5a5a5a); }
-    .err-section-spaced { margin-top: 14px; }
-    .err-btn-primary {
-        background: var(--danger-soft, rgba(238,123,132,.12));
-        border-color: var(--danger-line, rgba(238,123,132,.45));
-        color: var(--danger, #ee7b84);
-    }
-    .err-btn-primary:hover { background: var(--danger-soft, rgba(238,123,132,.12)); border-color: var(--danger, #ee7b84); }
-    .err-btn .material-symbols-outlined { font-size: 16px; }
+    .err-btn-primary, .err-btn-primary:hover { background: var(--accent, #4572a5); border-color: transparent; color: #fff; }
     .err-btn:focus-visible { outline: 2px solid var(--focus-ring, #7fb2e5); outline-offset: 2px; }
     @media (pointer: coarse) { .err-btn { min-height: 44px; } }
     </style>
@@ -652,77 +650,84 @@
     <!-- Loading Screen Controller -->
 
     <script>
-    // ─── Global error overlay helper ─────────────────────
-    function showError(title, detail, stack) {
-        // Dismiss loading screen
-        const ls = document.getElementById('loading-screen');
-        if (ls) ls.remove();
+    // ─── Errors ──────────────────────────────────────────
+    const AUTOSAVE_KEY = 'cp_whiteboard_autosave_whiteboard';
+    const REFRESHED_KEY = 'wb_files_refreshed';
+    const inChinese = (() => {
+        let language = navigator.language;
+        try { language = localStorage.getItem('wb_language') || language; } catch { /* private mode */ }
+        return /^zh/i.test(language);
+    })();
+    let appStarted = false, lastErrorToast = 0;
 
-        const overlay = document.getElementById('error-overlay');
-        if (!overlay) return;
-        overlay.style.display = 'flex';
-        document.getElementById('err-reload')?.focus();
-
-        const msgEl = document.getElementById('err-message');
-        const stackEl = document.getElementById('err-stack');
-        if (msgEl) msgEl.textContent = title + '\n' + (detail || '');
-        if (stackEl) {
-            // Highlight lines that point to our source files
-            const raw = stack || '(No stack information)';
-            stackEl.innerHTML = raw
-                .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
-                .split('\n')
-                .map(line => {
-                    if (line.includes('js/') || line.includes('.js:')) {
-                        return `<span class="err-hl">${line}</span>`;
-                    }
-                    return line;
-                })
-                .join('\n');
-        }
+    /** Get every file of the app from the server again, whatever the browser has kept. */
+    async function refreshFiles() {
+        const { all, version } = window.WHITEBOARD_FILES;
+        const downloads = Promise.allSettled(all.map(name => fetch(name + version, { cache: 'reload' })));
+        await Promise.race([downloads, new Promise(resolve => setTimeout(resolve, 10000))]);
+        location.reload();
     }
 
-    // ─── Catch unhandled JS errors (incl. SyntaxError in modules) ─
+    /** The app could not start. Usually the browser kept old files, so the first time they are simply fetched again. */
+    function startFailed(detail) {
+        let refreshed = true;
+        try {
+            refreshed = Date.now() - Number(sessionStorage.getItem(REFRESHED_KEY) || 0) < 60000;
+            sessionStorage.setItem(REFRESHED_KEY, String(Date.now()));
+        } catch { /* private mode: no way to know, so do not risk reloading forever */ }
+        if (!refreshed && navigator.onLine) {
+            refreshFiles();
+            return;
+        }
+        document.getElementById('loading-screen')?.remove();
+        const overlay = document.getElementById('error-overlay');
+        if (overlay.style.display === 'flex') return;          // the first error is the cause, the others follow from it
+        if (inChinese) {
+            document.getElementById('err-title').textContent = '無法開啟白板';
+            document.getElementById('err-subtitle').textContent = '你的白板還在這個瀏覽器裡，重新載入通常就會好。';
+            document.getElementById('err-reload').textContent = '重新載入';
+            document.getElementById('err-clear-reload').textContent = '刪除自動存檔並重新載入';
+            document.getElementById('err-details-label').textContent = '錯誤資訊';
+        }
+        document.getElementById('err-stack').textContent = detail;
+        overlay.style.display = 'flex';
+        document.getElementById('err-reload').focus();
+    }
+
+    /** An error while the board is in use must not take the board away: say so once and carry on. */
+    function reportError(detail) {
+        if (!appStarted) {
+            startFailed(detail);
+            return;
+        }
+        if (Date.now() - lastErrorToast < 20000) return;
+        lastErrorToast = Date.now();
+        window.appInstance?._toast('發生錯誤，剛才的操作可能沒有完成。白板會照常自動儲存。', 'error');
+    }
+
     window.addEventListener('error', function(e) {
         // Failed <link>/<script>/<img> loads (blocked CDN, offline fonts, ...) fire an `error` event whose
         // target is the element, not the window. Those are not crashes; the app.js loader reports its own failure.
         if (e.target && e.target !== window && e.target.nodeType === 1) return;
-        // Benign browser notice, not an application error.
-        if (/ResizeObserver loop/.test(e.message || '')) return;
-        const msg = e.message || 'Unknown error';
-        const src = (e.filename ? e.filename.replace(location.origin, '') : '') +
-                    (e.lineno ? ':' + e.lineno : '') +
-                    (e.colno  ? ':' + e.colno  : '');
-        const stack = (e.error && e.error.stack) ? e.error.stack : ('at ' + src);
-        showError(msg, src, stack);
+        // Not ours: a harmless browser notice, browser extensions, scripts of other sites.
+        if (/ResizeObserver loop/.test(e.message || '') || /^\w+-extension:/.test(e.filename || '') || !e.filename) return;
+        reportError(`${e.message}\n${e.error?.stack || `${e.filename}:${e.lineno}:${e.colno}`}`);
     }, true);
 
-    // ─── Catch unhandled Promise rejections (e.g. import() fails) ─
     window.addEventListener('unhandledrejection', function(e) {
-        const reason = e.reason;
-        const msg = (reason && reason.message) ? reason.message : String(reason);
-        const stack = (reason && reason.stack) ? reason.stack : msg;
-        showError(msg, '', stack);
+        const { reason } = e;
+        if (/-extension:\/\//.test(reason?.stack || '')) return;
+        reportError(reason?.stack || String(reason?.message ?? reason));
     });
 
-    // ─── Error overlay buttons ────────────────────────────
-    const AUTOSAVE_KEY = 'cp_whiteboard_autosave_whiteboard';
-    document.getElementById('err-reload')?.addEventListener('click', () => location.reload());
-    document.getElementById('err-clear-reload')?.addEventListener('click', () => {
-        if (!confirm('This will delete the autosaved board in this browser and cannot be undone.\nClear the local cache and reload?')) return;
+    document.getElementById('err-reload').addEventListener('click', refreshFiles);
+    document.getElementById('err-clear-reload').addEventListener('click', () => {
+        if (!confirm(inChinese ? '這會刪除這個瀏覽器自動儲存的白板，無法復原。確定要刪除並重新載入？'
+            : 'This will delete the autosaved board in this browser and cannot be undone. Delete it and reload?')) return;
         try {
             localStorage.removeItem(AUTOSAVE_KEY);
-            // Backups of unreadable autosaves are only removed when the user explicitly agrees.
-            const backups = [];
-            for (let i = 0; i < localStorage.length; i++) {
-                const key = localStorage.key(i);
-                if (key && key.startsWith(AUTOSAVE_KEY + '_corrupt')) backups.push(key);
-            }
-            if (backups.length && confirm('Found ' + backups.length + (backups.length === 1 ? ' backup of a corrupted autosave.' : ' backups of corrupted autosaves.') + '\nDelete them as well? (Cancel keeps the backups.)')) {
-                backups.forEach(key => localStorage.removeItem(key));
-            }
         } catch (err) {
-            alert('Could not clear the cache: ' + (err && err.message ? err.message : err));
+            alert(err?.message || err);
             return;
         }
         location.reload();
@@ -745,30 +750,30 @@
 
         function tryDismiss() {
             if (!appReady || !fontsReady) return;
-            setProgress(100, 'Ready');
+            setProgress(100, inChinese ? '就緒' : 'Ready');
             // The board can be used from this moment on; the fading screen lets clicks through.
             screen?.classList.add('fade-out');
             setTimeout(() => screen?.remove(), 250);
         }
 
         // Step 1: Wait for Fonts
-        setProgress(10, 'Loading fonts…');
+        setProgress(10, inChinese ? '載入字型…' : 'Loading fonts…');
 
         const fontTimeout = setTimeout(() => {
             fontsReady = true;
-            setProgress(60, 'Font loading timed out. Continuing…');
+            setProgress(60, inChinese ? '字型載入逾時，繼續…' : 'Font loading timed out. Continuing…');
             tryDismiss();
         }, 1500);
 
         document.fonts.ready.then(() => {
             clearTimeout(fontTimeout);
-            setProgress(60, 'Fonts ready');
+            setProgress(60, inChinese ? '字型就緒' : 'Fonts ready');
             fontsReady = true;
             tryDismiss();
         }).catch(() => {
             clearTimeout(fontTimeout);
             fontsReady = true;
-            setProgress(60, 'Font loading failed');
+            setProgress(60, inChinese ? '字型載入失敗' : 'Font loading failed');
             tryDismiss();
         });
 
@@ -779,26 +784,22 @@
         if (wantsWorker) navigator.serviceWorker?.register('sw.js').catch(() => {});
 
         // Step 2: Load app module
-        setProgress(20, 'Loading application…');
+        setProgress(20, inChinese ? '載入應用程式…' : 'Loading application…');
         const script = document.createElement('script');
         script.type = 'module';
-        script.src  = 'js/app.js?v=9';
+        script.src  = window.WHITEBOARD_FILES.app;
         script.onload = () => {
-            setProgress(90, 'Initializing…');
+            if (!window.appInstance) return;               // it threw while starting; the handlers above deal with it
+            appStarted = true;
+            try { sessionStorage.removeItem(REFRESHED_KEY); } catch { /* private mode */ }
+            setProgress(90, inChinese ? '初始化…' : 'Initializing…');
             // A very large local board is read asynchronously; nothing may be drawn before it is there.
             Promise.resolve(window.appInstance?.restoring).finally(() => {
                 appReady = true;
                 tryDismiss();
             });
         };
-        script.onerror = (e) => {
-            // Direct top-level script load failure
-            showError(
-                'Main application failed to load (404 or syntax error)',
-                'js/app.js',
-                'Could not load the application. Check the server or application files.'
-            );
-        };
+        script.onerror = () => startFailed(`A file of the application could not be loaded (${script.src}).`);
         // The deferred libraries in <head> (Markdown, formulas, code colours) run before DOMContentLoaded.
         if (document.readyState === 'loading') {
             document.addEventListener('DOMContentLoaded', () => document.body.appendChild(script), { once: true });

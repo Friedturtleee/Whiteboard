@@ -1,7 +1,7 @@
 // Self-hosted bundle of the same Yjs/lib0 versions the Worker uses (Docs/main.md explains how to rebuild it).
 import * as Y from '../vendor/yjs.js';
-import { Serializer } from '../core/Serializer.js?v=2';
-import { validateWhiteboardElement } from '../core/WhiteboardElementValidation.js?v=2';
+import { Serializer } from '../core/Serializer.js';
+import { validateWhiteboardElement } from '../core/WhiteboardElementValidation.js';
 import { validateTreeElementSource } from '../core/TreeSourceValidation.js';
 import { Presence } from './Presence.js';
 import { MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM } from '../canvas/Camera.js';

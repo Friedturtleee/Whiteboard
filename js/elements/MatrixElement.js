@@ -2,7 +2,7 @@
  * MatrixElement — 2D matrix visualization for competitive programming.
  */
 import { Element } from '../core/Element.js';
-import { formatDataToken, splitDataTokens, parsePastedMatrixRows, isTabularMatrixInput } from '../core/DataTokens.js?v=2';
+import { formatDataToken, splitDataTokens, parsePastedMatrixRows, isTabularMatrixInput } from '../core/DataTokens.js';
 import { drawCanvasCellText } from '../core/CanvasTextFit.js';
 import { getLocalViewport } from '../canvas/Viewport.js';
 

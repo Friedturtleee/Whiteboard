@@ -91,6 +91,7 @@ export class History {
         const previousRedoStack = discardable ? this.redoStack.slice() : null;
         this.push({
             description: desc,
+            added: arr,
             ...(discardable ? { addedElements: arr, previousRedoStack } : {}),
             undo() {
                 for (const el of arr) {

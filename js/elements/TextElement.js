@@ -4,6 +4,7 @@
  */
 import { Element } from '../core/Element.js';
 import { getLocalViewport } from '../canvas/Viewport.js';
+import { DEFAULT_TEXT_FONT, requestFont } from '../core/WebFonts.js';
 import { measureCanvasText, getCanvasTextCacheVersion } from '../core/CanvasTextFit.js';
 
 const MAX_ELEMENT_DIMENSION = 10_000_000;
@@ -13,7 +14,7 @@ export class TextElement extends Element {
         super('text', x, y, 100, 24);
         this.text = 'Text';
         this.fontSize = 16;
-        this.fontFamily = "'Zen Maru Gothic', sans-serif";
+        this.fontFamily = DEFAULT_TEXT_FONT;
         this.textAlign = 'left';
         this.isBold = false;
         this.isItalic = false;
@@ -22,6 +23,7 @@ export class TextElement extends Element {
     }
 
     getFontString() {
+        requestFont(this.fontFamily);
         const style = this.isItalic ? 'italic ' : '';
         const weight = this.isBold ? 'bold ' : '';
         return `${style}${weight}${this.fontSize}px ${this.fontFamily}`;
@@ -181,7 +183,7 @@ export class TextElement extends Element {
 
     deserialize(data) {
         const normalized = data.fontFamily?.includes('Segoe UI')
-            ? { ...data, fontFamily: "'Zen Maru Gothic', sans-serif" }
+            ? { ...data, fontFamily: DEFAULT_TEXT_FONT }
             : data;
         super.deserialize(normalized);
         const positiveFinite = value => Number.isFinite(value) && value > 0 ? value : null;

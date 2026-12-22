@@ -2,7 +2,7 @@
 #matrix-selection-actions { display: grid; gap: 8px; margin-top: 8px; }
 #matrix-selection-actions[hidden], #matrix-marks-head[hidden], #matrix-marks[hidden], #play-matrix-algorithm[hidden] { display: none; }
 #matrix-selection-actions .selection-action-buttons, #selected-cells-status { margin: 0; }
-#play-matrix-algorithm { min-height: 32px; font-size: 13px; border-radius: var(--radius-control); display: flex; align-items: center; justify-content: center; gap: 6px; }
+#play-matrix-algorithm { display: flex; align-items: center; justify-content: center; gap: 6px; }
 #play-matrix-algorithm .material-symbols-outlined { font-size: 18px; }
 #clear-matrix-marks {
     flex: none; padding: 4px 6px; margin-inline-end: -6px; border: 0; border-radius: 6px; background: none;

@@ -89,7 +89,7 @@ export class LocalBoardsModule {
             event.stopPropagation();               // the menu stays open: the name is typed in place
             this._renameLocalBoard(list.querySelector('[aria-checked="true"]'));
         });
-        const backup = item('backup', '備份與還原…', () => this._openBackupDialog());
+        const backup = item('cloud_upload', '備份與還原…', () => this._openBackupDialog());
         const state = make('small', '', this._backupSummary());
         state.dataset.noI18n = '';
         state.dataset.state = this._backupState;

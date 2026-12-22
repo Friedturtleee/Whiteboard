@@ -7,7 +7,7 @@
  * point as one undo step. `options.mode = 'replace'` replaces the whole board
  * through Serializer.loadJSONData (validated off-canvas first).
  */
-import { validateWhiteboardElement } from '../../core/WhiteboardElementValidation.js?v=2';
+import { validateWhiteboardElement } from '../../core/WhiteboardElementValidation.js';
 import { importError } from '../ImportInput.js';
 
 export const CLIPBOARD_ENVELOPE_TYPE = 'cp-whiteboard/clipboard';

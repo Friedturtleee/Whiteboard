@@ -208,9 +208,11 @@ export class MarkdownEditorModule {
             this._clearPendingElementDialog(el);
         };
         const historyUntouched = () => undoStack.length === historyLength && undoStack[historyLength - 1] === lastCommand;
-        /** A new note was moved or resized while being written: that is part of creating it. */
+        /** A new note was moved or resized while being written: that is part of creating it. What was added to the
+            board meanwhile (an image dropped on it, a paste that took a moment) keeps its own undo step. */
         const dropSessionHistory = () => {
-            if (undoStack.length > historyLength && undoStack[historyLength - 1] === lastCommand) undoStack.length = historyLength;
+            if (undoStack.length <= historyLength || undoStack[historyLength - 1] !== lastCommand) return;
+            undoStack.push(...undoStack.splice(historyLength).filter(command => command.added && !command.added.includes(el)));
         };
 
         const confirm = () => {
