@@ -645,7 +645,10 @@ test('opening another cloud board blocks edits while flushing and restores acces
         clerk: { user: { id: 'user-1' } },
         isCloudBoard: true,
         isReadOnly: false,
-        connection: { flush() { return new Promise(resolve => { resolveFlush = resolve; }); } },
+        connection: {
+            everSynced: true, hasUnconfirmed: true, syncLocalState() { return true; }, async savePending() { return false; },
+            flush() { return new Promise(resolve => { resolveFlush = resolve; }); }
+        },
         _hasCloudRecoveryDraft() { return false; },
         _cloudCacheKey() { return 'cloud-b'; },
         _setReadOnly(readOnly) { readOnlyStates.push(readOnly); }
@@ -737,6 +740,7 @@ test('returning to local blocks edits until cloud changes are acknowledged', asy
     let resolveFlush;
     const connection = {
         status: 'saved',
+        everSynced: true, hasUnconfirmed: true, syncLocalState() { return true; }, async savePending() { return false; },
         flush() { return new Promise(resolve => { resolveFlush = resolve; }); },
         disconnect() {}
     };
@@ -856,3 +860,20 @@ test('returning to local restores the saved board before disconnecting the cloud
     assert.equal(app._skipAutosave, false);
 });
 
+
+test('without a connection, edits kept on this device let the user leave the board', async () => {
+    const toasts = [];
+    const boards = Object.assign(Object.create(CloudBoards.prototype), { app: { _toast: text => toasts.push(text) } });
+    const connection = {
+        everSynced: true, hasUnconfirmed: true, localDirty: false, stored: true,
+        async flush() { return false; }, syncLocalState() { return true; }, async savePending() { return this.stored; }
+    };
+    boards.connection = connection;
+    assert.equal(await boards._flushOrKeep(), true);
+    assert.match(toasts[0], /下次開啟/);
+    connection.stored = false;
+    assert.equal(await boards._flushOrKeep(), false, 'nothing on disk: stay on the board');
+    connection.everSynced = false;
+    connection.localDirty = true;
+    assert.equal(await boards._flushOrKeep(), false, 'edits made before the first synchronization are not in the document');
+});

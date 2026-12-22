@@ -30,6 +30,24 @@ export class LayerManager {
         });
     }
 
+    /**
+     * Move `els` as one block to just in front of `below`, or to the very back when it is null. They keep
+     * their order among themselves. Returns false when nothing changes.
+     */
+    placeInFrontOf(els, below = null) {
+        const moving = new Set(els);
+        const oldArr = this.app.elements.slice();
+        const rest = oldArr.filter(el => !moving.has(el));
+        const index = below ? rest.indexOf(below) + 1 : 0;
+        if ((below && !index) || rest.length === oldArr.length) return false;
+        rest.splice(index, 0, ...oldArr.filter(el => moving.has(el)));
+        if (rest.every((el, i) => el === oldArr[i])) return false;
+        this.app.elements.splice(0, oldArr.length, ...rest);
+        this._reindex();
+        this._pushHistory(oldArr);
+        return true;
+    }
+
     bringToFront(el) {
         const idx = this.app.elements.indexOf(el);
         if (idx < 0 || idx === this.app.elements.length - 1) return;

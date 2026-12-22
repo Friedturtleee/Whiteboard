@@ -240,7 +240,7 @@ try {
         const element = new ShapeElement('rectangle', 0, 0, 30, 30);
         app.elements.push(element);
         app.selectionManager.select(element);
-        app.layerPanel.update();
+        app.layerPanel.setOpen(true);
         const getLockButton = () => document.querySelector(
             `.layer-item[data-el-id="${element.id}"] .layer-lock`
         );
@@ -757,12 +757,12 @@ try {
         return ['```cpp\n' + sample + '\n```', '```\n' + sample + '\n```'].map(source => {
             const probe = document.createElement('div');
             probe.innerHTML = MarkdownElement.renderToHTML(source);
-            MarkdownElement._applyRenderStyles(probe);
             const includeToken = [...probe.querySelectorAll('span')]
                 .find(token => token.textContent.includes('#include'));
+            const painted = new MarkdownElement(0, 0, source)._layout.ops.find(op => op.text === 'include');
             return {
                 includeText: includeToken?.textContent ?? null,
-                includeColor: includeToken?.style.color ?? null,
+                includeColor: painted?.color ?? null,
                 tokenClass: includeToken?.className ?? null,
                 languageClass: probe.querySelector('pre code')?.className ?? null
             };
@@ -790,70 +790,139 @@ try {
         markdownGfm.deletedText !== 'removed' || markdownGfm.autolink !== 'https://example.com') {
         throw new Error('GitHub-flavored Markdown coverage regressed: ' + JSON.stringify(markdownGfm));
     }
-    const markdownAppearance = await page.evaluate(async () => {
-        const { MarkdownElement } = await import('/js/elements/MarkdownElement.js');
-        const probe = document.createElement('div');
-        probe.innerHTML = MarkdownElement.renderToHTML('# Heading\n\n**Bold** and `code`');
-        MarkdownElement._applyRenderStyles(probe);
-
-        const emptyMarkdown = new MarkdownElement();
-        const emptyDrawOps = [];
-        emptyMarkdown.draw({
-            save() {}, restore() {}, translate() {}, rotate() {},
-            drawImage() { emptyDrawOps.push('image'); },
-            fillText() { emptyDrawOps.push('text'); },
-            fill() { emptyDrawOps.push('fill'); },
-            stroke() { emptyDrawOps.push('stroke'); }
-        }, { zoom: 1 });
-
-        const markdown = new MarkdownElement(0, 0, '# Transparent\n\n**colored** text');
-        const deadline = Date.now() + 12000;
-        while (markdown._rendering && Date.now() < deadline) {
-            await new Promise(resolve => setTimeout(resolve, 25));
-        }
-        if (!markdown.img) return {
-            ready: false, rendering: markdown._rendering,
-            fontStatus: document.fonts.status, limitNotice: markdown._renderLimitNotice
-        };
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.ceil(markdown.width);
-        canvas.height = Math.ceil(markdown.height);
-        markdown.draw(canvas.getContext('2d'), { zoom: 1 });
-        const edgePixel = canvas.getContext('2d').getImageData(
-            canvas.width - 1, Math.floor(canvas.height / 2), 1, 1
-        ).data;
-        return {
-            ready: true,
-            headingHasNoRule: !probe.querySelector('h1').style.borderBottom,
-            inlineCodeHasNoFill: probe.querySelector('code').style.backgroundColor === 'transparent',
-            emptyElementHasNoDecoration: emptyDrawOps.length === 0,
-            rightEdgeIsTransparent: edgePixel[3] === 0
-        };
-    });
-    if (!markdownAppearance.ready || !markdownAppearance.headingHasNoRule ||
-        !markdownAppearance.inlineCodeHasNoFill || !markdownAppearance.emptyElementHasNoDecoration ||
-        !markdownAppearance.rightEdgeIsTransparent) {
-        throw new Error('Markdown transparent text-style browser check failed: ' +
-            JSON.stringify(markdownAppearance));
-    }
-    const markdownTabLimit = await page.evaluate(async () => {
+    const markdownPainting = await page.evaluate(async () => {
         const { MarkdownElement } = await import('/js/elements/MarkdownElement.js');
         const app = window.__whiteboard;
-        const markdown = new MarkdownElement();
-        markdown.markdownText = 'x'.repeat(MarkdownElement.MAX_SOURCE_LENGTH);
-        app._showMarkdownDialog(markdown);
-        const textarea = document.querySelector('.markdown-editor-pane textarea');
-        textarea.setSelectionRange(0, 2);
-        textarea.dispatchEvent(new KeyboardEvent('keydown', {
-            key: 'Tab', bubbles: true, cancelable: true
+        const emptyDrawOps = [];
+        new MarkdownElement().draw(new Proxy({}, {
+            get: (_, name) => ['fillText', 'fill', 'fillRect', 'stroke', 'drawImage'].includes(name)
+                ? () => emptyDrawOps.push(name) : () => {},
+            set: () => true
         }));
-        const staysWithinSourceLimit = textarea.value.length === MarkdownElement.MAX_SOURCE_LENGTH &&
-            textarea.value.startsWith('  ') && textarea.selectionStart === 2;
-        app._markdownDialogClose?.();
-        return staysWithinSourceLimit;
+
+        await document.fonts.ready;
+        const note = new MarkdownElement(0, 0,
+            '# Title\n\n**colored** text with $\\sqrt{x}$ and enough words to need several lines in a narrow column\n\n| a | b |\n| --- | --- |\n| $x^2$ | 2 |\n\n- [ ] one\n- [x] two\n\n```\n- [ ] code\n```');
+        note.color = '#ff0000';
+        const paint = scale => {
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.ceil(note.width * scale);
+            canvas.height = Math.ceil(note.height * scale);
+            const ctx = canvas.getContext('2d');
+            ctx.scale(scale, scale);
+            note.draw(ctx);
+            return ctx.getImageData(0, 0, canvas.width, canvas.height);
+        };
+        // Share of fully opaque text pixels in the title: a scaled bitmap would be mostly soft edges.
+        const title = note._layout.ops[0];
+        const large = paint(4);
+        let solid = 0, soft = 0, red = 0, painted = 0;
+        for (let y = Math.floor(title.top * 4); y < title.bottom * 4; y++) {
+            for (let x = Math.floor(title.x * 4); x < (title.x + title.w) * 4; x++) {
+                const index = (y * large.width + x) * 4;
+                if (!large.data[index + 3]) continue;
+                painted++;
+                if (large.data[index + 3] > 250) solid++; else soft++;
+                if (large.data[index] > 200 && large.data[index + 1] < 40) red++;
+            }
+        }
+        const { width, height } = note;
+        const wideHeight = height;
+        note.onResizeStart();
+        const narrowHeight = note.reflow(width / 3);
+        note.onResizeEnd();
+        const scaleAfterReflow = note.scale;
+        note.width = width;
+        note.restoreResizeState({ renderWidth: width });
+
+        app.elements = [note];
+        app.selectionManager.clear();
+        const box = note._layout.tasks[0];
+        const toggled = app._toggleMarkdownTask(note, note.x + box.x + box.size / 2, note.y + box.y + box.size / 2);
+        const afterToggle = note.markdownText;
+        app.history.undo();
+        const afterUndo = note.markdownText;
+        app.elements = [];
+        app.history.clear();
+        return {
+            empty: emptyDrawOps.length === 0, tasks: note.taskCount === 2, formula: note._layout.ops.some(op => op.kind === 'svg'),
+            sharp: solid > soft * 2, usesElementColor: red > painted * 0.9,
+            reflows: narrowHeight > wideHeight && Math.abs(scaleAfterReflow - 1) < 1e-6,
+            toggled: toggled && afterToggle.includes('- [x] one') && afterToggle.includes('- [ ] code'),
+            undone: afterUndo.includes('- [ ] one'), leftovers: document.querySelectorAll('.md-render-container').length === 0
+        };
     });
-    if (!markdownTabLimit) {
-        throw new Error('Markdown Tab indentation must respect the serialized source limit.');
+    if (Object.values(markdownPainting).includes(false)) {
+        throw new Error('Markdown canvas painting check failed: ' + JSON.stringify(markdownPainting));
+    }
+    const markdownEditor = await page.evaluate(async () => {
+        const { MarkdownElement } = await import('/js/elements/MarkdownElement.js');
+        const app = window.__whiteboard;
+        const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+        const key = (textarea, name, options = {}) => textarea.dispatchEvent(new KeyboardEvent('keydown',
+            { key: name, bubbles: true, cancelable: true, ...options }));
+        const result = {};
+        const original = app.elements.slice();
+
+        // Leaving a new note empty creates nothing.
+        const undoLength = app.history.undoStack.length;
+        app._createMarkdown(40, 40);
+        app._markdownDialogConfirm();
+        result.emptyCreatesNothing = app.elements.length === original.length && app.history.undoStack.length === undoLength;
+
+        // The size limit also holds for editing commands.
+        const full = new MarkdownElement();
+        full.markdownText = 'x'.repeat(MarkdownElement.MAX_SOURCE_LENGTH);
+        app.elements.push(full);
+        app._showMarkdownDialog(full);
+        key(document.querySelector('.markdown-source'), 'Tab');
+        result.limit = document.querySelector('.markdown-source').value.length === MarkdownElement.MAX_SOURCE_LENGTH;
+        app._markdownDialogCancel();
+        app.elements.pop();
+
+        // Live update, native undo, one step in the board history.
+        app._createMarkdown(40, 40);
+        const note = app.elements.at(-1);
+        const textarea = document.querySelector('.markdown-source');
+        textarea.focus();
+        document.execCommand('insertText', false, '- first');
+        key(textarea, 'Enter');
+        result.continuesList = textarea.value === '- first\n- ';
+        document.execCommand('insertText', false, 'second');
+        textarea.setSelectionRange(0, textarea.value.length);
+        key(textarea, 'Tab');
+        result.indents = textarea.value === '    - first\n    - second';
+        document.execCommand('undo');
+        result.nativeUndo = textarea.value === '- first\n- second';
+        await wait(200);
+        result.live = note.markdownText === textarea.value && note._layout.ops.some(op => op.text === 'second');
+        app._markdownDialogConfirm();
+        result.oneStep = app.history.undoStack.length === undoLength + 1;
+
+        // Cancel restores the note exactly.
+        const before = JSON.stringify(note.serialize());
+        app._showMarkdownDialog(note);
+        const editor = document.querySelector('.markdown-source');
+        result.caretAtEnd = editor.selectionStart === editor.value.length && editor.selectionEnd === editor.value.length;
+        editor.focus();
+        document.execCommand('insertText', false, '\n\n# more');
+        await wait(200);
+        result.changedWhileOpen = note.markdownText.includes('# more');
+        key(editor, 'Escape');
+        result.cancelRestores = JSON.stringify(note.serialize()) === before && !document.querySelector('.side-panel');
+
+        // A collaborator's change closes the editor and leaves the note to the incoming data.
+        app._showMarkdownDialog(note);
+        result.remote = app._dismissPendingDialogsForElement(note) && !document.querySelector('.side-panel') &&
+            app._pendingElementDialogElement === null && app._markdownSession === null;
+        app.history.undo();
+        result.undoRemoves = !app.elements.includes(note);
+        app.elements = original;
+        app.history.clear();
+        return result;
+    });
+    if (Object.values(markdownEditor).includes(false)) {
+        throw new Error('Markdown editor check failed: ' + JSON.stringify(markdownEditor));
     }
     const mermaidLoadCount = await page.evaluate(async () => {
         const { Serializer } = await import('/js/core/Serializer.js');
@@ -1389,17 +1458,8 @@ try {
         try {
             app._startCreating('matrix', 100, 100);
             const element = app._creatingElement;
-            const setFromText = element.setFromText;
-            let initialGrid = null;
-            element.setFromText = text => {
-                if (text === '') {
-                    initialGrid = { rows: element.rows, cols: element.cols, cellSize: element.cellSize };
-                }
-                return setFromText.call(element, text);
-            };
             app._finishCreating(100, 100, false);
-            const pointClickCreatesDefaultGrid = initialGrid?.rows === 3 &&
-                initialGrid?.cols === 3 && initialGrid?.cellSize === 42;
+            const pointClickCreatesDefaultGrid = element.rows === 3 && element.cols === 3 && element.cellSize === 42;
             app.elements.splice(app.elements.indexOf(element), 1);
             app.history.clear();
             app.selectionManager.clear();
@@ -1412,23 +1472,11 @@ try {
             const startScreen = app.camera.worldToScreen(startWorld.x, startWorld.y);
             app._startCreating('matrix', startWorld.x, startWorld.y, startScreen.x, startScreen.y);
             const lowZoomElement = app._creatingElement;
-            let lowZoomInitialGrid = null;
-            const lowZoomSetFromText = lowZoomElement.setFromText;
-            lowZoomElement.setFromText = text => {
-                if (text === '') {
-                    lowZoomInitialGrid = {
-                        rows: lowZoomElement.rows,
-                        cols: lowZoomElement.cols,
-                        cellSize: lowZoomElement.cellSize
-                    };
-                }
-                return lowZoomSetFromText.call(lowZoomElement, text);
-            };
             const endScreen = { x: startScreen.x + 5, y: startScreen.y };
             const endWorld = app.camera.screenToWorld(endScreen.x, endScreen.y);
             app._finishCreating(endWorld.x, endWorld.y, false, endScreen.x, endScreen.y);
-            const lowZoomShortMoveStillClicks = lowZoomInitialGrid?.rows === 3 &&
-                lowZoomInitialGrid?.cols === 3 && lowZoomInitialGrid?.cellSize === 42;
+            const lowZoomShortMoveStillClicks = lowZoomElement.rows === 3 &&
+                lowZoomElement.cols === 3 && lowZoomElement.cellSize === 42;
             app.elements.splice(app.elements.indexOf(lowZoomElement), 1);
             app.history.clear();
             app.selectionManager.clear();
@@ -1463,134 +1511,70 @@ try {
         !matrixClickCreation.clickJitterPreservesShapeOrigin) {
         throw new Error('A point click on the matrix tool should create the default 3 × 3 grid.');
     }
-    const contestInputDialogs = await page.evaluate(async () => {
+    const structureEditor = await page.evaluate(async () => {
         const [{ TreeElement }, { GraphElement }] = await Promise.all([
-            import('/js/tree/TreeElement.js'),
+            import('/js/tree/TreeElement.js?v=2'),
             import('/js/graph/GraphElement.js')
         ]);
         const app = window.__whiteboard;
-        const tree = new TreeElement(100, 100);
-        app.elements.push(tree);
-        app._showTreeDialog(tree);
-        let dialog = document.querySelector('.modal-overlay');
-        let textarea = dialog?.querySelector('textarea');
-        textarea.value = '4\n2 1\n2 3\n4 2';
-        app.textInputDialog.flushPreview();
-        const treePreview = tree.root?.value === '1' &&
-            tree.root.children[0].value === '2' && tree.root.children[0].children.length === 2;
-        dialog.querySelector('.modal-actions .btn-primary').click();
-        const treeConfirmed = tree.inputMode === 'auto' && tree.root.value === '1' &&
-            tree.root.children[0].children.length === 2;
-        app.elements.splice(app.elements.indexOf(tree), 1);
-
-        const zeroBasedTree = new TreeElement(100, 100);
-        app.elements.push(zeroBasedTree);
-        app._showTreeDialog(zeroBasedTree);
-        dialog = document.querySelector('.modal-overlay');
-        textarea = dialog?.querySelector('textarea');
-        textarea.value = '4\n1 0 2\n1 2\n3 1';
-        app.textInputDialog.flushPreview();
-        const zeroBasedTreePreview = zeroBasedTree.root?.value === '0' &&
-            zeroBasedTree.root.children[0].meta.edgeWeight === '2' &&
-            zeroBasedTree.root.children[0].children.length === 2;
-        dialog.querySelector('.modal-actions .btn-primary').click();
-        const zeroBasedTreeConfirmed = zeroBasedTree.inputMode === 'auto' &&
-            zeroBasedTree.root.value === '0';
-        app.elements.splice(app.elements.indexOf(zeroBasedTree), 1);
+        app.elements.length = 0;
         app.history.clear();
+        const panel = () => document.querySelector('.side-panel');
+        const type = text => {
+            const input = panel().querySelector('textarea');
+            input.value = text;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            app._elementEdit.preview();
+        };
+        const press = value => panel().querySelector(`[data-value="${value}"]`).click();
+        const confirm = () => panel().querySelector('.side-panel-primary').click();
 
-        const modeTree = new TreeElement(80, 80);
-        modeTree.buildFromText('3\n2 1\n2 3', 'auto');
-        app.elements.push(modeTree);
-        app.history.clear();
-        app._showTreeDialog(modeTree);
-        dialog = document.querySelector('.modal-overlay');
-        const modeSelect = dialog?.querySelectorAll('select')[1];
-        modeSelect.value = 'rooted';
-        modeSelect.dispatchEvent(new Event('change', { bubbles: true }));
-        app.textInputDialog.flushPreview();
-        const rootedModePreview = modeTree.inputMode === 'rooted' && modeTree.root.value === '2';
-        dialog.querySelector('.modal-actions .btn-primary').click();
-        const modeOnlyChangeRecorded = app.history.undoStack.at(-1)?.description === 'Edit Tree';
+        // An edge-based tree saved by an older version opens in the same editor.
+        const oldTree = new TreeElement(100, 100);
+        oldTree.buildFromText('4\n2 1\n2 3\n4 2', 'auto');
+        app.elements.push(oldTree);
+        app._editElementData(oldTree);
+        const oldTreeShowsItsText = panel().querySelector('textarea').value === '4\n2 1\n2 3\n4 2';
+        type('4\n1 0 2\n1 2\n3 1');
+        confirm();
+        const graph = app.elements[0];
+        const oldTreeBecomesGraph = graph.type === 'graph' && graph.id === oldTree.id && graph.isRooted &&
+            graph.facts.root === '0' && graph.edges[0].w === '2';
         app.history.undo();
-        const modeUndoRestoresAuto = modeTree.inputMode === 'auto' && modeTree.root.value === '1';
+        const undoRestoresOldTree = app.elements[0] === oldTree && oldTree.root.value === '1';
         app.history.redo();
-        const modeRedoRestoresRooted = modeTree.inputMode === 'rooted' && modeTree.root.value === '2';
-        app.elements.splice(app.elements.indexOf(modeTree), 1);
-        app.history.clear();
+        const redoRestoresGraph = app.elements[0] === graph;
 
-        const typedTree = new TreeElement(80, 80);
-        typedTree.treeType = 'tree';
-        typedTree.buildFromText('4\n2 1\n2 3\n4 2', 'auto');
-        app.elements.push(typedTree);
-        app._showTreeDialog(typedTree);
-        dialog = document.querySelector('.modal-overlay');
-        const treeSelects = dialog?.querySelectorAll('select') || [];
-        const typeSelectorDefaultsToCurrent = treeSelects[0]?.value === 'tree';
-        treeSelects[0].value = 'avl';
-        treeSelects[0].dispatchEvent(new Event('change', { bubbles: true }));
-        app.textInputDialog.flushPreview();
-        const treeTypePreviewWorks = typedTree.treeType === 'avl' && typedTree.root?.value === '1';
-        dialog.querySelector('.modal-actions .btn-primary').click();
-        const treeTypeConfirmWorks = typedTree.treeType === 'avl';
-        app.history.undo();
-        const treeTypeUndoWorks = typedTree.treeType === 'tree';
-        app.elements.splice(app.elements.indexOf(typedTree), 1);
-        app.history.clear();
+        // Values: the same editor, another kind.
+        app._editElementData(graph);
+        press('avl');
+        type('1 2 3 4 5');
+        const valuesBuildAvl = app.elements[0].type === 'tree' && app.elements[0].treeType === 'avl' &&
+            app.elements[0].root.value === '2';
+        panel().querySelector('.side-panel-close').click();
+        const cancelRestoresGraph = app.elements[0] === graph && graph.edges.length === 3 && !panel();
 
-        const graph = new GraphElement(120, 120);
-        app.elements.push(graph);
-        app._showGraphDialog(graph);
-        dialog = document.querySelector('.modal-overlay');
-        textarea = dialog?.querySelector('textarea');
-        const largePreviewInput = ['80 79', ...Array.from(
-            { length: 79 }, (_, index) => `1 ${index + 2}`
-        )].join('\n');
-        textarea.value = largePreviewInput;
-        app.textInputDialog.flushPreview();
-        const largePreviewExpandsGraph = graph.width > 400 || graph.height > 350;
-        textarea.value = '4 5\n1 2\n2 3 7\n3 4 2\n4 1\n1 3 5';
-        app.textInputDialog.flushPreview();
-        const smallerPreviewRestoresBaseFrame = graph.width === 400 && graph.height === 350;
-        const graphPreview = graph.nodes.size === 4 && graph.edges.length === 5 &&
-            graph.edges[1].w === '7' && graph.edges[4].w === '5';
-        dialog.querySelector('.modal-actions .btn-primary').click();
-        const graphConfirmed = graph.graphMode === 'edge-list' && graph.edges.length === 5 &&
-            graph.edges[2].w === '2';
-        app.elements.splice(app.elements.indexOf(graph), 1);
+        const wide = new GraphElement(120, 120);
+        app.elements.push(wide);
+        app._editElementData(wide);
+        type(['80 79', ...Array.from({ length: 79 }, (_, index) => `1 ${index + 2}`)].join('\n'));
+        const largePreviewGrows = wide.width > 400;
+        type('4 5\n1 2\n2 3 7\n3 4 2\n4 1\n1 3 5');
+        const smallerPreviewShrinks = wide.width < 400 && wide.edges[1].w === '7' && wide.edges[4].w === '5';
+        confirm();
+        const graphConfirmed = wide.edges.length === 5 && !panel();
+        app.elements.length = 0;
+        app.selectionManager.clear();
         app.history.clear();
-
-        const zeroBasedGraph = new GraphElement(120, 120);
-        app.elements.push(zeroBasedGraph);
-        app._showGraphDialog(zeroBasedGraph);
-        dialog = document.querySelector('.modal-overlay');
-        textarea = dialog?.querySelector('textarea');
-        textarea.value = '4 3\n0 1\n1 2 8\n2 3';
-        const zeroBasedCheckbox = dialog.querySelector('#dialog-zerobased');
-        zeroBasedCheckbox.checked = true;
-        zeroBasedCheckbox.dispatchEvent(new Event('change', { bubbles: true }));
-        app.textInputDialog.flushPreview();
-        const zeroBasedGraphPreview = zeroBasedGraph.nodes.has('0') &&
-            zeroBasedGraph.nodes.has('3') && zeroBasedGraph.edges[1].w === '8';
-        dialog.querySelector('.modal-actions .btn-primary').click();
-        const zeroBasedGraphConfirmed = zeroBasedGraph.zeroBased &&
-            zeroBasedGraph.nodes.size === 4 && zeroBasedGraph.edges.length === 3;
-        app.elements.splice(app.elements.indexOf(zeroBasedGraph), 1);
-        app.history.clear();
-
         app.layerManager._reindex();
         app.renderer.markDirty();
         return {
-            treePreview, treeConfirmed, zeroBasedTreePreview, zeroBasedTreeConfirmed,
-            rootedModePreview, modeOnlyChangeRecorded,
-            modeUndoRestoresAuto, modeRedoRestoresRooted, typeSelectorDefaultsToCurrent,
-            treeTypePreviewWorks, treeTypeConfirmWorks, treeTypeUndoWorks,
-            largePreviewExpandsGraph, smallerPreviewRestoresBaseFrame,
-            graphPreview, graphConfirmed, zeroBasedGraphPreview, zeroBasedGraphConfirmed
+            oldTreeShowsItsText, oldTreeBecomesGraph, undoRestoresOldTree, redoRestoresGraph, valuesBuildAvl,
+            cancelRestoresGraph, largePreviewGrows, smallerPreviewShrinks, graphConfirmed
         };
     });
-    if (Object.values(contestInputDialogs).some(value => !value)) {
-        throw new Error('CF/AtCoder tree/graph input dialogs failed: ' + JSON.stringify(contestInputDialogs));
+    if (Object.values(structureEditor).some(value => !value)) {
+        throw new Error('The graph / tree editor failed: ' + JSON.stringify(structureEditor));
     }
     const batchMatrixInput = await page.evaluate(async () => {
         const { MatrixElement } = await import('/js/elements/MatrixElement.js');
@@ -1618,10 +1602,10 @@ try {
         document.dispatchEvent(new KeyboardEvent('keydown', {
             key: 'Enter', bubbles: true, cancelable: true
         }));
-        let dialog = document.querySelector('.modal-overlay');
+        let dialog = document.querySelector('.side-panel');
         const EnterOpensBatchEditor = Boolean(dialog);
         dialog.querySelector('textarea').value = 'alpha beta';
-        dialog.querySelector('.modal-actions .btn-primary').click();
+        dialog.querySelector('.side-panel-primary').click();
         const selectedCellsReceiveOrderedValues = matrix.data[0][0] === 'alpha' &&
             matrix.data[0][2] === 'beta' && matrix.data[1][0] === '4';
         app.history.undo();
@@ -1633,9 +1617,9 @@ try {
         document.dispatchEvent(new KeyboardEvent('keydown', {
             key: 'Enter', bubbles: true, cancelable: true
         }));
-        dialog = document.querySelector('.modal-overlay');
+        dialog = document.querySelector('.side-panel');
         dialog.querySelector('textarea').value = 'same';
-        dialog.querySelector('.modal-actions .btn-primary').click();
+        dialog.querySelector('.side-panel-primary').click();
         const singleValueFillsAllSelectedCells = matrix.data[0][0] === 'same' &&
             matrix.data[0][1] === 'same' && matrix.data[1][2] === 'same';
 

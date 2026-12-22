@@ -26,6 +26,10 @@ export class SettingsModule {
             this.renderer.markDirty();
             this._saveSettings();
         });
+        $s('settings-snap-guides')?.addEventListener('change', (e) => {
+            this.settings.snapGuides = e.target.checked;
+            this._saveSettings();
+        });
         $s('settings-grid-spacing')?.addEventListener('input', (e) => {
             const v = parseInt(e.target.value);
             this.settings.gridSpacing = v;
@@ -67,6 +71,7 @@ export class SettingsModule {
             const d  = $s(dispId); if (d) d.textContent = val;
         };
         setCb('settings-show-grid', s.showGrid !== false);
+        setCb('settings-snap-guides', s.snapGuides !== false);
         setRange('settings-grid-spacing',  s.gridSpacing     || 40, 'settings-grid-spacing-val');
         setRange('settings-pen-size',      s.defaultPenSize  || 2,  'settings-pen-size-val');
         setRange('settings-pen-smoothing', s.defaultPenSmoothing || 3, 'settings-pen-smoothing-val');
@@ -90,6 +95,7 @@ export class SettingsModule {
                 const saved = JSON.parse(raw);
                 if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
                     if (typeof saved.showGrid === 'boolean') this.settings.showGrid = saved.showGrid;
+                    if (typeof saved.snapGuides === 'boolean') this.settings.snapGuides = saved.snapGuides;
                     for (const [key, min, max, step] of [
                         ['gridSpacing', 20, 120, 10],
                         ['defaultPenSize', 1, 40, 1],

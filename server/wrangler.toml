@@ -1,6 +1,10 @@
 name = "whiteboard-server"
 main = "src/index.js"
-compatibility_date = "2024-04-03"
+compatibility_date = "2026-12-01"
+
+# Exact origins (scheme + host + port) of the pages that may call this Worker. Never use "*".
+[vars]
+ALLOWED_ORIGINS = "https://cpw.friedturtleee.me,http://localhost:8080"
 
 [[durable_objects.bindings]]
 name = "WHITEBOARD_ROOM"
@@ -10,9 +14,7 @@ class_name = "WhiteboardRoom"
 tag = "v1"
 new_sqlite_classes = ["WhiteboardRoom"]
 
-# Before enabling cloud boards, create a D1 database and add this binding with
-# the real database ID (do not commit credentials or placeholder IDs):
-# [[d1_databases]]
-# binding = "DB"
-# database_name = "whiteboard-metadata"
-# database_id = "<database-id-from-cloudflare>"
+[observability]
+enabled = true
+
+# setup-cloud.cmd creates the D1 database and adds its [[d1_databases]] block below.

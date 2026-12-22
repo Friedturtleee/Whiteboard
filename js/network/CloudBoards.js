@@ -1,7 +1,14 @@
 import { i18n } from '../ui/I18n.js';
 import { Serializer } from '../core/Serializer.js?v=2';
+import { SharePanel } from './SharePanel.js';
 
 const CLOUD_CACHE_PREFIX = 'cp_whiteboard_cloud_v1';
+const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+const LAST_BOARD_KEY = 'cp_whiteboard_cloud_last';
+const SIGN_IN_KEY = 'cp_whiteboard_signing_in';
+const RESUME_TIMEOUT_MS = 10_000;
+const SYNC_DELAY_MS = 180;
+const GESTURE_RETRY_MS = 120;
 const CLOUD_ROLE_LABELS = { owner: 'Owner', editor: 'Editor', viewer: 'Viewer' };
 
 function make(tag, className, text) {
@@ -35,8 +42,20 @@ export class CloudBoards {
         this.isReadOnly = false;
         this.accountRecoveryPending = false;
         this.statusOverride = '';
+        // Visitors of a site without a cloud server should not see a button that cannot work.
+        const trigger = document.getElementById('btn-cloud-boards');
+        if (trigger?.style && !this._configured() && !LOCAL_HOSTS.includes(location.hostname)) trigger.style.display = 'none';
         this._renderStatus();
+        const openingSharedBoard = this._hasShareParams();
         this._openSharedUrl();
+        if (!openingSharedBoard) this._resumeLastBoard();
+        this._resumeSignIn();
+        // Waking from sleep or changing networks often leaves a socket that only looks open.
+        window.addEventListener('online', () => this._checkConnectionNow());
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') this._checkConnectionNow();
+            else this.connection?.savePending();
+        });
         window.addEventListener('beforeunload', event => {
             if (this.isCloudBoard && !this.isReadOnly && this.syncTimer) {
                 clearTimeout(this.syncTimer);
@@ -44,16 +63,18 @@ export class CloudBoards {
                 this.connection?.syncLocalState();
             }
             const syncPending = this.isCloudBoard && !this.isReadOnly && this.connection &&
-                (this.connection.pendingAcks > 0 || this.connection.status !== 'saved');
+                this.connection.hasUnconfirmed && !this.connection.pendingStored;
             if (!this.accountRecoveryPending && !syncPending) return;
             event.preventDefault();
             event.returnValue = '';
         });
         window.addEventListener('pagehide', () => {
             clearTimeout(this.syncTimer);
+            this.syncTimer = null;
             if (!this.isReadOnly) {
                 this.app._flushAutosave?.();
                 this.connection?.syncLocalState();
+                this.connection?.savePending();
             }
         });
         window.addEventListener('pageshow', event => {
@@ -67,12 +88,106 @@ export class CloudBoards {
         });
     }
 
+    _hasShareParams() {
+        const params = [new URLSearchParams(location.search), new URLSearchParams(location.hash.slice(1))];
+        return params.some(item => item.has('share'));
+    }
+
+    _checkConnectionNow() {
+        const connection = this.connection;
+        if (!this.isCloudBoard || !connection || connection.status === 'revoked') return;
+        if (connection.socket?.readyState === WebSocket.OPEN) {
+            connection.checkConnection();
+        } else if (this.reconnectTimer) {
+            this.reconnectDelay = 1000;
+            this.reconnect(connection);
+        }
+    }
+
+    _rememberLastBoard(userId, board) {
+        try { localStorage.setItem(LAST_BOARD_KEY, JSON.stringify({ userId, id: board.id, title: board.title })); } catch {}
+    }
+
+    _forgetLastBoard() {
+        try { localStorage.removeItem(LAST_BOARD_KEY); } catch {}
+    }
+
+    /** After a reload, return to the cloud board this browser had open (same account only). */
+    async _resumeLastBoard() {
+        if (!this._configured()) return;
+        let last = null;
+        try { last = JSON.parse(localStorage.getItem(LAST_BOARD_KEY) || 'null'); } catch {}
+        if (!last?.userId || !/^[a-f0-9]{32}$/.test(last.id || '')) return;
+        await null;                                   // let App finish constructing
+        const revision = this.boardOpenRevision;
+        // Drawing now would land on the local board that is about to be replaced on screen.
+        this.isReadOnly = true;
+        this._setReadOnly(true);
+        this.app._toast('正在開啟上次的雲端白板…', 2500);
+        const release = () => {
+            if (this.isCloudBoard || this.boardOpenRevision !== revision) return;
+            this.isReadOnly = false;
+            this._setReadOnly(false);
+        };
+        const timer = setTimeout(release, RESUME_TIMEOUT_MS);
+        try {
+            const clerk = await this._loadClerk();
+            if (this.boardOpenRevision !== revision || !this.isReadOnly) return;
+            this.isReadOnly = false;
+            if (clerk.user?.id !== last.userId) {
+                this._forgetLastBoard();
+                this._setReadOnly(false);
+                return;
+            }
+            await this.openBoard({ id: last.id, title: last.title });
+        } catch (error) {
+            if (!this.isCloudBoard) {
+                this.isReadOnly = false;
+                this._setReadOnly(false);
+            }
+            if ([403, 404].includes(error.status)) this._forgetLastBoard();
+            this.app._toast(`無法開啟上次的雲端白板：${i18n.t(error.message)}`, 5000);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    /** Signing in with Google and the like leaves the page and comes back: finish it and show the boards. */
+    async _resumeSignIn() {
+        let started = false;
+        try {
+            started = sessionStorage.getItem(SIGN_IN_KEY) === '1';
+            sessionStorage.removeItem(SIGN_IN_KEY);
+        } catch {}
+        const returning = /[?&#/](?:__clerk_|sso-callback)/.test(location.search + location.hash);
+        if (!this._configured() || !(started || returning)) return;
+        await null;                                   // let App finish constructing
+        try {
+            this.signingIn = true;                    // Clerk may still have a step to do in its own window
+            const clerk = await this._loadClerk();
+            if (clerk.user) await this.openPanel();
+        } catch {
+            this.app._toast('無法完成登入，請再試一次。', 5000);
+        }
+    }
+
+    _openSignIn() {
+        this.signingIn = true;
+        try { sessionStorage.setItem(SIGN_IN_KEY, '1'); } catch {}
+        this.clerk.openSignIn({});
+    }
+
+    _endSignIn() {
+        this.signingIn = false;
+        try { sessionStorage.removeItem(SIGN_IN_KEY); } catch {}
+    }
+
     _configured() {
         if (typeof this.config.apiBaseUrl !== 'string' ||
             typeof this.config.clerkPublishableKey !== 'string' || !this.config.clerkPublishableKey.startsWith('pk_')) return false;
         try {
             const api = new URL(this.config.apiBaseUrl);
-            return api.protocol === 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(api.hostname);
+            return api.protocol === 'https:' || LOCAL_HOSTS.includes(api.hostname);
         } catch {
             return false;
         }
@@ -118,8 +233,24 @@ export class CloudBoards {
             });
             const clerk = window.Clerk;
             if (!clerk) throw new Error('無法啟動 Clerk 登入服務。');
-            if (!clerk.isReady) {
-                await clerk.load({ ui: { ClerkUI: window.__internal_ClerkUICtor } });
+            if (!clerk.loaded) {
+                const here = location.pathname;
+                // After signing in or out Clerk goes to a page of the app: this one. Without a router it reloads it.
+                const navigate = (to, { windowNavigate } = {}) => {
+                    const url = new URL(to, location.href);
+                    const page = value => value.pathname.replace(/index\.html$/, '');
+                    if (url.origin === location.origin && page(url) === page(location)) {
+                        if (url.hash !== location.hash) history.replaceState(history.state, '', url.hash || here + location.search);
+                    } else if (windowNavigate) windowNavigate(url);
+                    else location.assign(url);
+                };
+                await clerk.load({
+                    ui: { ClerkUI: window.__internal_ClerkUICtor },
+                    localization: i18n.locale === 'zh-TW' ? (await import('../vendor/clerk-zh-TW.js')).default : undefined,
+                    routerPush: navigate, routerReplace: navigate,
+                    signInFallbackRedirectUrl: here, signUpFallbackRedirectUrl: here, afterSignOutUrl: here,
+                    telemetry: false
+                });
             }
             this.clerk = clerk;
             this.clerkUserId = clerk.user?.id || null;
@@ -137,14 +268,17 @@ export class CloudBoards {
             this.activeUserId !== nextUserId) {
             this._handleAccountChange(this.activeUserId).catch(error => this._showError(error));
         }
-        if (this.modal?.isConnected) {
+        if (nextUserId && this.signingIn) {
+            this._endSignIn();
+            this.openPanel();
+        } else if (this.modal?.isConnected) {
             this._renderPanel().catch(error => this._showError(error));
         }
     }
 
     async openPanel() {
         if (!this._configured()) {
-            this.app._toast('雲端服務尚未設定。請設定 API 網址與 Clerk 公開金鑰。', 4500);
+            this.app._toast('雲端功能尚未設定。請執行 setup-cloud.cmd。', 4500);
             return;
         }
         this._ensureModal();
@@ -152,11 +286,8 @@ export class CloudBoards {
         this.modal.setAttribute('aria-hidden', 'false');
         try {
             const clerk = await this._loadClerk();
-            if (!clerk.user) {
-                clerk.openSignIn({});
-                await this._renderPanel();
-                return;
-            }
+            if (clerk.user) this._endSignIn();
+            else this._openSignIn();
             await this._renderPanel();
         } catch (error) {
             this._showError(error);
@@ -212,6 +343,7 @@ export class CloudBoards {
             } catch (error) { this._showError(error); }
         });
         actions.append(create, local, refresh, signOut);
+        this.panelActions = actions;
         const list = make('div', 'cloud-board-list'); list.id = 'cloud-board-list';
         const errorBox = make('div', 'cloud-error'); errorBox.id = 'cloud-error'; errorBox.setAttribute('role', 'alert');
         panel.append(header, identity, status, actions, errorBox, list);
@@ -222,6 +354,8 @@ export class CloudBoards {
 
     closePanel() {
         if (!this.modal) return;
+        this._endSignIn();
+        this.sharingBoard = null;
         this.modal.hidden = true;
         this.modal.setAttribute('aria-hidden', 'true');
     }
@@ -286,6 +420,12 @@ export class CloudBoards {
             this.modal === modal && modal?.isConnected &&
             this.clerkIdentityRevision === identityRevision &&
             (!this.clerk || (this.clerk.user?.id || null) === renderedUserId);
+        // Leave an open sharing view alone unless the account behind it changed.
+        if (this.sharingBoard) {
+            if (this.sharingBoard.userId === (this.clerk?.user?.id || null)) return;
+            this.sharingBoard = null;
+        }
+        if (this.panelActions) this.panelActions.hidden = false;
         const list = document.getElementById('cloud-board-list');
         const identity = document.getElementById('cloud-identity');
         const errorBox = document.getElementById('cloud-error');
@@ -303,7 +443,7 @@ export class CloudBoards {
             list.replaceChildren(make('p', 'cloud-muted', '復原期間已停用雲端操作，以防止跨帳號存取。'));
             return;
         }
-        if (saveButton) saveButton.disabled = false;
+        if (saveButton) saveButton.disabled = saveButton.hidden = false;
         list.replaceChildren(make('p', 'cloud-muted', '載入白板清單…'));
         const clerk = await this._loadClerk();
         renderedUserId = clerk.user?.id || null;
@@ -311,10 +451,18 @@ export class CloudBoards {
         if (signOutButton) signOutButton.hidden = !clerk.user;
         if (!clerk.user) {
             identity.textContent = '登入後查看雲端白板。';
-            list.replaceChildren(make('p', 'cloud-muted', '登入視窗已開啟。'));
+            const signIn = make('button', 'cloud-primary', '登入');
+            signIn.type = 'button';
+            signIn.addEventListener('click', () => this._openSignIn());
+            if (this.panelActions) this.panelActions.hidden = !this.isCloudBoard;
+            if (saveButton) saveButton.hidden = true;
+            list.replaceChildren(signIn);
             return;
         }
         this._setIdentity(identity, clerk.user, '已登入');
+        const { PendingUpdates } = await import('./PendingUpdates.js');
+        this.unsentBoardIds = await PendingUpdates.boardIds(clerk.user.id);
+        if (!isCurrentRender()) return;
         const recoveryRows = this._localRecoveryRows(clerk.user.id);
         let boards = [];
         let boardListResponse = null;
@@ -389,6 +537,9 @@ export class CloudBoards {
             date
         );
         info.append(make('strong', 'whiteboard-user-content', board.title), metadata);
+        if (this.unsentBoardIds?.has(board.id) && board.id !== this.activeBoard?.id) {
+            info.append(make('span', 'cloud-board-unsent', '有尚未上傳的修改，開啟後會自動上傳。'));
+        }
         const buttons = make('div', 'cloud-board-actions');
         if (board.cleanup_pending) {
             info.append(make('span', 'cloud-muted', '白板已封鎖，尚未完成清除。'));
@@ -425,7 +576,7 @@ export class CloudBoards {
         if (this.accountRecoveryPending) {
             return this._showError(new Error('請先匯出或清除舊帳號的復原草稿，再使用其他帳號。'));
         }
-        const title = prompt('雲端白板名稱：', i18n.t('未命名白板'));
+        const title = prompt('雲端白板名稱：', this.app.localBoards ? this.app._boardTitle() : i18n.t('未命名白板'));
         if (title === null) return;
         const trimmed = title.trim();
         if (!trimmed || trimmed.length > 80) return this._showError(new Error('名稱長度須為 1–80 個字元。'));
@@ -448,7 +599,8 @@ export class CloudBoards {
             if (!ownerUserId) throw new Error('請先登入帳號。');
             const seedData = this._snapshot();
             clearTimeout(this.syncTimer);
-            if (this.connection && !previousReadOnly && !await this.connection.flush()) {
+            this.syncTimer = null;
+            if (this.connection && !previousReadOnly && !await this._flushOrKeep()) {
                 throw new Error('修改尚未同步，請同步完成後再建立副本。');
             }
             const ownerToken = await this._token();
@@ -496,6 +648,7 @@ export class CloudBoards {
 
     async openBoard(board, existingTicket = null, options = {}) {
         const openRevision = ++this.boardOpenRevision;
+        if (this.app.restoring) await this.app.restoring;      // the local board must be complete before it is put aside
         const isCurrentOpen = () => this.boardOpenRevision === openRevision;
         if (this.accountRecoveryPending) {
             throw new Error('切換白板前，請先匯出或清除舊帳號的復原草稿。');
@@ -533,7 +686,8 @@ export class CloudBoards {
                 this.localSnapshot = this._snapshot();
             }
             clearTimeout(this.syncTimer);
-            if (this.connection && !previousReadOnly && !await this.connection.flush()) {
+            this.syncTimer = null;
+            if (this.connection && !previousReadOnly && !await this._flushOrKeep()) {
                 throw new Error('修改尚未同步。請恢復連線或匯出資料，再切換白板。');
             }
             if (!isCurrentOpen()) return false;
@@ -552,7 +706,11 @@ export class CloudBoards {
                 throw new Error('開啟期間帳號已變更。請重新選取白板。');
             }
             if (connection.board.id !== board.id) throw new Error('分享連結與白板不相符。');
-            const { BoardCollaboration } = await import('./BoardCollaboration.js?v=2');
+            const [{ BoardCollaboration }, { PendingUpdates }] = await Promise.all([
+                import('./BoardCollaboration.js?v=2'), import('./PendingUpdates.js')
+            ]);
+            const pendingUpdates = requestedUserId ? new PendingUpdates(requestedUserId, board.id) : null;
+            const unsentRecords = pendingUpdates ? await pendingUpdates.load() : [];
             if (!isCurrentOpen()) return false;
             if (!options.shareToken && (this.clerkIdentityRevision !== identityRevision ||
                 this.clerk?.user?.id !== requestedUserId)) return false;
@@ -588,9 +746,11 @@ export class CloudBoards {
                     board: this.activeBoard,
                     ticket: connection.ticket,
                     seedData: seedData?.elements ? seedData : null,
-                    preferredCamera
+                    preferredCamera, pendingUpdates, unsentRecords,
+                    userName: requestedUserId ? this._displayName() : ''
                 });
                 this.isReadOnly = this.activeBoard.role === 'viewer';
+                if (requestedUserId) this._rememberLastBoard(requestedUserId, this.activeBoard);
                 this._setReadOnly(this.isReadOnly);
                 this.updateUndoControls();
                 this._renderStatus();
@@ -608,6 +768,23 @@ export class CloudBoards {
             }
             throw error;
         }
+    }
+
+    /** What collaborators see next to this person's cursor. Never the email address. */
+    _displayName() {
+        const user = this.clerk?.user;
+        return String(user?.firstName || user?.username || user?.fullName || '').trim().slice(0, 40);
+    }
+
+    /** Wait for the server; without a connection, keep the edits on this device for the next visit. */
+    async _flushOrKeep() {
+        const { connection } = this;
+        if (await connection.flush()) return true;
+        if (!connection.everSynced || !connection.syncLocalState()) return !connection.localDirty && !connection.hasUnconfirmed;
+        if (!connection.hasUnconfirmed) return true;
+        if (!await connection.savePending()) return false;
+        this.app._toast('尚未上傳的修改已存在這台裝置，下次開啟這個白板時會自動上傳。', 5000);
+        return true;
     }
 
     _cloudCacheKey(userId, boardId) {
@@ -743,11 +920,12 @@ export class CloudBoards {
             this._setReadOnly(previousReadOnly);
         };
         clearTimeout(this.syncTimer);
+        this.syncTimer = null;
         let acknowledged = true;
         try {
             if (!skipFlush && this.connection && !previousReadOnly &&
                 this.connection.status !== 'revoked') {
-                acknowledged = await this.connection.flush();
+                acknowledged = await this._flushOrKeep();
             }
         } catch (error) {
             restoreEditAccess();
@@ -774,6 +952,7 @@ export class CloudBoards {
         } finally {
             this.app._skipAutosave = previousSkipAutosave;
         }
+        this._forgetLastBoard();
         clearTimeout(this.reconnectTimer);
         this.connection?.disconnect();
         this.connection = null;
@@ -881,6 +1060,7 @@ export class CloudBoards {
 
     _setReadOnly(readOnly, { commitPendingMarkdown = false, preservePendingEdits = false } = {}) {
         document.body.classList.toggle('wb-cloud-readonly', readOnly);
+        this.app._updateEmptyHint?.();
         if (readOnly) {
             this.app._finishInlineEditing?.();
             this.app._cancelPointerInteraction?.(this.app._activePointerId ?? null, {
@@ -916,12 +1096,20 @@ export class CloudBoards {
 
     onLocalChange() {
         if (!this.isCloudBoard || this.isReadOnly || !this.connection || this.connection.isApplyingRemote) return;
-        clearTimeout(this.syncTimer);
+        // Throttled, not debounced: others keep seeing changes during continuous writing.
+        if (this.syncTimer) return;
         const connection = this.connection;
-        this.syncTimer = setTimeout(() => {
+        const sync = () => {
             this.syncTimer = null;
-            if (this.connection === connection && !this.isReadOnly) connection.syncLocalState();
-        }, 180);
+            if (this.connection !== connection || this.isReadOnly) return;
+            // A drag, resize or new shape is synchronized once, when it is finished. Freehand tools need no
+            // wait: the stroke being drawn is skipped while the finished ones are sent.
+            const gestureActive = ((this.app._activePointerId ?? null) !== null && !this.app.tools?.active) ||
+                Boolean(this.app._pinch);
+            if (gestureActive) this.syncTimer = setTimeout(sync, GESTURE_RETRY_MS);
+            else connection.syncLocalState();
+        };
+        this.syncTimer = setTimeout(sync, SYNC_DELAY_MS);
     }
 
     _flushPendingLocalChange(connection) {
@@ -936,9 +1124,53 @@ export class CloudBoards {
         this._renderStatus();
     }
 
+    _statusLabel() {
+        const labels = {
+            connecting: '連線中…', connected: '同步中…', saving: '同步中…', saved: '雲端已同步',
+            error: '同步失敗', disconnected: '連線中斷',
+            // 4001 closes carry a closeReason: 'rejected' (server refused an update) or 'revoked' (access changed).
+            revoked: this.connection?.closeReason === 'rejected' ? '更新被伺服器拒絕' : '存取權已變更'
+        };
+        if (this.connection?.status === 'disconnected' && this.connection.pendingStored) return '離線，修改已暫存';
+        return labels[this.connection?.status] || '雲端白板';
+    }
+
+    /** Board name and sync state next to the cloud icon, so it is visible without opening the dialog. */
+    _renderChip(trigger) {
+        if (typeof trigger?.querySelector !== 'function') return;
+        let chip = trigger.querySelector('.cloud-chip');
+        if (!this.isCloudBoard) {
+            chip?.remove();
+            return;
+        }
+        if (!chip) {
+            chip = make('span', 'cloud-chip');
+            chip.append(make('span', 'cloud-chip-title whiteboard-user-content'), make('span', 'cloud-chip-state'));
+            trigger.append(chip);
+        }
+        const [title, state] = chip.children;
+        const label = i18n.t(this._statusLabel());
+        if (title.textContent !== (this.activeBoard?.title || '')) title.textContent = this.activeBoard?.title || '';
+        if (state.textContent !== label) state.textContent = label;
+    }
+
+    /** Called by the connection once it is synchronized; only then is the retry delay reset. */
+    onConnectionSynced() {
+        this.reconnectDelay = 1000;
+        this.statusOverride = '';
+        // Visitors have no buttons that would tell them what they can still do.
+        if (this.activeBoard?.role !== 'viewer' || this.visitorHintFor === this.activeBoard.id) return;
+        this.visitorHintFor = this.activeBoard.id;
+        if (this.app.elements.some(element => element.type === 'graph' || element.type === 'matrix')) {
+            this.app._toast('唯讀白板：雙擊圖或矩陣，可以自己逐步看演算法。', 6000);
+        }
+    }
+
     _renderStatus() {
         const status = document.getElementById('cloud-status');
         const trigger = document.getElementById('btn-cloud-boards');
+        this._renderChip(trigger);
+        this.app?._updateBoardName?.();
         if (this.connection?.status === 'revoked' && !this.isReadOnly) {
             clearTimeout(this.syncTimer);
             this.syncTimer = null;
@@ -969,16 +1201,10 @@ export class CloudBoards {
             }
             return;
         }
-        const labels = {
-            connecting: '連線中…', connected: '同步中…', saving: '同步中…', saved: '雲端已同步',
-            error: '同步失敗', disconnected: '連線中斷',
-            // 4001 closes carry a closeReason: 'rejected' (server refused an update) or 'revoked' (access changed).
-            revoked: this.connection?.closeReason === 'rejected' ? '更新被伺服器拒絕' : '存取權已變更'
-        };
         if (this.statusOverride) {
             status.replaceChildren(make('span', '', i18n.t(this.statusOverride)));
         } else {
-            const statusParts = [make('span', '', i18n.t(labels[this.connection?.status] || '雲端白板'))];
+            const statusParts = [make('span', '', i18n.t(this._statusLabel()))];
             const title = this.activeBoard?.title || '';
             if (title || this.isReadOnly) {
                 statusParts.push(make('span', '', ' · '));
@@ -1011,6 +1237,7 @@ export class CloudBoards {
         const delay = this.reconnectDelay;
         this.reconnectDelay = Math.min(30_000, Math.round(delay * 1.8));
         this.reconnectTimer = setTimeout(async () => {
+            this.reconnectTimer = null;
             try {
                 if (!canReconnect()) return;
                 let ticketResponse;
@@ -1024,8 +1251,8 @@ export class CloudBoards {
                     });
                 }
                 if (!canReconnect()) return;
+                this.statusOverride = '';
                 connection.reconnect(ticketResponse.ticket);
-                this.reconnectDelay = 1000;
             } catch (error) {
                 if (!canReconnect()) return;
                 this.statusOverride = error.message;
@@ -1041,7 +1268,11 @@ export class CloudBoards {
     async renameBoard(board) {
         const title = prompt('新的白板名稱：', board.title);
         if (title === null) return;
-        await this._api(`/api/boards/${board.id}`, { method: 'PATCH', body: { title } });
+        const response = await this._api(`/api/boards/${board.id}`, { method: 'PATCH', body: { title } });
+        if (this.activeBoard?.id === board.id && response?.board?.title) {
+            this.activeBoard.title = response.board.title;
+            this._renderStatus();
+        }
         await this._renderPanel();
     }
 
@@ -1063,63 +1294,16 @@ export class CloudBoards {
     }
 
     async manageSharing(board) {
-        const action = prompt('分享選項：1 建立唯讀連結；2 邀請／更新成員；3 管理連結；4 管理成員。');
-        if (action === null) return;
-        if (action === '1') {
-            const daysText = prompt('連結有效天數（1–90）：', '7');
-            if (daysText === null) return;
-            const { link } = await this._api(`/api/boards/${board.id}/links`, {
-                method: 'POST', body: { expiresInDays: Number(daysText) }
-            });
-            const shareUrl = new URL(window.location.href);
-            shareUrl.search = '';
-            shareUrl.hash = new URLSearchParams({ board: board.id, share: link.token }).toString();
-            try { await navigator.clipboard.writeText(shareUrl.href); } catch {}
-            prompt('唯讀分享連結：', shareUrl.href);
-            return;
-        }
-        if (action === '2') {
-            const email = prompt('輸入已註冊且驗證的帳號電子郵件：');
-            if (!email) return;
-            const role = prompt('權限（editor 或 viewer）：', 'editor');
-            if (!['editor', 'viewer'].includes(role)) return this._showError(new Error('權限須為 editor 或 viewer。'));
-            await this._api(`/api/boards/${board.id}/members`, {
-                method: 'POST', body: { email, role }
-            });
-            this.app._toast('成員權限已新增或更新。對方須完成註冊與電子郵件驗證。');
-            return;
-        }
-        if (action === '3') {
-            const response = await this._api(`/api/boards/${board.id}/links`);
-            const liveLinks = (response.links || []).filter(link => !link.revoked_at && link.expires_at > Date.now());
-            if (!liveLinks.length) return this.app._toast('目前沒有有效的分享連結。');
-            const choice = prompt(`輸入要撤銷的連結編號：\n${liveLinks.map((link, index) => `${index + 1}. 到期 ${this._formatDate(link.expires_at)} (${link.id})`).join('\n')}`);
-            const index = Number(choice) - 1;
-            if (Number.isInteger(index) && liveLinks[index]) {
-                await this._api(`/api/boards/${board.id}/links/${liveLinks[index].id}`, { method: 'DELETE' });
-                this.app._toast('分享連結已撤銷。');
-            }
-            return;
-        }
-        if (action === '4') {
-            const response = await this._api(`/api/boards/${board.id}/members`);
-            const members = response.members || [];
-            if (!members.length) return this.app._toast('目前沒有受邀成員。');
-            const choice = prompt(`輸入要管理的成員編號：\n${members.map((member, index) => `${index + 1}. ${member.email_address || member.user_id} (${this._roleLabel(member.role)})`).join('\n')}`);
-            const index = Number(choice) - 1;
-            if (!Number.isInteger(index) || !members[index]) return;
-            const member = members[index];
-            const operation = prompt(`輸入 remove 移除；輸入 editor 或 viewer 設定權限。\n${member.email_address || member.user_id}`, member.role);
-            if (operation === 'remove') {
-                await this._api(`/api/boards/${board.id}/members/${encodeURIComponent(member.user_id)}`, { method: 'DELETE' });
-                this.app._toast('成員已移除。');
-            } else if (['editor', 'viewer'].includes(operation)) {
-                await this._api(`/api/boards/${board.id}/members/${encodeURIComponent(member.user_id)}`, {
-                    method: 'PUT', body: { role: operation }
-                });
-                this.app._toast('成員權限已更新。');
-            }
-        }
+        const list = document.getElementById('cloud-board-list');
+        if (!list) return;
+        this.panelRenderRevision++;             // drop a board list that is still loading
+        this.sharingBoard = { id: board.id, userId: this.clerk?.user?.id || null };
+        if (this.panelActions) this.panelActions.hidden = true;
+        const back = () => {
+            this.sharingBoard = null;
+            this._renderPanel().catch(error => this._showError(error));
+        };
+        await new SharePanel(this, board, back).mount(list);
     }
 
     async _openSharedUrl() {

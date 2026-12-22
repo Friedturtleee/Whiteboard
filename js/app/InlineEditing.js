@@ -12,6 +12,8 @@ export class InlineEditingModule {
     // ═════════════════════════════════════════════════════
     _createTextAt(wx, wy) {
         const el = new TextElement(wx, wy);
+        el.text = '';                                       // left blank: the text object disappears again
+        if (this.cloudBoards?.isCloudBoard) el._live = true;   // not sent before it is finished
         this._applyInheritedColor(el);
         el.autoSize(this.ctx);
         this.elements.push(el);
@@ -115,7 +117,8 @@ export class InlineEditingModule {
         overlay.maxLength = MAX_DATA_STRUCTURE_INPUT_LENGTH;
         this._updateTextEditingOverlay();
         overlay.setAttribute('aria-label', '編輯文字');
-        overlay.title = 'Enter 換行 · Ctrl / ⌘ + Enter 完成 · Esc 取消';
+        const isNew = !el.text;
+        overlay.title = isNew ? 'Enter 換行 · Ctrl / ⌘ + Enter 或 Esc 完成' : 'Enter 換行 · Ctrl / ⌘ + Enter 完成 · Esc 取消';
         overlay.focus({ preventScroll: true });
         overlay.select();
         overlay.scrollLeft = this._textEditorViewportOffset.x;
@@ -154,7 +157,7 @@ export class InlineEditingModule {
             if (event.key !== 'Escape') return;
             event.preventDefault();
             event.stopPropagation();
-            this._finishTextEditing(true);
+            this._finishTextEditing(!isNew);                  // a new text has nothing to go back to: keep it
             overlay.blur();
         };
     }
@@ -164,6 +167,7 @@ export class InlineEditingModule {
         const overlay = document.getElementById('text-edit-overlay');
         if (!overlay) {
             this._textEditing.isEditing = false;
+            delete this._textEditing._live;
             this._textEditing = null;
             this._textInputHandler = null;
             return;
@@ -185,6 +189,8 @@ export class InlineEditingModule {
         if (cancel) {
             el.text = oldText;
             el.autoSize(this.ctx);
+        } else if (el.type === 'text' && !oldText) {
+            this._updateConnectedLines([el.id]);             // new: its text is part of the creation step
         } else if (oldText !== newText && !discardingNewBlankText) {
             const applyText = value => {
                 el.text = value;
@@ -222,6 +228,7 @@ export class InlineEditingModule {
         overlay.onkeydown = null;
         if (document.activeElement === overlay) overlay.blur();
         el.isEditing = false;
+        delete el._live;
         this._textEditing = null;
         this._textInputHandler = null;
 

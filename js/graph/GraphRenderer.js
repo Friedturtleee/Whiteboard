@@ -29,6 +29,8 @@ const SELECTED_COLOR = 'hsl(210, 85%, 62%)';
 const SELECTED_FILL = 'hsl(210, 45%, 26%)';
 const SELECTED_TEXT = 'hsl(210, 90%, 92%)';
 const NODE_FILL = '#262626';
+const NOTE_FONT = '11px Consolas, monospace';
+const NOTE_COLOR = '#ffd98a';
 const LABEL_BACKGROUND = 'rgba(30, 30, 30, 0.94)';
 const EDGE_ALPHA = 0.6;
 const ARROW_ALPHA = 0.9;
@@ -395,6 +397,12 @@ function viewScale(ctx) {
     return t ? Math.hypot(t.a, t.b) || 1 : 1;
 }
 
+function addTo(groups, key, item) {
+    const list = groups.get(key);
+    if (list) list.push(item);
+    else groups.set(key, [item]);
+}
+
 function addRoundRect(ctx, x, y, w, h, radius) {
     if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, w, h, radius);
     else ctx.rect?.(x, y, w, h);
@@ -454,7 +462,10 @@ export class GraphRenderer {
      * @param {CanvasRenderingContext2D} ctx
      * @param {Map<string, {id, x, y, label, nodeWeight}>} nodes
      * @param {Array<{u, v, w?, directed}>} edges
-     * @param {Object} opts - { nodeRadius, color, offsetX, offsetY, opacity, directed }
+     * @param {Object} opts - { nodeRadius, color, offsetX, offsetY, opacity, directed, overlay, labelFontSize }
+     *   `labelFontSize` gives labels of several rows one size; without it each fills its circle.
+     *   Nodes and edges may carry a `mark` (hex colour). An overlay replaces the marks while an algorithm
+     *   is stepped through: { nodes: Map(id → { color?, note? }), edges: Map(index → color) }.
      */
     static draw(ctx, nodes, edges, opts = {}) {
         const r = opts.nodeRadius || 20;
@@ -481,6 +492,9 @@ export class GraphRenderer {
         const labelWidths = getEdgeLabelWidthCache(ctx);
         const labels = [];        // [x, y, text, selected]
         const selectedEdges = [];
+        const { overlay } = opts;
+        const edgeMark = overlay ? index => overlay.edges.get(index) : index => edges[index].mark;
+        const markedEdges = new Map();    // colour → edge indices
 
         // ── Pass 1: unselected edges, one shared style ─────────────────
         ctx.save();
@@ -496,6 +510,8 @@ export class GraphRenderer {
             const u = sourceNodes[index], v = targetNodes[index];
             if (!u || !v || metadata.edgeHidden[index]) continue;
             if (edge.selected) { selectedEdges.push(index); continue; }
+            const mark = edgeMark(index);
+            if (mark) { addTo(markedEdges, mark, index); continue; }
             if (GraphRenderer._traceEdge(ctx, metadata, index, edge, u, v, r, ox, oy,
                 directed, arrowLength, viewport, arrows, labels, drawEdgeText) && ++pending >= batch) {
                 ctx.stroke();
@@ -510,23 +526,24 @@ export class GraphRenderer {
             fillInBatches(ctx, arrows, arrow => addArrowhead(ctx, ...arrow));
         }
 
-        // ── Pass 2: selected edges on top, highlighted ──────────────────
-        if (selectedEdges.length) {
-            const selectedArrows = [];
+        // ── Pass 2: marked and selected edges on top, one colour at a time ──────
+        if (selectedEdges.length) markedEdges.set(SELECTED_COLOR, selectedEdges);
+        for (const [markColor, indices] of markedEdges) {
+            const markedArrows = [];
             ctx.beginPath();
-            for (const index of selectedEdges) {
+            for (const index of indices) {
                 GraphRenderer._traceEdge(ctx, metadata, index, edges[index],
                     sourceNodes[index], targetNodes[index], r, ox, oy, directed,
-                    arrowLength, viewport, selectedArrows, labels, drawEdgeText, true);
+                    arrowLength, viewport, markedArrows, labels, drawEdgeText, indices === selectedEdges);
             }
-            ctx.strokeStyle = SELECTED_COLOR;
-            ctx.lineWidth = lineWidth + 1.25;
+            ctx.strokeStyle = markColor;
+            ctx.lineWidth = lineWidth + (indices === selectedEdges ? 1.25 : 2);
             ctx.globalAlpha = opacity;
             ctx.stroke();
-            if (selectedArrows.length) {
+            if (markedArrows.length) {
                 ctx.beginPath();
-                for (const arrow of selectedArrows) addArrowhead(ctx, ...arrow);
-                ctx.fillStyle = SELECTED_COLOR;
+                for (const arrow of markedArrows) addArrowhead(ctx, ...arrow);
+                ctx.fillStyle = markColor;
                 ctx.fill();
             }
         }
@@ -558,7 +575,7 @@ export class GraphRenderer {
         }
 
         // ── Pass 4: nodes ────────────────────────────────────────────────
-        GraphRenderer._drawNodes(ctx, nodes, r, color, ox, oy, opacity, viewport, drawText, strokeWidth);
+        GraphRenderer._drawNodes(ctx, nodes, r, color, ox, oy, opacity, viewport, drawText, strokeWidth, overlay, opts.labelFontSize);
         ctx.globalAlpha = 1;
     }
 
@@ -617,14 +634,18 @@ export class GraphRenderer {
         return true;
     }
 
-    static _drawNodes(ctx, nodes, r, color, ox, oy, opacity, viewport, drawText, borderWidth = 2) {
-        const visible = [];
+    static _drawNodes(ctx, nodes, r, color, ox, oy, opacity, viewport, drawText, borderWidth = 2, overlay = null, labelFontSize = null) {
+        const visible = [], marked = new Map();
         let selected = null;
         for (const node of nodes.values()) {
             const nx = node.x + ox, ny = node.y + oy;
             if (!intersectsViewport(viewport, nx - r - 4, ny - r - 4, nx + r + 4, ny + r + 22)) continue;
+            const mark = overlay ? overlay.nodes.get(node.id)?.color : node.mark;
             if (node.selected) (selected ||= []).push(node);
-            else visible.push(node);
+            else {
+                visible.push(node);
+                if (mark) addTo(marked, mark, node);
+            }
         }
         ctx.save();
         ctx.globalAlpha = opacity;
@@ -640,6 +661,13 @@ export class GraphRenderer {
             }, () => ctx.stroke());
         };
         circles(visible, NODE_FILL, color, borderWidth);
+        for (const [mark, list] of marked) {
+            // A tinted disc on the opaque one, so edges below never show through.
+            ctx.globalAlpha = opacity * 0.42;
+            circles(list, mark, 'transparent', 0.01);
+            ctx.globalAlpha = opacity;
+            circles(list, 'transparent', mark, borderWidth + 1);
+        }
         if (selected) circles(selected, SELECTED_FILL, SELECTED_COLOR, borderWidth + 1);
         if (drawText) {
             ctx.textAlign = 'center';
@@ -657,13 +685,14 @@ export class GraphRenderer {
                         ctx.fillText(label, nx, ny + size * 0.06);
                     } else {
                         const box = getNodeTextBounds(label, r);
-                        drawCanvasCellText(ctx, label, r * 0.6, box.width, box.height, nx, ny);
+                        drawCanvasCellText(ctx, label, labelFontSize || r * 0.6, box.width, box.height, nx, ny);
                         ctx.textBaseline = 'middle';
                         currentFont = '';
                     }
                 }
             };
-            drawLabels(visible, color);
+            drawLabels(marked.size ? visible.filter(node => !(overlay ? overlay.nodes.get(node.id)?.color : node.mark)) : visible, color);
+            for (const list of marked.values()) drawLabels(list, '#ffffff');
             if (selected) drawLabels(selected, SELECTED_TEXT);
 
             // Node weights sit just below their circle.
@@ -676,8 +705,51 @@ export class GraphRenderer {
                     ctx.fillText(`w:${node.nodeWeight}`, node.x + ox, node.y + oy + r + 4);
                 }
             }
+            if (overlay) GraphRenderer._drawNotes(ctx, nodes, overlay.links, visible, r, ox, oy, overlay);
         }
         ctx.restore();
+    }
+
+    /** Distances and times of an algorithm: a small tag beside each node, where no edge leaves it. */
+    static _drawNotes(ctx, nodes, edges, list, r, ox, oy, overlay) {
+        const sides = overlay.noteSides ||= new Map();       // chosen once per step
+        if (!sides.size && edges) {
+            const angles = new Map();
+            const add = (from, to) => {
+                if (!angles.has(from.id)) angles.set(from.id, []);
+                angles.get(from.id).push(Math.atan2(to.y - from.y, to.x - from.x));
+            };
+            for (const { u, v } of edges) {
+                const a = nodes.get(u), b = nodes.get(v);
+                if (a && b && a !== b) { add(a, b); add(b, a); }
+            }
+            const candidates = [-0.8, -2.34, 0.8, 2.34, -Math.PI / 2, Math.PI / 2];
+            const gap = (x, y) => Math.abs(Math.atan2(Math.sin(x - y), Math.cos(x - y)));
+            for (const [id, taken] of angles) {
+                const room = angle => Math.min(1, ...taken.map(other => gap(angle, other)));
+                sides.set(id, candidates.reduce((best, angle) => room(angle) > room(best) + 0.05 ? angle : best));
+            }
+        }
+        ctx.font = NOTE_FONT;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        for (const node of list) {
+            const note = overlay.nodes.get(node.id)?.note;
+            if (note === undefined || note === '') continue;
+            const width = Math.max(18, ctx.measureText(note).width + 10);
+            const angle = sides.get(node.id) ?? -0.8;
+            const cx = node.x + ox + Math.cos(angle) * (r + 2 + (width / 2) * Math.abs(Math.cos(angle)));
+            const x = cx - width / 2, y = node.y + oy + Math.sin(angle) * (r + 6);
+            ctx.beginPath();
+            addRoundRect(ctx, x, y - 8, width, 16, 8);
+            ctx.fillStyle = 'rgba(20, 20, 20, 0.95)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(255, 217, 138, 0.55)';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+            ctx.fillStyle = NOTE_COLOR;
+            ctx.fillText(note, x + width / 2, y + 0.5);
+        }
     }
 
     /** Label text for an edge: its weight plus a "xN" suffix for a merged lane. */

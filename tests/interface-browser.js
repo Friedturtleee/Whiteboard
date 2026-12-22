@@ -10,6 +10,7 @@ const fillInput = (page, selector, text) => page.$eval(selector, (input, value) 
 export async function checkInterface(page) {
     const fill = (selector, text) => fillInput(page, selector, text);
     await page.setViewport({ width: 1000, height: 700 });
+    await page.evaluate(() => window.__whiteboard.layerPanel.setOpen(false));
     const locale = await page.evaluate(() => document.documentElement.lang);
     const translated = value => translateText(value, locale);
     assert.equal(await page.$eval('#settings-language option[value=\"zh-TW\"]', element => element.textContent),
@@ -36,14 +37,13 @@ export async function checkInterface(page) {
         ['[data-tool="matrix"]', '矩陣'],
         ['[data-tool="stack"]', '堆疊'],
         ['[data-tool="queue"]', '佇列'],
-        ['[data-tool="tree"]', '樹'],
-        ['[data-tool="graph"]', '圖論'],
+        ['[data-tool="graph"]', '圖 / 樹'],
+        ['#btn-import', '匯入'],
         ['#btn-zoom-out', '縮小'],
         ['#zoom-display', '重置縮放為 100%'],
         ['#btn-zoom-in', '放大'],
         ['#btn-fit-view', '顯示全部'],
-        ['#layer-up', '上移'],
-        ['#layer-down', '下移']
+        ['#toggle-layers', '展開圖層']
     ]) {
         assert.equal(await page.$eval(selector, element => element.getAttribute('aria-label')), translated(label),
             `${selector} must have a localized accessible name`);
@@ -52,7 +52,7 @@ export async function checkInterface(page) {
     const languageLabels = [
         ['#btn-fit-view', '顯示全部'],
         ['[data-tool="select"]', '選取'],
-        ['#layer-up', '上移'],
+        ['#btn-settings', '設定'],
         ['#prop-x', 'X 位置']
     ];
     const setLanguage = language => page.evaluate(value => {
@@ -63,15 +63,14 @@ export async function checkInterface(page) {
     await page.evaluate(async () => {
         const { ShapeElement } = await import('/js/elements/ShapeElement.js');
         const app = window.__whiteboard;
-        const layer = new ShapeElement(20, 20);
+        const layer = new ShapeElement('rectangle', 20, 20);
         layer.label = '設定';
         app.elements.push(layer);
         app.layerManager._reindex();
-        app.layerPanel.update();
+        app.layerPanel.setOpen(true);
     });
     const userLayerName = await page.$eval('.layer-name', element => element.textContent);
     const layerActionNames = [
-        ['.layer-name', '選取 '],
         ['.layer-visibility', '圖層可見 '],
         ['.layer-lock', '圖層鎖定 ']
     ];
@@ -119,8 +118,12 @@ export async function checkInterface(page) {
         assert.equal(await page.$eval('#' + id, element => element.getAttribute('aria-label')), translated(label));
     }
     for (const [id, label] of [
+        ['ctx-edit-data', '編輯資料'],
+        ['ctx-graph-root', '設為根'],
+        ['ctx-graph-relayout', '重新排版'],
         ['ctx-rename', '重新命名'],
         ['ctx-duplicate', '複製'],
+        ['ctx-copy-image', '複製成圖片'],
         ['ctx-matrix-prefix', '轉換為前綴和'],
         ['ctx-matrix-diff', '轉換為差分'],
         ['ctx-layer-up', '上移一層'],
@@ -157,25 +160,23 @@ export async function checkInterface(page) {
     assert.equal(await page.$eval('#selected-cells-status', el => el.textContent), translated('已選取 9 格'));
     await page.mouse.click(131, 131, { count: 2 });
     const batchOpened = await page.evaluate(() => ({
-        open: Boolean(document.querySelector('.modal-overlay textarea')),
+        open: Boolean(document.querySelector('.side-panel textarea')),
         tool: window.__whiteboard.toolbar.currentTool,
         selected: [...window.__whiteboard.elements[0].selectedCells],
         target: document.elementFromPoint(131, 131)?.id,
         active: document.activeElement.id
     }));
     assert.equal(batchOpened.open, true, JSON.stringify(batchOpened));
-    await fill('.modal-overlay textarea', '42');
-    await page.click('.modal-actions .btn-primary');
+    await fill('.side-panel textarea', '42');
+    await page.click('.side-panel-primary');
     assert.equal(await page.evaluate(() => window.__whiteboard.elements[0].data.flat().every(value => value === '42')), true,
         'Double-clicking a selected range must edit the complete selection.');
 
     await page.click('#edit-element-data');
-    await fill('.modal-overlay textarea', '6 7');
-    await page.evaluate(() => window.__whiteboard.textInputDialog.flushPreview());
-    await page.mouse.click(5, 5);
-    assert.equal(Boolean(await page.$('.modal-overlay textarea')), true,
-        'A background click must not discard a modified dialog.');
-    await page.evaluate(() => window.__whiteboard.textInputDialog.cancel());
+    await fill('.side-panel textarea', '6 7');
+    await page.waitForFunction(() => window.__whiteboard.elements[0].cols === 2);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.$('.side-panel'), null);
     assert.equal(await page.evaluate(() => window.__whiteboard.elements[0].data.flat().every(value => value === '42')), true,
         'Cancelling a matrix dialog must restore the saved data.');
     await page.evaluate(() => {
@@ -184,73 +185,62 @@ export async function checkInterface(page) {
         app._refreshUI();
     });
     await page.click('#property-panel .color-swatch-custom');
-    await page.waitForSelector('.custom-color-popup');
-    assert.equal(await page.$eval('.custom-color-popup', element => element.getAttribute('aria-label')),
-        translated('自訂顏色'));
-    assert.equal(await page.$eval('.ccp-hex', element => element.getAttribute('aria-label')),
-        translated('十六進位色碼'));
-    assert.deepEqual(await page.$$eval('.custom-color-popup input[type="range"]', elements =>
+    await page.waitForSelector('.color-popover');
+    assert.equal(await page.$eval('.color-popover', element => element.getAttribute('aria-label')), translated('自訂顏色'));
+    assert.deepEqual(await page.$$eval('.color-area, .color-hue, .color-hex', elements =>
         elements.map(element => element.getAttribute('aria-label'))),
-    ['R', 'G', 'B'].map(channel => translated(channel + ' 色彩分量')));
-    assert.equal(await page.$eval('.ccp-apply', element => element.textContent), translated('套用'));
-    const beforeColor = await page.evaluate(() => window.__whiteboard.elements[0].color);
-    await fill('.ccp-hex', '#xyzxyz');
-    assert.equal(await page.$eval('.ccp-apply', button => button.disabled), true);
-    assert.equal(await page.evaluate(() => window.__whiteboard.elements[0].color), beforeColor);
-    await fill('.ccp-hex', 'abc');
+    ['彩度與亮度', '色相', '十六進位色碼'].map(translated));
+    const elementColor = () => page.evaluate(() => window.__whiteboard.elements[0].color);
+    const beforeColor = await elementColor();
+    await fill('.color-hex', '#xyzxyz');
+    assert.equal(await page.$eval('.color-done', button => button.disabled), true);
+    assert.equal(await elementColor(), beforeColor);
+    await fill('.color-hex', '#ff0000');
+    assert.equal(await elementColor(), '#ff0000', 'The custom colour must preview on the selection.');
+    await page.keyboard.press('Escape');
+    assert.equal(await elementColor(), beforeColor, 'Escape must restore the previous colour.');
+    await page.click('#property-panel .color-swatch-custom');
+    await fill('.color-hex', 'abc');
     await page.keyboard.press('Enter');
-    assert.equal(await page.evaluate(() => window.__whiteboard.elements[0].color), '#aabbcc');
-    assert.equal(await page.$('.custom-color-popup'), null);
+    assert.equal(await elementColor(), '#aabbcc');
+    assert.equal(await page.$('.color-popover'), null);
+    assert.equal(await page.$eval('#color-grid .selected', element => element.dataset.color), '#aabbcc',
+        'A custom colour must join the recent colours and be marked as current.');
+    await checkChrome(page, translated);
 
     await page.evaluate(() => window.__whiteboard._createGraph(350, 100));
-    await page.evaluate(() => {
-        const mode = [...document.querySelectorAll('.modal-overlay select')]
-            .find(select => [...select.options].some(option => option.value === 'adj-list'));
-        if (!mode) throw new Error('Graph adjacency-list mode is unavailable.');
-        mode.value = 'adj-list';
-        mode.dispatchEvent(new Event('change', { bubbles: true }));
+    // Graph / tree editor: the board is the preview, errors name their line, a click on the board closes.
+    const graphOf = () => page.evaluate(() => {
+        const element = window.__whiteboard.elements.at(-1);
+        return { type: element.type, nodes: element.nodes?.size, edges: element.edges?.length, rooted: element.isRooted, directed: element.directed };
     });
-    assert.equal(await page.$eval('.dialog-format-hint', element => element.textContent),
-        translated('N 後接 N 行：每行先填 M，再填 M 個鄰點編號。'));
-    await page.evaluate(() => {
-        const mode = [...document.querySelectorAll('.modal-overlay select')]
-            .find(select => [...select.options].some(option => option.value === 'adj-list'));
-        mode.value = 'edge-list';
-        mode.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    assert.equal(await page.$eval('.dialog-format-hint', element => element.textContent),
-        translated('N M 後接 M 行邊：u v [w]'));
-    await setLanguage(alternateLocale);
-    assert.equal(await page.$eval('.dialog-format-hint', element => element.textContent),
-        translateText('N M 後接 M 行邊：u v [w]', alternateLocale));
-    await setLanguage(locale);
-    assert.equal(await page.$eval('.dialog-format-hint', element => element.textContent),
-        translated('N M 後接 M 行邊：u v [w]'));
-    assert.deepEqual(await page.$eval('.modal-overlay textarea', input => input.getAttribute('aria-describedby').split(/\s+/)),
-        ['text-input-dialog-format-hint', 'text-input-dialog-error']);
-    await fill('.modal-overlay textarea', '3 2\n1 2');
-    await page.click('.modal-actions .btn-primary');
-    assert.equal(await page.$eval('.modal-overlay textarea', input => input.value), '3 2\n1 2');
-    assert.equal(await page.$eval('.dialog-error', error => !error.hidden), true,
-        'Invalid graph input must remain editable with an inline error.');
-    assert.equal(await page.$eval('.dialog-error', error => error.textContent),
-        translated('標頭宣告 2 條邊，實際有 1 行。'));
-    assert.equal(await page.$eval('.modal-overlay textarea', input => input.getAttribute('aria-invalid')), 'true');
-    assert.equal(await page.$eval('#toolbar', el => el.inert), true);
-    await page.focus('.modal-actions .btn-primary');
-    await page.keyboard.press('Tab');
-    assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), translated('圖輸入格式'));
-    await page.keyboard.down('Shift');
-    await page.keyboard.press('Tab');
-    await page.keyboard.up('Shift');
-    assert.equal(await page.evaluate(() => document.activeElement.textContent), translated('確認'));
-    await fill('.modal-overlay textarea', '3 2\n1 2\n2 3');
-    await page.keyboard.down('Control');
-    await page.keyboard.press('Enter');
-    await page.keyboard.up('Control');
-    assert.equal(await page.$('.modal-overlay'), null);
-    assert.equal(await page.evaluate(() => window.__whiteboard.elements.at(-1).nodes.size), 3);
-    assert.equal(await page.$eval('#toolbar', el => el.inert), false);
+    const status = () => page.$eval('.side-panel-status', element => element.textContent);
+    const settle = () => new Promise(resolve => setTimeout(resolve, 250));
+    await page.evaluate(() => { window.__whiteboard._panelOpenedAt = 0; });     // not part of a double click
+    assert.equal(await page.$eval('.side-panel h2', element => element.lastChild.textContent), translated('圖 / 樹'));
+    assert.equal(await page.$eval('.side-panel textarea', input => input === document.activeElement), true);
+    await fill('.side-panel textarea', '3 2\n1 2\n2 3');
+    await settle();
+    assert.deepEqual(await graphOf(), { type: 'graph', nodes: 3, edges: 2, rooted: true, directed: false });
+    await fill('.side-panel textarea', '4 3\n1 2\n2 3\n3 9');
+    await settle();
+    assert.equal(await status(), translated('第 4 行節點編號須介於 1 至 4。'));
+    assert.equal(await page.$eval('.data-text-error', element => !element.hidden && element.style.getPropertyValue('--line')), '3');
+    assert.deepEqual((await graphOf()).nodes, 3, 'An invalid line must keep the last valid drawing.');
+    await page.mouse.click(300, 640);
+    assert.ok(await page.$('.side-panel'), 'Invalid input must keep the editor open.');
+    await fill('.side-panel textarea', '3 3\n1 2\n2 3\n3 1');
+    await settle();
+    await page.click('.side-panel [data-value="tree"]');
+    assert.equal((await graphOf()).rooted, true);
+    await page.click('.side-panel [data-value="auto"]');
+    assert.equal((await graphOf()).rooted, false);
+    await page.mouse.move(300, 640);
+    await page.mouse.wheel({ deltaY: 40 });
+    assert.ok(await page.$('.side-panel'), 'Panning must keep the editor open.');
+    await page.mouse.click(300, 640);
+    assert.equal(await page.$('.side-panel'), null, 'A click on the board keeps the result and closes the editor.');
+    assert.equal((await graphOf()).edges, 3);
 
     const centerStable = await page.evaluate(() => {
         const app = window.__whiteboard;
@@ -274,6 +264,9 @@ export async function checkInterface(page) {
         const app = window.__whiteboard;
         app.selectionManager.select(app.elements[0]); app._refreshUI();
     });
+    // The numbers are folded away until asked for.
+    assert.equal(await page.$eval('#geometry-fields', element => element.hidden), true);
+    await page.click('#toggle-geometry');
     await page.focus('#prop-x');
     await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control');
     await page.keyboard.press('Backspace');
@@ -304,14 +297,19 @@ export async function checkInterface(page) {
             const { ShapeElement } = await import('/js/elements/ShapeElement.js');
             app.elements = Array.from({ length: 25 }, (_, index) => new ShapeElement('rectangle', index * 10, 20, 50, 50));
             app.selectionManager.select(app.elements[0]);
-            app.layerManager._reindex(); app._refreshUI();
+            app.layerManager._reindex(); app.layerPanel.setOpen(false); app._refreshUI();
             const rect = id => document.getElementById(id).getBoundingClientRect();
             const toolbar = rect('toolbar'), property = rect('property-panel'), layer = rect('layer-panel');
             const top = rect('top-bar'), zoom = rect('zoom-bar');
             const separate = (a, b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
             return {
                 toolbarBounded: toolbar.top >= 0 && toolbar.bottom <= innerHeight,
-                panelsSeparate: property.bottom <= layer.top,
+                panelsSeparate: separate(property, layer),
+                toolsReachable: [...document.querySelectorAll('.toolbar-btn')].every(button => {
+                    const r = button.getBoundingClientRect();
+                    return r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth;
+                }),
+                toolbarClear: [property, layer, top, zoom].every(other => separate(toolbar, other)),
                 topClear: separate(top, property) && separate(top, layer),
                 zoomClear: separate(zoom, property) && separate(zoom, layer)
             };
@@ -329,20 +327,29 @@ export async function checkInterface(page) {
             const r = el.getBoundingClientRect();
             return !el.hidden && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
         }), true);
-        // The properties panel scrolls on short screens; bring the swatch out from under the layer panel.
-        await page.$eval('#property-panel .color-swatch-custom', el => el.scrollIntoView({ block: 'nearest' }));
-        await page.click('#property-panel .color-swatch-custom');
-        await page.waitForSelector('.custom-color-popup');
-        assert.equal(await page.$eval('.custom-color-popup', el => {
+        await page.keyboard.press('Escape');
+        await page.$eval('[data-tool="pen"]', button => button.click());
+        assert.equal(await page.evaluate(() => {
+            const a = document.getElementById('toolbar').getBoundingClientRect();
+            const b = document.getElementById('tool-options').getBoundingClientRect();
+            return b.top >= 0 && b.left >= 0 && b.right <= innerWidth && b.bottom <= innerHeight &&
+                (a.right <= b.left || b.bottom <= a.top);
+        }), true, 'The tool options must sit beside or above the toolbar, inside the window.');
+        await page.click('#tool-palette .color-swatch-custom');
+        await page.waitForSelector('.color-popover');
+        assert.equal(await page.$eval('.color-popover', el => {
             const r = el.getBoundingClientRect();
             return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
         }), true, 'The custom color editor must stay inside short and narrow windows.');
         await page.keyboard.press('Escape');
+        await page.evaluate(() => window.__whiteboard.toolbar.setTool('select'));
+        await page.evaluate(() => window.__whiteboard.layerPanel.setOpen(true));
         const stableLayers = await page.evaluate(() => {
             const list = document.getElementById('layer-list');
             list.scrollTop = list.scrollHeight;
+            window.__whiteboard.layerPanel.update();
             const before = list.scrollTop;
-            const button = list.lastElementChild.querySelector('.layer-lock');
+            const button = list.querySelector('.layer-item[aria-rowindex="25"] .layer-lock');
             const id = button.closest('.layer-item').dataset.elId;
             button.focus(); button.click();
             return Math.abs(before - list.scrollTop) <= 1 &&
@@ -367,29 +374,23 @@ export async function checkInterface(page) {
     await page.keyboard.press('End');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'ctx-delete');
     await page.keyboard.press('ArrowDown');
-    assert.equal(await page.evaluate(() => document.activeElement.id), 'ctx-rename');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'ctx-edit-data');
     await page.keyboard.press('Escape');
     await page.setViewport({ width: 390, height: 844 });
     await page.evaluate(() => window.__whiteboard._createMarkdown(100, 100));
-    assert.equal(await page.$eval('#markdown-dialog-title .md-icon + span', element => element.textContent),
-        translated('Markdown 編輯器'));
-    assert.equal(await page.$eval('.markdown-editor-pane textarea', element => element.getAttribute('aria-label')),
-        translated('Markdown 原始碼'));
-    assert.equal(await page.$eval('.markdown-preview-content', element => element.getAttribute('aria-label')),
-        translated('Markdown 預覽'));
-    assert.ok((await page.$eval('.markdown-editor-pane textarea', element => element.getAttribute('placeholder')))
-        .startsWith(translated('輸入 Markdown…')));
-    await fill('.markdown-editor-pane textarea', '# 題解\n[連結](https://example.com)\n\n```cpp\nint value = 1;\n```');
-    await page.waitForFunction(() => document.querySelector('.markdown-preview-content h1')?.textContent === '題解');
+    assert.equal(await page.$eval('.markdown-source', element => element.getAttribute('aria-label')), translated('Markdown 原始碼'));
+    assert.equal(await page.$eval('.markdown-source', element => element.getAttribute('placeholder')),
+        translated('輸入 Markdown，白板會同步顯示'));
+    assert.deepEqual(await page.$$eval('.markdown-templates button', buttons => buttons.map(button => button.textContent)),
+        ['題目筆記', '複雜度表', '程式碼'].map(translated));
+    await fill('.markdown-source', '# 題解\n[連結](https://example.com)\n\n```cpp\nint value = 1;\n```');
+    await page.waitForFunction(() => window.__whiteboard.elements.at(-1)._layout?.ops.some(op => op.text === '題解'));
     assert.equal(await page.evaluate(() => {
-        const editor = document.querySelector('.markdown-editor-pane').getBoundingClientRect();
-        const preview = document.querySelector('.markdown-preview-pane').getBoundingClientRect();
-        const footer = document.querySelector('.markdown-dialog-footer').getBoundingClientRect();
-        return editor.bottom <= preview.top + 1 && editor.height > 80 && preview.height > 80 && footer.bottom <= innerHeight;
-    }), true, 'The Markdown editor and preview must stack within narrow windows.');
-    const oldURL = page.url();
-    await page.click('.markdown-preview-content a');
-    assert.equal(page.url(), oldURL, 'A preview link must not navigate away from an unfinished edit.');
+        const panel = document.querySelector('.side-panel').getBoundingClientRect();
+        const editor = document.querySelector('.markdown-source').getBoundingClientRect();
+        const footer = document.querySelector('.side-panel-footer').getBoundingClientRect();
+        return panel.top > innerHeight * 0.3 && editor.height > 80 && editor.bottom <= footer.top && footer.bottom <= innerHeight;
+    }), true, 'On narrow windows the Markdown editor must leave the board visible above it.');
     await page.keyboard.press('Escape');
     await page.click('#btn-settings');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'settings-close');
@@ -409,44 +410,117 @@ export async function checkInterface(page) {
     await checkFitView(page);
 }
 
-async function checkDataStructureDialogs(page, locale) {
-    const dialogs = [
-        {
-            type: 'matrix',
-            title: '編輯矩陣',
-            label: '編輯矩陣內容',
-            hint: '輸入矩陣資料；單一字元會填滿全部格子。'
-        },
-        {
-            type: 'stack',
-            title: '編輯堆疊',
-            label: '編輯堆疊內容',
-            hint: '數值以空格或換行分隔。',
-            placeholder: '例：1 2 3 4 5'
-        },
-        {
-            type: 'queue',
-            title: '編輯佇列',
-            label: '編輯佇列內容',
-            hint: '數值以空格或換行分隔。',
-            placeholder: '例：1 2 3 4 5'
-        }
-    ];
+/** Tool groups, tool options, the 檔案 menu and the layer list. */
+async function checkChrome(page, translated) {
+    const state = () => page.evaluate(() => {
+        const app = window.__whiteboard;
+        const group = document.querySelector('[data-group="shapes"]');
+        return {
+            tool: app.toolbar.currentTool, group: group.dataset.tool, active: group.classList.contains('active'),
+            flyout: !document.getElementById('shapes-flyout').hidden, expanded: group.getAttribute('aria-expanded'),
+            options: !document.getElementById('tool-options').hidden, selected: app.selectionManager.selectedElements.length
+        };
+    });
+    const board = await page.evaluate(() => {
+        const app = window.__whiteboard;
+        window.__chromeElements = app.elements;
+        app.elements = [];
+        app.toolbar.setTool('select');
+        app.selectionManager.clear(); app._refreshUI();
+        return app.history.undoStack.length;
+    });
+    await page.focus('#main-canvas');
+    await page.keyboard.press('r');
+    assert.deepEqual(await state(), { tool: 'rectangle', group: 'rectangle', active: true, flyout: false, expanded: 'false', options: true, selected: 0 });
+    await page.click('[data-group="shapes"]');
+    assert.deepEqual([(await state()).flyout, (await state()).expanded], [true, 'true'], 'A second click opens the group.');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await state(), { tool: 'circle', group: 'circle', active: true, flyout: false, expanded: 'false', options: true, selected: 0 });
+    await page.click('[data-group="shapes"]');
+    await page.keyboard.press('Escape');
+    assert.equal((await state()).flyout, false);
+    assert.equal((await state()).tool, 'circle', 'Escape in a flyout only closes the flyout.');
+    await page.focus('#main-canvas');
+    await page.keyboard.press('4');
+    assert.equal(await page.$eval('[data-tool="graph"]', button => button.classList.contains('active')), true);
+    await page.keyboard.press('c');
 
-    for (const item of dialogs) {
-        await page.evaluate(type => window.__whiteboard._createDataStructure(type, 180, 180), item.type);
-        assert.equal(await page.$eval('#text-input-dialog-title', element => element.textContent),
-            translateText(item.title, locale));
-        assert.equal(await page.$eval('.modal-overlay textarea', element => element.getAttribute('aria-label')),
-            translateText(item.label, locale));
-        assert.equal(await page.$eval('.dialog-format-hint', element => element.textContent),
-            translateText(item.hint, locale));
-        if (item.placeholder) {
-            assert.equal(await page.$eval('.modal-overlay textarea', element => element.getAttribute('placeholder')),
-                translateText(item.placeholder, locale));
+    // Without a selection a colour is for the next object, with one it recolours the selection.
+    await page.click('#tool-palette [data-color="#69c46d"]');
+    await page.mouse.click(600, 420);
+    await page.waitForFunction(() => window.__whiteboard.elements.length === 1);
+    assert.deepEqual(await page.evaluate(() => window.__whiteboard.elements.map(el => [el.type, el.color])), [['circle', '#69c46d']]);
+    assert.equal((await state()).options, false, 'A selected object is edited in the right-hand panel.');
+    await page.click('#color-grid [data-color="#f06a6a"]');
+    assert.equal(await page.evaluate(() => window.__whiteboard.elements[0].color), '#f06a6a');
+    await page.evaluate(() => { window.__whiteboard.history.undo(); window.__whiteboard._refreshUI(); });
+    assert.equal(await page.evaluate(() => window.__whiteboard.elements[0].color), '#69c46d');
+
+    // Strokes share one row; the row selects all of them.
+    await page.evaluate(async () => {
+        const { PenElement } = await import('/js/elements/PenElement.js');
+        const app = window.__whiteboard;
+        for (let i = 0; i < 5; i++) {
+            const pen = new PenElement();
+            pen.addPoint(20 + i * 10, 20); pen.addPoint(25 + i * 10, 40);
+            app.elements.push(pen);
         }
+        app.layerManager._reindex(); app.layerPanel.setOpen(true); app._refreshUI();
+    });
+    const rows = () => page.$$eval('.layer-item', items => items
+        .sort((a, b) => a.getAttribute('aria-rowindex') - b.getAttribute('aria-rowindex'))
+        .map(item => item.querySelector('.layer-name').textContent));
+    const zh = translated('矩形') === '矩形';
+    const circle = zh ? '圓形 1' : 'Circle 1', strokes = zh ? '筆跡 ×5' : 'Strokes ×5';
+    assert.deepEqual(await rows(), [strokes, circle]);
+    await page.click('.layer-item.layer-group .layer-name');
+    assert.equal((await state()).selected, 5);
+    await page.keyboard.press('ArrowRight');
+    assert.equal((await rows()).length, 7);
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.down('Alt'); await page.keyboard.press('ArrowDown'); await page.keyboard.up('Alt');
+    assert.deepEqual(await rows(), [circle, strokes], 'Alt+Down moves the focused row back.');
+    await page.click('.layer-item:not(.layer-group) .layer-name', { count: 2 });
+    await page.keyboard.type('起點');
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await rows(), ['起點', strokes]);
+    assert.equal(await page.evaluate(() => window.__whiteboard.elements.at(-1).label), '起點');
+
+    // 檔案 menu
+    await page.click('#btn-file');
+    assert.deepEqual(await page.$$eval('#file-menu [role="menuitem"]', items => items.map(item => item.id)),
+        ['btn-import', 'btn-import-json', 'btn-export-json', 'btn-export-png', 'btn-copy-image', 'btn-search']);
+    await page.click('#btn-import');
+    await page.waitForSelector('.import-dialog');
+    assert.equal(await page.$eval('#file-menu', menu => menu.hidden), true);
+    await page.keyboard.press('Escape');
+
+    await page.evaluate(size => {
+        const app = window.__whiteboard;
+        app.elements = window.__chromeElements;
+        delete window.__chromeElements;
+        app.history.undoStack.length = size;
+        app.layerManager._reindex();
+        app.selectionManager.select(app.elements[0]);
+        app.layerPanel.setOpen(false);
+        app._refreshUI();
+    }, board);
+}
+
+async function checkDataStructureDialogs(page, locale) {
+    for (const [type, title] of [['matrix', '矩陣'], ['stack', '堆疊'], ['queue', '佇列']]) {
+        const count = await page.evaluate(type => {
+            const app = window.__whiteboard;
+            app._createDataStructure(type, 180, 180);
+            return app.elements.length;
+        }, type);
+        assert.equal(await page.$eval('.side-panel h2', element => element.lastChild.textContent), translateText(title, locale));
+        assert.equal(await page.$eval('.side-panel textarea', element => element.getAttribute('aria-label')),
+            translateText(`${title}內容`, locale));
         await page.keyboard.press('Escape');
-        assert.equal(await page.$('.modal-overlay'), null);
+        assert.equal(await page.$('.side-panel'), null);
+        assert.equal(await page.evaluate(() => window.__whiteboard.elements.length), count - 1);
     }
 
     await page.evaluate(async () => {
@@ -458,14 +532,9 @@ async function checkDataStructureDialogs(page, locale) {
         app.elements.push(matrix);
         app._editSelectedMatrixCells(matrix);
     });
-    assert.equal(await page.$eval('#text-input-dialog-title', element => element.textContent),
-        translateText('編輯選取的 3 格', locale));
-    assert.equal(await page.$eval('.dialog-format-hint', element => element.textContent),
-        translateText('單一值填滿所有選取格；或輸入 3 個值。', locale));
-    assert.equal(await page.$eval('.modal-overlay textarea', element => element.getAttribute('aria-label')),
-        translateText('編輯選取的 3 格內容', locale));
-    assert.equal(await page.$eval('.modal-overlay textarea', element => element.getAttribute('placeholder')),
-        translateText('例：1 2 3', locale));
+    assert.equal(await page.$eval('.side-panel h2', element => element.lastChild.textContent), translateText('編輯選取的 3 格', locale));
+    assert.equal(await page.$eval('.side-panel-status', element => element.textContent),
+        translateText('輸入 1 個值套用全部，或輸入 3 個值。', locale));
     await page.keyboard.press('Escape');
     await page.evaluate(() => {
         const app = window.__whiteboard;
@@ -477,70 +546,9 @@ async function checkDataStructureDialogs(page, locale) {
 
 async function checkFitView(page) {
     await page.setViewport({ width: 1000, height: 700 });
-    const browserLocale = await page.evaluate(() => document.documentElement.lang);
-    await page.evaluate(() => window.__whiteboard._createTree(100, 100));
-    await page.evaluate(() => {
-        const mode = [...document.querySelectorAll('.modal-overlay select')]
-            .find(select => [...select.options].some(option => option.value === 'parent'));
-        if (!mode) throw new Error('Tree parent-array mode is unavailable.');
-        mode.value = 'parent';
-        mode.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    await fillInput(page, '.modal-overlay textarea', '0\n3\n2\n3');
-    await page.click('.modal-actions .btn-primary');
-    assert.equal(await page.$eval('.dialog-error', element => element.textContent),
-        translateText('有 3 個節點無法從根節點到達。', browserLocale));
-    await page.keyboard.press('Escape');
-    assert.equal(await page.$('.modal-overlay'), null);
-
-    await page.evaluate(() => window.__whiteboard._createTree(100, 100));
-    const treeHint = '編號預設從 1 起始；0 起始請勾選。單節點亦須指定。';
-    const treePlaceholder = await page.$eval('.modal-overlay textarea', input => input.placeholder);
-    assert.ok(treePlaceholder.includes(translateText(treeHint, browserLocale)));
-    assert.equal(await page.$eval('label[for="dialog-zerobased"]', element => element.textContent),
-        translateText('0 起始編號', browserLocale));
-    await page.click('#dialog-zerobased');
-    await page.$eval('.modal-overlay textarea', input => {
-        input.value = '1';
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    await page.click('.modal-actions .btn-primary');
-    assert.equal(await page.evaluate(() => window.__whiteboard.elements.at(-1).root.value), '0',
-        'A single-node tree must use ID 0 when the 0-based option is selected.');
-    const treeHistorySize = await page.evaluate(() => {
-        const app = window.__whiteboard;
-        app._showTreeDialog(app.elements.at(-1));
-        return app.history.undoStack.length;
-    });
-    assert.equal(await page.$eval('#dialog-zerobased', input => input.checked), true);
-    await page.click('#dialog-zerobased');
-    await page.click('.modal-actions .btn-primary');
-    assert.deepEqual(await page.evaluate(() => {
-        const app = window.__whiteboard;
-        const tree = app.elements.at(-1);
-        const result = { value: tree.root.value, historySize: app.history.undoStack.length };
-        app.history.undo();
-        result.undoValue = tree.root.value;
-        result.undoZeroBased = tree.zeroBased;
-        app.history.redo();
-        result.redoValue = tree.root.value;
-        result.redoZeroBased = tree.zeroBased;
-        return result;
-    }), {
-        value: '1', historySize: treeHistorySize + 1,
-        undoValue: '0', undoZeroBased: true, redoValue: '1', redoZeroBased: false
-    }, 'Changing only tree numbering must produce a reversible edit.');
-    await page.evaluate(() => {
-        const app = window.__whiteboard;
-        app.elements = []; app.history.clear(); app.selectionManager.clear(); app.layerManager._reindex();
-        app.camera.reset(); app._refreshUI();
-    });
-    await page.evaluate(() => window.__whiteboard._createTree(100, 100));
-    await page.$eval('.modal-overlay textarea', input => {
-        input.value = ['7', ...Array.from({ length: 6 }, (_, i) => `1 ${i + 2} ${i + 1}000000000`)].join('\n');
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    await page.click('.modal-actions .btn-primary');
+    await page.evaluate(() => window.__whiteboard._createGraph(100, 100));
+    await fillInput(page, '.side-panel textarea', ['7', ...Array.from({ length: 6 }, (_, i) => `1 ${i + 2} ${i + 1}000000000`)].join('\n'));
+    await page.click('.side-panel-primary');
     const framed = () => page.evaluate(() => {
         const app = window.__whiteboard;
         const left = document.getElementById('toolbar').getBoundingClientRect().right;
@@ -599,16 +607,19 @@ async function checkMatrixClipboard(page) {
         matrix.selectedCells = new Set(['0,0']);
         event('paste', '21\t\t23\n24\ttext with spaces\t26');
         const rectangle = matrix.data.map(row => [...row]);
-        const beforeInvalid = JSON.stringify(matrix.data);
+        const beforeGrowing = JSON.stringify(matrix.data);
         matrix.selectedCells = new Set(['2,2']);
         event('paste', '1 2 3');
-        const rejected = JSON.stringify(matrix.data) === beforeInvalid;
+        const grown = matrix.rows === 3 && matrix.cols === 5 && matrix.data[2].join() === '7,8,1,2,3';
+        app.history.undo();
+        const shrunk = matrix.cols === 3 && JSON.stringify(matrix.data) === beforeGrowing;
         app.elements = []; app.history.clear(); app.selectionManager.clear(); app._refreshUI();
-        return { copied, pasted, cutClearedOnlyCells, cutUndo, rectangle, rejected };
+        return { copied, pasted, cutClearedOnlyCells, cutUndo, rectangle, grown, shrunk };
     });
     assert.equal(result.copied, '1\t2\n4\t5');
     assert.deepEqual(result.pasted, [['11', '12', '3'], ['13', '14', '6'], ['7', '8', '9']]);
-    assert.equal(result.cutClearedOnlyCells && result.cutUndo && result.rejected, true);
+    assert.equal(result.cutClearedOnlyCells && result.cutUndo, true);
+    assert.deepEqual([result.grown, result.shrunk], [true, true], 'Pasting past the edge enlarges the matrix, in one undo step.');
     assert.deepEqual(result.rectangle, [['21', '', '23'], ['24', 'text with spaces', '26'], ['7', '8', '9']]);
 }
 

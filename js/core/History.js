@@ -14,6 +14,7 @@ export class History {
         this.undoStack.push(command);
         if (this.undoStack.length > this.maxSize) this.undoStack.shift();
         this.redoStack = [];
+        this.app.cloudBoards?.connection?.markUndoBoundary?.();
         this.app._autosave?.();
     }
 
@@ -72,7 +73,7 @@ export class History {
                     info.el.points = points.map(point => ({ ...point }));
                 }
             }
-            onChange?.();
+            onChange?.(key);
         };
         this.push({
             description: 'Move',

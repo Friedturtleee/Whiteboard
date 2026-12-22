@@ -13,6 +13,9 @@
 
 export const CORRUPT_INFIX = '_corrupt_';
 export const MAX_CORRUPT_BACKUPS = 3;
+const LARGE_STORE = 'indexeddb';
+
+export const isLargeBoardNote = data => data?.storedIn === LARGE_STORE;
 
 export function isQuotaError(error) {
     if (!error) return false;
@@ -49,26 +52,36 @@ export class AutosaveStore {
     /**
      * @param {string} key
      * @param {object|string} snapshot object (JSON.stringify'd) or a pre-serialized string
-     * @returns {{ok: true} | {ok: false, reason: 'locked'|'quota'|'error'|'unavailable', error?: Error}}
+     * @returns {{ok: true} | {ok: false, reason: 'locked'|'quota'|'error'|'unavailable', error?: Error, text?: string}}
      */
     save(key, snapshot) {
         if (this._locked.has(key)) return { ok: false, reason: 'locked' };
         const storage = this._storage();
         if (!storage) return { ok: false, reason: 'unavailable' };
+        let text;
         try {
-            const text = typeof snapshot === 'string' ? snapshot : JSON.stringify(snapshot);
+            text = typeof snapshot === 'string' ? snapshot : JSON.stringify(snapshot);
             storage.setItem(key, text);
             return { ok: true };
         } catch (error) {
-            return { ok: false, reason: isQuotaError(error) ? 'quota' : 'error', error };
+            return { ok: false, reason: isQuotaError(error) ? 'quota' : 'error', error, text };
         }
+    }
+
+    /** Replace the snapshot at `key` with a note that the board is in IndexedDB. The time makes every save an event for other tabs. */
+    markLarge(key) {
+        if (this._locked.has(key)) return false;
+        try {
+            this._storage().setItem(key, JSON.stringify({ version: 1, storedIn: LARGE_STORE, savedAt: this._now() }));
+            return true;
+        } catch { return false; }
     }
 
     // ── Loading ──────────────────────────────────────────
     /**
      * Read and restore the snapshot at `key`.
      * `restore(data)` must validate and apply the data, throwing when it is invalid.
-     * @returns {{status: 'empty'|'ok'|'unavailable'} |
+     * @returns {{status: 'empty'|'ok'|'unavailable'|'large'} |   ('large': the board itself is in IndexedDB)
      *           {status: 'corrupt', error: Error, backupKey: string|null}}
      */
     load(key, restore) {
@@ -79,6 +92,7 @@ export class AutosaveStore {
         if (raw == null || raw === '') return { status: 'empty' };
         try {
             const data = JSON.parse(raw);
+            if (isLargeBoardNote(data)) return { status: 'large' };
             if (!data || typeof data !== 'object' || !Array.isArray(data.elements)) {
                 throw new TypeError('Autosave does not contain an elements array.');
             }

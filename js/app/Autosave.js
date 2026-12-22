@@ -4,6 +4,7 @@
  */
 import { Serializer } from '../core/Serializer.js?v=2';
 
+import { withStore } from '../core/BrowserDatabase.js';
 import { i18n } from '../ui/I18n.js';
 import { AUTOSAVE_DELAY_MS, CAMERA_CLOUD_SYNC_DELAY_MS } from './constants.js';
 
@@ -26,6 +27,7 @@ export class AutosaveModule {
      */
     _autosave({ camera = false } = {}) {
         this._updateHistoryButtons();
+        this.algorithmPlayer?.refresh();
         if (this._skipAutosave) return;
         if (camera) {
             clearTimeout(this._cameraCloudTimer);
@@ -59,16 +61,85 @@ export class AutosaveModule {
     /** Serialize and store the board under `key`; updates the "unsaved" indicator. */
     _writeAutosave(key) {
         let result;
+        const sequences = this._autosaveSequences ??= new Map();       // per board: switching must not drop a save
+        const sequence = (sequences.get(key) || 0) + 1;
+        sequences.set(key, sequence);
+        this._largeBoardSave = null;
         try {
             result = this.autosaveStore.save(key, this._buildSnapshot());
+            if (result.reason === 'quota') {
+                if (this.cloudBoards?.isCloudBoard) {
+                    // The board itself is in the cloud (and unsent edits in IndexedDB): only the view is kept here.
+                    result = this.autosaveStore.save(key, { ...this._buildSnapshot(), elements: [] });
+                } else if (typeof indexedDB !== 'undefined' && result.text) {
+                    this._largeBoardSave = this._saveLargeBoard(key, result, sequence);
+                    return true;
+                }
+            }
         } catch (error) {
             result = { ok: false, reason: 'error', error };
         }
         if (result.ok) {
-            this._autosaveFailed = false;
-            this._setAutosaveStatus(null);
+            this._autosaveSucceeded(key);
+            if (this._largeBoardKeys?.delete(key)) {
+                withStore('snapshots', 'readwrite', store => store.delete(key)).catch(() => {});
+            }
             return true;
         }
+        return this._autosaveRefused(result);
+    }
+
+    _autosaveSucceeded(key) {
+        this._autosaveFailed = false;
+        this._setAutosaveStatus(null);
+        this._requestPersistentStorage?.();
+        if (!this.cloudBoards?.isCloudBoard) this._scheduleBackup?.();
+        // The list of boards shows when each was last changed; once in a while is precise enough.
+        if (this.localBoards?.keyOf(this.localBoards.currentId) === key && Date.now() - (this._boardStampedAt || 0) > 30_000) {
+            this._boardStampedAt = Date.now();
+            this.localBoards.update(this.localBoards.currentId, { updatedAt: this._boardStampedAt });
+        }
+    }
+
+    /** localStorage holds about 5 MB; a larger board goes to IndexedDB and leaves a note under its key. Resolves to true when it is safe. */
+    async _saveLargeBoard(key, refusal, sequence) {
+        try {
+            await withStore('snapshots', 'readwrite', store => store.put({ key, text: refusal.text, savedAt: Date.now() }));
+        } catch (error) {
+            console.warn('[Autosave] IndexedDB', error);
+            if (sequence === this._autosaveSequences.get(key)) this._autosaveRefused(refusal);
+            return false;
+        }
+        if (sequence !== this._autosaveSequences.get(key)) return true;      // a newer save decides what the key holds
+        if (!this.autosaveStore.markLarge(key)) { this._autosaveRefused(refusal); return false; }
+        (this._largeBoardKeys ??= new Set()).add(key);
+        this._autosaveSucceeded(key);
+        return true;
+    }
+
+    /** Read back a board stored by _saveLargeBoard(). Nothing is saved until it is on screen. */
+    async _loadLargeBoard(key) {
+        const previousSkipAutosave = this._skipAutosave;
+        this._skipAutosave = true;
+        try {
+            const record = await withStore('snapshots', 'readonly', store => store.get(key));
+            if (!record?.text) throw new Error('IndexedDB has no saved board.');
+            const data = JSON.parse(record.text);
+            if (!Array.isArray(data?.elements)) throw new TypeError('Autosave does not contain an elements array.');
+            this._restoreFromData(data);
+            this._refreshUI();
+            (this._largeBoardKeys ??= new Set()).add(key);
+        } catch (error) {
+            console.error('[Autosave load ERROR]', error);
+            this.autosaveStore.lock(key);
+            this._handleCorruptAutosave(key, { backupKey: null, error });
+        } finally {
+            this._skipAutosave = previousSkipAutosave;
+            this.restoring = null;
+        }
+    }
+
+    _autosaveRefused(result) {
         if (result.reason === 'locked') {
             this._setAutosaveStatus('locked');
         } else {
@@ -151,6 +222,9 @@ export class AutosaveModule {
             const previousSkipAutosave = this._skipAutosave;
             this._skipAutosave = true;   // restoring must not immediately re-save
             try { this._refreshUI(); } finally { this._skipAutosave = previousSkipAutosave; }
+        } else if (result.status === 'large') {
+            // Asynchronous: the loading screen (index.html) and CloudBoards wait for this promise.
+            this.restoring = this._loadLargeBoard(key);
         } else if (result.status === 'corrupt') {
             console.error('[Autosave load ERROR]', result.error?.stack || result.error);
             this._handleCorruptAutosave(key, result);

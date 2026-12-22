@@ -64,3 +64,14 @@ test('pen validation accepts pressure in 0..1 and rejects anything else', () => 
     assert.throws(() => validateWhiteboardElement({ ...base, points: [{ x: 0, y: 0, p: 2 }] }));
     assert.throws(() => validateWhiteboardElement({ ...base, points: [{ x: 0, y: 0, p: 'hard' }] }));
 });
+
+test('pen serialization is compact and stable across devices', () => {
+    const pen = new PenElement();
+    pen.addPoint(10.123456789, 20.987654321, 0.123456);
+    pen.addPoint(-3.000000001, 7.555555);
+    const first = pen.serialize();
+    assert.deepEqual(first.points, [{ x: 10.12, y: 20.99, p: 0.123 }, { x: -3, y: 7.56 }]);
+    assert.deepEqual([first.x, first.y, first.width, first.height], [-3, 7.56, 13.12, 13.43]);
+    const second = new PenElement().deserialize(JSON.parse(JSON.stringify(first))).serialize();
+    assert.deepEqual(second, first);
+});

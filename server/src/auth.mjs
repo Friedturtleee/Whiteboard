@@ -21,8 +21,12 @@ export async function authenticateRequest(request, env, verifyToken) {
   if (!token) return { error: { status: 401, message: 'Unauthorized.' } };
 
   try {
+    // CLERK_JWT_KEY (the instance's PEM public key) is optional. With it, tokens are verified
+    // without a network request to Clerk, so sign-in checks are faster and survive a Clerk outage.
+    const jwtKey = typeof env.CLERK_JWT_KEY === 'string' ? env.CLERK_JWT_KEY.replace(/\\n/g, '\n').trim() : '';
     const claims = await verifyToken(token, {
       secretKey,
+      ...(jwtKey ? { jwtKey } : {}),
       authorizedParties
     });
     if (typeof claims?.sub !== 'string' || !claims.sub) {

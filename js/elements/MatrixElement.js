@@ -64,6 +64,22 @@ function remapGridHighlights(highlights, axis, at, action) {
     return next;
 }
 
+/** The marks whose cells exist in a grid of this size. */
+function marksInside(highlights, rows, cols) {
+    return Object.fromEntries(Object.entries(highlights || {}).filter(([key]) => {
+        const [row, col] = key.split(',').map(Number);
+        return row < rows && col < cols;
+    }));
+}
+
+/** Dark text on bright colours, or null to keep the colour of the matrix. */
+function inkOn(color) {
+    const hex = /^#([0-9a-f]{6})$/i.exec(color || '')?.[1];
+    if (!hex) return null;
+    const [r, g, b] = [0, 2, 4].map(at => parseInt(hex.slice(at, at + 2), 16));
+    return r * 0.299 + g * 0.587 + b * 0.114 > 110 ? '#1e1e1e' : null;
+}
+
 export class MatrixElement extends Element {
     constructor(x = 0, y = 0) {
         super('matrix', x, y, 200, 160);
@@ -71,7 +87,8 @@ export class MatrixElement extends Element {
         this.cols = 3;
         this.cellSize = 42;
         this.data = [];           // 2D array
-        this.highlights = {};     // { "r,c": color }
+        this.highlights = {};     // { "r,c": color }, the marks (js/app/MatrixMarks.js)
+        this.overlay = null;      // { cells: Map('r,c' → { color, note }) } of an algorithm step; never saved
         this.fontSize = 14;
         this.label = 'Matrix';
         this.inputText = '';
@@ -328,7 +345,7 @@ export class MatrixElement extends Element {
         this.inputText = rawText;
         this.selectedCells.clear();
         this._lastCellKey = this._activeCellKey = null;
-        this.highlights = {};
+        this.highlights = marksInside(this.highlights, data.length, cols);
         this.rows = data.length;
         this.cols = cols;
         this.data = data;
@@ -376,15 +393,23 @@ export class MatrixElement extends Element {
         const firstCol = viewport ? Math.max(0, Math.floor((viewport.minX - x - pad) / cellSize)) : 0;
         const lastCol = viewport ? Math.min(cols, Math.ceil((viewport.maxX - x - pad) / cellSize)) : cols;
         const color = this.getEffectiveColor(this.color);
+        const overlay = this.overlay?.cells;
+        // Notes sit in the top left corner; the values move down just enough to stay clear of them.
+        const noteSize = overlay ? Math.min(12, cellSize * 0.26) : 0;
+        const hasNotes = overlay && [...overlay.values()].some(({ note }) => note);
+        const shift = hasNotes ? Math.max(0, Math.min(cellSize * 0.16, noteSize * 1.2 + 2 + this.fontSize * 0.6 - cellSize / 2)) : 0;
+        const upright = -Math.round(rotation / (Math.PI / 2)) * (Math.PI / 2);
         for (let r = firstRow; r < lastRow; r++) {
             for (let c = firstCol; c < lastCol; c++) {
                 const cx = x + pad + c * cellSize;
                 const cy = y + pad + r * cellSize;
                 const hkey = `${r},${c}`;
 
-                // Highlight (user-defined colour)
-                if (this.highlights[hkey]) {
-                    ctx.fillStyle = this.highlights[hkey];
+                // Colour of the algorithm step, otherwise the user's mark
+                const step = overlay?.get(hkey), fill = overlay ? step?.color : this.highlights[hkey];
+                const ink = inkOn(fill) || color;
+                if (fill) {
+                    ctx.fillStyle = fill;
                     ctx.globalAlpha = this.opacity;
                     ctx.fillRect(cx, cy, cellSize, cellSize);
                 }
@@ -399,12 +424,27 @@ export class MatrixElement extends Element {
                 // Value (do not render placeholders)
                 const val = this.data[r]?.[c] ?? '';
                 if (!isEmptyCell(val)) {
-                    ctx.fillStyle = color;
+                    ctx.fillStyle = ink;
                     ctx.save();
                     const text = String(val);
                     ctx.translate(cx + cellSize / 2, cy + cellSize / 2);
+                    if (shift) { ctx.rotate(upright); ctx.translate(0, shift); ctx.rotate(-upright); }
                     ctx.rotate(snappedTextAngle - rotation);
-                    drawCanvasCellText(ctx, text, this.fontSize, cellSize - 8, cellSize - 8, 0, 0);
+                    // On a matrix turned by 90° the value is vertical, so the note takes away from its width.
+                    const [side, rest] = [cellSize - 8, cellSize - 8 - 2 * shift];
+                    drawCanvasCellText(ctx, text, this.fontSize, snappedTextAngle ? rest : side, snappedTextAngle ? side : rest, 0, 0);
+                    ctx.restore();
+                }
+                if (step?.note) {
+                    ctx.save();
+                    ctx.fillStyle = ink;
+                    ctx.font = `600 ${noteSize}px Consolas, monospace`;
+                    ctx.textAlign = 'left';
+                    ctx.textBaseline = 'top';
+                    ctx.translate(cx + cellSize / 2, cy + cellSize / 2);
+                    ctx.rotate(upright);
+                    const inset = Math.min(3, cellSize * 0.08);
+                    ctx.fillText(step.note, inset - cellSize / 2, inset - cellSize / 2, cellSize - 2 * inset);
                     ctx.restore();
                 }
 

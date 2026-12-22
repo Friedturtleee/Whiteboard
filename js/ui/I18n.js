@@ -2,19 +2,32 @@ const translationLines = String.raw`CP WhiteBoard — 競程白板|CP WhiteBoard
 白板畫布|Whiteboard canvas
 載入中…|Loading…
 從這裡開始|Get started
-選擇左側工具繪圖，或直接建立競程資料結構。|Pick a tool on the left to draw, or create a contest data structure directly.
-建立樹|Create tree
-建立圖|Create graph
-建立矩陣|Create matrix
-按 ? 查看快捷鍵。雙擊物件可編輯內容。|Press ? for keyboard shortcuts. Double-click an object to edit it.
 復原 (Ctrl+Z)|Undo (Ctrl+Z)
 取消復原 (Ctrl+Shift+Z)|Redo (Ctrl+Shift+Z)
 匯出 JSON|Export JSON
 匯入 JSON|Import JSON
 匯出 PNG|Export PNG
+匯出 PNG（選取的物件）|Export PNG (selected objects)
+複製白板為圖片|Copy board as image
+複製選取的物件為圖片|Copy selected objects as image
+複製成圖片|Copy as image
+已複製圖片，可直接貼上。|Image copied. Paste it anywhere.
+瀏覽器不允許複製圖片，已改為下載 PNG。|The browser did not allow copying the image, so it was downloaded as a PNG.
+白板上沒有可匯出的物件。|There is nothing on the board to export.
+無法產生圖片。|Could not create the image.
+對齊輔助線|Alignment guides
+對齊與均分|Align and distribute
+靠左對齊|Align left
+水平置中|Align horizontal centers
+靠右對齊|Align right
+水平均分間距|Distribute horizontally
+靠上對齊|Align top
+垂直置中|Align vertical centers
+靠下對齊|Align bottom
+垂直均分間距|Distribute vertically
+拖曳時暫停對齊|Drag without snapping
 帳號與雲端白板|Account and cloud boards
 設定|Settings
-繪圖工具（可捲動）|Drawing tools (scrollable)
 選取|Select
 平移|Pan
 矩形|Rectangle
@@ -28,11 +41,6 @@ Markdown|Markdown
 放大|Zoom in
 顯示全部|Fit all
 選取 (V)|Select (V)
-平移 (H)|Pan (H)
-矩形 (R)|Rectangle (R)
-圓形 (C)|Circle (C)
-線段 (L)|Line (L)
-箭頭 (A)|Arrow (A)
 文字 (T)|Text (T)
 畫筆 (P)|Pen (P)
 矩陣|Matrix
@@ -53,15 +61,14 @@ Markdown|Markdown
 清空選取格|Clear selected cells
 拖曳選格；Ctrl/⌘ 點選多格，Shift 選範圍。|Drag to select. Ctrl/⌘-click adds cells; Shift-click selects a range.
 Enter 編輯；Ctrl/⌘+C/X/V 複製、剪下或貼上。|Press Enter to edit. Ctrl/⌘+C/X/V to copy, cut, or paste.
-位置 & 大小|Position and size
 格大小|Cell size
 色彩|Color
 樣式|Style
-填充|Fill
+線條|Line style
 空心|Outline
 實心|Solid
 虛線|Dashed
-透明度|Opacity
+不透明度|Opacity
 飽和度|Saturation
 線寬|Stroke width
 字號|Font size
@@ -112,44 +119,19 @@ Enter 編輯；Ctrl/⌘+C/X/V 複製、剪下或貼上。|Press Enter to edit. C
 其他|Other
 版本|Version
 CP WhiteBoard (檢查中...)|CP WhiteBoard (checking…)
-樹的類型|Tree type
-圖輸入格式|Graph input format
 邊列表|Edge list
 鄰接列表|Adjacency list
 有向圖|Directed graph
-0 起始編號|0-based numbering
-樹輸入格式|Tree input format
 繁體中文|Traditional Chinese
-編輯矩陣|Edit matrix
-編輯堆疊|Edit stack
-編輯佇列|Edit queue
-輸入矩陣資料；單一字元會填滿全部格子。|Enter matrix data. One character fills every cell.
-數值以空格或換行分隔。|Separate values with spaces or new lines.
-競程格式|Contest format
-有根邊列表（父節點、子節點）|Rooted edge list (parent, child)
 父節點陣列|Parent array
 無標頭邊列表|Edge list (no header)
 數值列表|Value list
-一般樹|General tree
 二元樹|Binary tree
 紅黑樹|Red-black tree
-紅黑樹（舊版）|Red-black tree (legacy)
-編輯樹|Edit tree
-編輯圖|Edit graph
 輸入資料|Enter data
-請輸入資料…|Enter data…
 取消|Cancel
 確認|Confirm
-Ctrl/⌘+Enter 確認；Esc 取消|Ctrl/⌘+Enter to apply; Esc to cancel
-N 後接 N−1 行：u v [w]|N followed by N−1 edges: u v [w]
-編號預設從 1 起始；0 起始請勾選。單節點亦須指定。|IDs start at 1. Select 0-based numbering when needed, including for one node.
-N 後接 N−1 行：父節點 子節點 [w]|N followed by N−1 edges: parent child [w]
-每行填父節點編號；根填 0。|Enter one parent ID per line; use 0 for the root.
-每行輸入 u v [w]；不含節點數。|Enter one edge u v [w] per line; omit the node count.
-依序輸入數值，以空格或換行分隔。|Enter values in order, separated by spaces or new lines.
 例：|Example:
-N M 後接 M 行邊：u v [w]|N M followed by M edges: u v [w]
-N 後接 N 行：每行先填 M，再填 M 個鄰點編號。|N, then N rows: M followed by M neighbor IDs.
 版本|Version
 重新命名|Rename
 複製|Duplicate
@@ -172,7 +154,7 @@ N 後接 N 行：每行先填 M，再填 M 個鄰點編號。|N, then N rows: M 
 帳號已切換。請先匯出尚未同步的白板 JSON。|Account changed. Export the unsynced board as JSON first.
 載入白板清單…|Loading boards…
 登入後查看雲端白板。|Sign in to view cloud boards.
-登入視窗已開啟。|Sign-in window opened.
+登入|Sign in
 已登入|Signed in
 擁有者|Owner
 編輯者|Editor
@@ -182,6 +164,82 @@ N 後接 N 行：每行先填 M，再填 M 個鄰點編號。|N, then N rows: M 
 雲端已同步|Cloud board synced
 同步失敗|Sync failed
 連線中斷|Disconnected
+離線，修改已暫存|Offline, edits kept
+已補上之前離線時的修改。|Your earlier offline edits were added.
+尚未上傳的修改已存在這台裝置，下次開啟這個白板時會自動上傳。|Edits not uploaded yet are kept on this device and will be uploaded when you next open this board.
+對方的游標目前不在白板上。|Their cursor is not on the board right now.
+有尚未上傳的修改，開啟後會自動上傳。|Has edits that are not uploaded yet; opening it uploads them.
+訪客|Guest
+備份與還原|Back up and restore
+備份與還原…|Back up and restore…
+備份|Backup
+上次備份|Last backup
+尚未備份|Not backed up yet
+自動備份中|Backing up automatically
+自動備份已暫停|Automatic backup is paused
+自動備份失敗|Automatic backup failed
+自動備份已暫停。請點左上角的白板名稱，開啟「備份與還原」繼續。|Automatic backup is paused. Click the board name at the top left and open "Back up and restore" to continue.
+自動備份失敗，請確認資料夾還在，並重新選擇。|Automatic backup failed. Check that the folder still exists and choose it again.
+無法使用這個資料夾，請換一個。|This folder cannot be used; please choose another one.
+自動備份到資料夾|Automatic backup to a folder
+這個瀏覽器不支援，請改用下面的下載（Chrome 和 Edge 可以自動備份）。|Not available in this browser; use the download below (Chrome and Edge can back up automatically).
+選一個資料夾，之後每次修改都會自動存成 JSON 檔。|Choose a folder; from then on every change is saved there as a JSON file.
+選擇資料夾…|Choose folder…
+繼續備份|Continue
+停止|Stop
+白板只存在這個瀏覽器裡。清除瀏覽資料，或換一台電腦，就看不到了。|Boards exist only in this browser. They are gone when you clear browsing data, and other computers do not have them.
+下載全部白板|Download all boards
+存成一個檔案，可以放到雲端硬碟或帶到別台電腦。|One file, to keep in a cloud drive or take to another computer.
+下載|Download
+還原|Restore
+Safari 會刪除七天沒有使用的網站資料，請記得下載備份。|Safari deletes the data of sites you have not used for seven days, so download a backup now and then.
+選擇備份檔或匯出的 JSON。會新增白板，不會蓋掉現有的。|Choose a backup or an exported JSON. Boards are added; nothing is replaced.
+這不是有效的 JSON 檔案。|This is not a valid JSON file.
+這個檔案不是白板備份。|This file is not a whiteboard backup.
+檔案超過 200 MB。|The file is larger than 200 MB.
+唯讀白板：雙擊圖或矩陣，可以自己逐步看演算法。|Read-only board: double-click a graph or matrix to step through an algorithm yourself.
+看範例|Show an example
+複製成輸入資料|Copy as program input
+已複製，可直接貼給程式當輸入。|Copied: paste it into your program as input.
+瀏覽器不允許寫入剪貼簿。|The browser does not allow writing to the clipboard.
+搜尋…|Search…
+搜尋指令、白板或白板上的內容|Search commands, boards and what is on this board
+搜尋指令與內容|Search commands and content
+找不到符合的項目|Nothing found
+我的白板|My boards
+白板|Board
+新增白板|New board
+建立這張白板的副本|Duplicate this board
+刪除這張白板…|Delete this board…
+白板名稱|Board name
+要刪除這張白板嗎？刪除後無法復原。|Delete this board? This cannot be undone.
+目前的白板還沒存好，先不切換。請匯出 JSON 後再試。|The current board is not saved yet, so it stays open. Export it as JSON and try again.
+瀏覽器儲存空間不足，無法新增白板。|The browser is out of storage; no board was added.
+逐步示範演算法|Step through an algorithm
+演算法逐步示範|Algorithm steps
+標記節點與邊|Mark nodes and edges
+清除標記|Clear marks
+標記顏色|Mark colour
+點節點或邊來標記，再點一次取消。|Click a node or edge to mark it, click again to clear.
+起點|Start
+演算法|Algorithm
+步驟|Step
+播放|Play
+暫停|Pause
+播放速度|Speed
+回到開頭|Back to the start
+上一步|Previous step
+下一步|Next step
+結束示範|Close the steps
+留下顏色|Keep colours
+把這一步的顏色留在圖上|Leave the colours of this step on the graph
+把這一步的顏色留在矩陣上|Leave the colours of this step on the matrix
+顏色已留在矩陣上，可在右側面板清除。|The colours stay on the matrix; clear them in the panel on the right.
+標記選取格|Mark cells
+要數的格子|Cells to count
+要找的數|Value to find
+顏色已留在圖上，可在右側面板清除。|The colours stay on the graph; clear them in the panel on the right.
+協作者|Collaborator
 存取權已變更|Access changed
 載入更多白板|Load more boards
 尚無雲端白板。可將目前白板另存至雲端。|No cloud boards yet. Save the current board to get started.
@@ -203,19 +261,15 @@ N 後接 N 行：每行先填 M，再填 M 個鄰點編號。|N, then N rows: M 
 自訂顏色|Custom color
 十六進位色碼|Hex color
 套用|Apply
-拖動排序|Drag to reorder
 顯示圖層|Show layer
 隱藏圖層|Hide layer
 解鎖圖層|Unlock layer
 鎖定圖層|Lock layer
-尚未選取儲存格|No cells selected
 雙擊編輯樹資料|Double-click to edit tree data
 雙擊編輯圖資料|Double-click to edit graph data
 Markdown 原始碼|Markdown source
 預覽|Preview
-Markdown 預覽|Markdown preview
 編輯|Edit
-輸入 Markdown…\n\n# 標題\n\n- 清單項目\n- **粗體**、*斜體*|Enter Markdown…\n\n# Heading\n\n- List item\n- **Bold**, *italic*
 請先返回本機白板，再匯入 JSON，以免覆蓋尚未同步的內容。|Return to the local board before importing JSON to avoid overwriting unsynced changes.
 匯入失敗：|Import failed:
 已匯入|Imported
@@ -234,7 +288,7 @@ Clerk 公開金鑰格式錯誤。|Invalid Clerk publishable key.
 無法從 Clerk 公開金鑰讀取網域。|Could not read the domain from the Clerk publishable key.
 無法載入 Clerk 登入服務。|Could not load the Clerk sign-in service.
 無法啟動 Clerk 登入服務。|Could not start the Clerk sign-in service.
-雲端服務尚未設定。請設定 API 網址與 Clerk 公開金鑰。|Cloud service is not configured. Set the API URL and Clerk publishable key.
+雲端功能尚未設定。請執行 setup-cloud.cmd。|Cloud boards are not set up. Run setup-cloud.cmd.
 未同步草稿仍保存在此瀏覽器。請先下載或清除，再登出；共用裝置請留意。確定登出？|This browser has an unsynced draft. Download or delete it before signing out, especially on a shared device. Sign out?
 舊帳號仍有草稿。請先匯出 JSON，或返回本機並放棄草稿。|The previous account has a draft. Export JSON, or return to the local board and discard it.
 復原期間已停用雲端操作，以防止跨帳號存取。|Cloud actions are disabled during recovery to prevent cross-account access.
@@ -251,18 +305,8 @@ Clerk 公開金鑰格式錯誤。|Invalid Clerk publishable key.
 權限已變更，草稿未能保存在本機。請立即匯出 JSON。|Permissions changed; the draft could not be saved locally. Export JSON now.
 白板過大，無法保存在本機。已設為唯讀，請匯出 JSON。|This board is too large to save locally. It is read-only; export a JSON backup.
 帳號已切換。未同步修改已存為舊帳號的本機草稿。|Account changed. Unsynced edits are saved locally under the previous account.
-分享選項：1 建立唯讀連結；2 邀請／更新成員；3 管理連結；4 管理成員。|Sharing: 1) Create read-only link; 2) Invite/update member; 3) Manage links; 4) Manage members.
-連結有效天數（1–90）：|Link expiry in days (1–90):
-唯讀分享連結：|Read-only share link:
-輸入已註冊且驗證的帳號電子郵件：|Enter a verified account email:
-權限（editor 或 viewer）：|Role (editor or viewer):
-權限須為 editor 或 viewer。|Choose editor or viewer.
-成員權限已新增或更新。對方須完成註冊與電子郵件驗證。|Member invited or updated. They must register and verify their email.
-分享連結已撤銷。|Share link revoked.
 目前沒有有效的分享連結。|No active share links.
 目前沒有受邀成員。|No invited members.
-成員已移除。|Member removed.
-成員權限已更新。|Member role updated.
 發生未知錯誤。|An unknown error occurred.
 舊帳號修改尚未同步。請先匯出 JSON，再返回本機白板。確定返回？|Changes from the previous account are unsynced. Export JSON before returning to the local board. Return?
 修改尚未同步。請恢復連線或匯出後，再返回本機白板。|Changes are unsynced. Reconnect or export before returning to the local board.
@@ -327,11 +371,9 @@ Mermaid SVG 資料無效或超過上限。|Invalid Mermaid SVG data, or limit ex
 重複邊權重不一致；請保留一筆資料。|Duplicate edges have different weights. Keep one edge.
 圖資料不得超過 1 MB。|Graph data must be 1 MB or less.
 未知的圖輸入格式：|Unknown graph input format:
-邊列表標頭格式錯誤，應為 N M。|Invalid edge-list header. Expected N M.
 N 須大於 0。|N must be greater than 0.
 圖資料上限為 500 個節點、100,000 條邊。|Graph limit: 500 nodes and 100,000 edges.
 鄰接列表標頭應為 N。|Invalid adjacency-list header. Expected N.
-圖資料最多支援 500 個節點。|Graph limit: 500 nodes.
 鄰接列表鄰居總數上限為 100,000。|Adjacency-list limit: 100,000 neighbors.
 沒有可用的圖節點編號。|No available graph node IDs.
 輸出失敗|Export failed
@@ -343,11 +385,6 @@ N 須大於 0。|N must be greater than 0.
 上移|Move up
 下移|Move down
 （無堆疊資訊）|(No stack information)
-Markdown 編輯器|Markdown editor
-輸入 Markdown…|Enter Markdown…
-# 標題|# Heading
-- 清單項目|- List item
-- **粗體**、*斜體*|- **Bold**, *italic*
 自動存檔解析失敗：|Autosave data could not be parsed:
 無法還原自動存檔：|Could not restore autosave:
 請先匯出或清除舊帳號的復原草稿，再使用其他帳號。|Export or clear the previous account's recovery draft before using another account.
@@ -356,8 +393,6 @@ Markdown 編輯器|Markdown editor
 未同步草稿|Unsynced draft
 未同步草稿：|Unsynced draft:
 正在建立雲端白板|Creating cloud board
-輸入要撤銷的連結編號：|Enter the link number to revoke:
-輸入要管理的成員編號：|Enter the member number to manage:
 輸入 remove 移除；輸入 editor 或 viewer 設定權限。|Enter remove to remove the member, or editor/viewer to set their role.
 樹資料格式無效。|Tree data format is invalid.
 邊列表含循環，無法構成樹。|Edges contain a cycle and cannot form a tree.
@@ -378,22 +413,12 @@ Y 位置|Y position
 主程式載入失敗（404 或語法錯誤）|Main application failed to load (404 or syntax error)
 無法載入主程式。請檢查伺服器或程式檔案。|Could not load the application. Check the server or application files.
 
-Markdown 預覽資料不得超過 1 MB。|Markdown preview data must be 1 MB or less.
-Markdown 預覽上限為 2,000 行；請縮短內容。|Markdown preview limit is 2,000 lines. Shorten the content.
 
-Markdown 資料過大，無法產生畫布預覽；請縮短內容。|Markdown is too large to render. Shorten it to show the canvas preview.
-匯出 JSON (Ctrl+S)|Export JSON (Ctrl+S)
 快捷鍵說明 (?)|Keyboard shortcuts (?)
-選取 (V，Esc 返回選取)|Select (V; Esc returns to Select)
-拖曳框選 · Ctrl / ⌘ 多選|Drag to box-select · Ctrl / ⌘ to select several
-方向鍵／Tab 移動 · Shift 範圍|Arrow keys / Tab to move · Shift for a range
-Enter／F2 編輯 · Ctrl / ⌘ C、X、V 複製／剪下／貼上格子|Enter / F2 to edit · Ctrl / ⌘ C, X, V to copy / cut / paste cells
 文字樣式|Text style
 粗體 (切換)|Bold (toggle)
 底線 (切換)|Underline (toggle)
 斜體 (切換)|Italic (toggle)
-上移所選圖層|Move selected layer up
-下移所選圖層|Move selected layer down
 快捷鍵|Keyboard shortcuts
 工具|Tools
 平移（按住 Space 暫時平移）|Pan (hold Space to pan temporarily)
@@ -415,10 +440,6 @@ Enter／F2 編輯 · Ctrl / ⌘ C、X、V 複製／剪下／貼上格子|Enter /
 複製／剪下／貼上格子|Copy / cut / paste cells
 對話框|Dialogs
 數值|Value
-捨棄已輸入的內容？|Discard what you have entered?
-格式說明|Format help
-填入範例|Insert example
-以範例取代目前輸入的內容？|Replace the current input with the example?
 雲端白板為唯讀，僅能使用「選取」與「平移」|This cloud board is read-only; only Select and Pan are available
 雲端白板為唯讀，僅能使用「選取」與「平移」。|This cloud board is read-only; only Select and Pan are available.
 這會刪除此瀏覽器中自動儲存的白板內容，且無法復原。|This will delete the autosaved board in this browser and cannot be undone.
@@ -426,8 +447,11 @@ Enter／F2 編輯 · Ctrl / ⌘ C、X、V 複製／剪下／貼上格子|Enter /
 是否一併刪除？（選「取消」會保留備份）|Delete them as well? (Cancel keeps the backups.)
 關閉通知|Dismiss notification
 匯入 JSON 會取代目前白板的所有內容，且無法復原。要繼續嗎？|Importing JSON replaces everything on the current board and cannot be undone. Continue?
+Enter 換行 · Ctrl / ⌘ + Enter 或 Esc 完成|Enter for new line · Ctrl/⌘+Enter or Esc to finish
+點一下白板放置|Click the board to place it
 Enter 換行 · Ctrl / ⌘ + Enter 完成 · Esc 取消|Enter for new line · Ctrl/⌘+Enter to finish · Esc to cancel
 Enter 完成 · Shift + Enter 換行 · Esc 取消|Enter to finish · Shift+Enter for new line · Esc to cancel
+無法完成登入，請再試一次。|Could not finish signing in. Please try again.
 自動儲存失敗：瀏覽器儲存空間不足，目前內容尚未儲存。請立即匯出 JSON 備份。|Autosave failed: browser storage is full and your latest changes are not saved. Export a JSON backup now.
 自動儲存失敗，目前內容尚未儲存。請立即匯出 JSON 備份。|Autosave failed and your latest changes are not saved. Export a JSON backup now.
 未儲存（自動儲存已暫停）|Unsaved (autosave paused)
@@ -441,9 +465,6 @@ Enter 完成 · Shift + Enter 換行 · Esc 取消|Enter to finish · Shift+Ente
 存檔損毀，已備份。是否從空白白板開始？|The autosave is corrupt and has been backed up. Start from a blank board?
 「確定」：從空白開始並恢復自動儲存。|OK: start blank and resume autosave.
 「取消」：維持暫停，原始資料不會被覆寫。|Cancel: stay paused; the original data will not be overwritten.
-Markdown 渲染失敗，請檢查內容後重試。|Markdown rendering failed. Check the content and try again.
-Markdown 渲染失敗（無法產生預覽）。|Markdown rendering failed (preview could not be generated).
-Markdown 渲染失敗（預覽圖載入錯誤）。|Markdown rendering failed (preview image failed to load).
 橡皮擦|Eraser
 橡皮擦 (E)：擦除筆跡|Eraser (E): erase ink strokes
 粗細|Size
@@ -451,13 +472,6 @@ Markdown 渲染失敗（預覽圖載入錯誤）。|Markdown rendering failed (p
 畫筆粗細預設|Pen size presets
 橡皮擦大小預設|Eraser size presets
 線寬預設|Stroke width presets
-矩陣 (1)|Matrix (1)
-堆疊 (2)|Stack (2)
-佇列 (3)|Queue (3)
-樹 (4)|Tree (4)
-圖論 (5)|Graph (5)
-鎖定工具|Tool lock
-鎖定工具：繪製後保持目前工具 (Q)|Tool lock: keep the current tool after drawing (Q)
 已鎖定工具：繪製後保持目前工具|Tool locked: the tool stays active after drawing
 已解除工具鎖定：繪製後回到選取|Tool unlocked: returns to Select after drawing
 重置縮放為 100% (Ctrl+0)|Reset zoom to 100% (Ctrl+0)
@@ -514,6 +528,168 @@ SVG 無法解析，或內容不安全。|The SVG could not be parsed or is unsaf
 請先返回本機白板，再以取代模式匯入，以免覆蓋雲端內容。|Return to the local board before importing in replace mode, so cloud content is not overwritten.
 匯入請求過多，請稍後再試。|Too many import requests; try again shortly.
 雲端白板的單一物件不得超過 4 MB；請縮小圖片後再匯入。|Objects on cloud boards are limited to 4 MB each; shrink the image and try again.
+返回清單|Back to list
+成員|Members
+唯讀連結|Read-only links
+可編輯|Can edit
+僅檢視|Can view
+對方的電子郵件|Their email address
+權限|Permission
+加入|Add
+對方須先登入過本站。加入後會出現在對方的雲端白板清單，不會寄送通知信。|They must have signed in here before. The board then appears in their cloud list; no email is sent.
+移除|Remove
+有效期限|Link expiry
+1 天後到期|Expires in 1 day
+7 天後到期|Expires in 7 days
+30 天後到期|Expires in 30 days
+90 天後到期|Expires in 90 days
+建立連結|Create link
+唯讀分享連結|Read-only share link
+複製連結|Copy link
+已複製連結。|Link copied.
+無法自動複製，請手動複製連結。|Could not copy automatically. Please copy the link manually.
+任何人拿到連結都能檢視，不必登入。連結只會顯示這一次。|Anyone with the link can view without signing in. The link is shown only once.
+到期|Expires
+撤銷|Revoke
+正在開啟上次的雲端白板…|Opening your last cloud board…
+取消並關閉|Cancel and close
+完成|Done
+檔案|File
+貼上或匯入資料…|Paste or import data…
+圖、樹、矩陣、圖片|Graph, tree, matrix, image
+匯入 JSON…|Import JSON…
+取代目前白板|Replaces the current board
+繪圖工具|Drawing tools
+平移 (H)，或按住 Space|Pan (H), or hold Space
+矩形 (R)，再按一次換圖形|Rectangle (R). Click again for other shapes
+圓形 (C)，再按一次換圖形|Circle (C). Click again for other shapes
+線段 (L)，再按一次換圖形|Line (L). Click again for other shapes
+箭頭 (A)，再按一次換圖形|Arrow (A). Click again for other shapes
+矩陣 (1)，再按一次換結構|Matrix (1). Click again for stack and queue
+堆疊 (2)，再按一次換結構|Stack (2). Click again for matrix and queue
+佇列 (3)，再按一次換結構|Queue (3). Click again for matrix and stack
+圖 / 樹|Graph / Tree
+圖 / 樹 (4)|Graph / Tree (4)
+圖形|Shapes
+資料結構|Data structures
+工具選項|Tool options
+位置與大小|Position and size
+展開圖層|Expand layers
+展開屬性|Expand properties
+選一個工具開始畫，或直接建立：|Pick a tool to start drawing, or create:
+雙擊物件可編輯內容，按 ? 查看快捷鍵。|Double-click an object to edit it. Press ? for shortcuts.
+實線|Solid line
+彩度與亮度|Saturation and brightness
+色相|Hue
+白色|White
+灰色|Grey
+紅色|Red
+橙色|Orange
+黃色|Yellow
+綠色|Green
+青色|Teal
+藍色|Blue
+紫色|Purple
+粉紅色|Pink
+選取多個圖層|Select several layers
+點選|Click
+調整順序|Change order
+在矩陣上拖曳可選取儲存格|Drag over the matrix to select cells
+選取多格|Select several cells
+格式|Format
+標題（重複按切換大小）|Heading (press again to change size)
+粗體 (Ctrl+B)|Bold (Ctrl+B)
+斜體 (Ctrl+I)|Italic (Ctrl+I)
+項目清單|Bulleted list
+編號清單|Numbered list
+待辦清單|Task list
+引用|Quote
+表格|Table
+連結 (Ctrl+K)|Link (Ctrl+K)
+行內數學式 (Ctrl+M)|Inline math (Ctrl+M)
+獨立數學式|Math block
+行內程式碼 (Ctrl+E)|Inline code (Ctrl+E)
+程式碼區塊|Code block
+程式碼語言|Code language
+範本|Templates
+題目筆記|Problem notes
+複雜度表|Complexity table
+程式碼|Code
+輸入 Markdown，白板會同步顯示|Type Markdown. The board updates as you type.
+Markdown 資料不得超過 1 MB。|Markdown must be 1 MB or less.
+Markdown 最多顯示 2,000 行，請縮短內容。|Markdown can show up to 2,000 lines. Shorten the content.
+Markdown 內容過長，無法顯示，請縮短或拆成多個。|This Markdown is too long to show. Shorten it or split it up.
+Markdown 無法顯示，請檢查內容。|This Markdown cannot be shown. Check the content.
+協作者也改了這個物件，你的內容已另存成副本。|Someone else changed this object too. Your version was saved as a copy.
+建立方式|Build from
+由邊或父節點建立|From edges or parents
+由數值建立|From a list of values
+層序：3 9 20 null null 15 7|Level order: 3 9 20 null null 15 7
+貼上題目的輸入，例如：|Paste the input of a problem, for example:
+節點也可以用名稱：|Nodes can have names too:
+範例|Examples
+父節點|Parents
+帶權圖|Weighted graph
+顯示|Show as
+自動|Auto
+一般圖|General
+有向|Directed
+帶權|Weighted
+根|Root
+更多選項|More options
+編號|Numbering
+從 0 開始|From 0
+從 1 開始|From 1
+顯示進入與離開時間|Show entry and exit times
+隨機產生|Random
+產生|Generate
+節點|Nodes
+邊|Edges
+連通塊|Components
+項目|Items
+列數|Rows
+行數|Columns
+填入|Fill with
+填入的值|Fill value
+移除第一行的尺寸|Remove the size on line 1
+設為根|Set as root
+重新排版|Reset layout
+第一行應為 N M（或只有 N）。|Line 1 must be N M (or just N).
+每行一條邊，權重寫在最後。|Write one edge per line, with the weight last.
+箭頭兩側各要有一個節點。|An arrow needs one node on each side.
+節點名稱最多 64 個字。|Node names can have up to 64 characters.
+父節點陣列含循環，無法構成樹。|The parent array contains a cycle, so it is not a tree.
+這是一串數值，請改用「由數值建立」。|This is a list of values. Build a tree from values instead.
+這是一串數值，請改選 BST、AVL、紅黑樹或二元樹。|This is a list of values. Choose BST, AVL, Red-black or Binary tree.
+第一個值是根節點，不可為空。|The first value is the root and cannot be empty.
+空節點不能再有子節點。|An empty node cannot have children.
+更多|More
+更多結構|More structures
+總和|Sum
+最小值|Min
+最大值|Max
+單字|Words
+集合|Sets
+線段樹|Segment tree
+二元堆積|Binary heap
+樹狀陣列|Fenwick tree
+並查集|Disjoint sets
+最小堆積|Min-heap
+最大堆積|Max-heap
+路徑壓縮|Path compression
+尋找根的時候，把沿途的節點直接接到根|Attach every node on the way directly to the root during find
+節點的值|Value of a node
+先寫元素個數，再逐行合併：|Count, then one union per line:
+這裡需要數字。|A number is needed here.
+陣列最多 128 個數。|An array can have up to 128 numbers.
+最多 60 個單字。|Up to 60 words are supported.
+每個單字最多 32 個字元。|A word can have up to 32 characters.
+Trie 最多 400 個節點。|A trie can have up to 400 nodes.
+每行要有兩個元素，例如 1 2。|Each line needs two elements, for example 1 2.
+元素名稱最多 24 個字。|Element names can have up to 24 characters.
+並查集最多 128 個元素。|Disjoint sets can have up to 128 elements.
+最多 500 次合併。|Up to 500 unions are supported.
+輸入太長。|The input is too long.
 `.trim().split("\n");
 const TRADITIONAL_TO_ENGLISH = new Map(translationLines.map(line => {
     const split = line.indexOf("|");
@@ -540,7 +716,7 @@ function translateLine(value, locale) {
         if (value.startsWith("增加")) return "Increase " + translateLine(value.slice(2), locale);
         if (value.startsWith("展開")) return "Expand " + translateLine(value.slice(2), locale);
         if (value.startsWith("收合")) return "Collapse " + translateLine(value.slice(2), locale);
-        if ((match = value.match(/^(.+) 色彩分量$/))) return match[1] + " color component";
+        if ((match = value.match(/^已選取 (\d+) 個物件$/))) return match[1] + (match[1] === "1" ? " object selected" : " objects selected");
         if ((match = value.match(/^編輯選取的 (\d+) 格內容$/))) return "Edit values in " + match[1] + " selected cells";
         if ((match = value.match(/^(.+)內容$/))) return translateLine(match[1], locale) + " content";
         if ((match = value.match(/^已選取 (\d+) 格$/))) return "Selected " + match[1] + (match[1] === "1" ? " cell" : " cells");
@@ -561,6 +737,7 @@ function translateLine(value, locale) {
         if ((match = value.match(/^未同步草稿：(.+)$/))) return "Unsynced draft: " + match[1];
         if ((match = value.match(/^確定清除「(.+)」的未同步草稿？此操作無法復原。$/))) return "Clear unsynced draft “" + match[1] + "”? This cannot be undone.";
         if (value.startsWith("無法載入雲端清單（") && value.endsWith("）。仍可下載本機草稿。")) return "Could not load cloud boards (" + translateLine(value.slice("無法載入雲端清單（".length, -"）。仍可下載本機草稿。".length), locale) + "). The local draft is still available to download.";
+        if (value.startsWith("無法開啟上次的雲端白板：")) return "Could not open your last cloud board: " + translateLine(value.slice("無法開啟上次的雲端白板：".length), locale);
         if (value.startsWith("無法開啟分享白板：")) return "Could not open shared board: " + translateLine(value.slice("無法開啟分享白板：".length), locale);
         if (value.includes("；新白板的清理尚未完成：")) {
             const parts = value.split("；新白板的清理尚未完成：");
@@ -581,7 +758,13 @@ function translateLine(value, locale) {
         if ((match = value.match(/^節點數不可超過 (\d+)$/))) return "Node limit: " + match[1] + ".";
         if ((match = value.match(/^第 (\d+) 行：(.+) 須為非負整數。$/))) return "Line " + match[1] + ": " + (match[2] === "鄰居數" ? "neighbor count" : match[2]) + " must be a non-negative integer.";
         if ((match = value.match(/^第 (\d+) 行：(.+) 超出安全範圍。$/))) return "Line " + match[1] + ": " + (match[2] === "鄰居數" ? "neighbor count" : match[2]) + " is out of range.";
+        if ((match = value.match(/^已下載 (\d+) 張白板。$/))) return "Downloaded " + match[1] + (match[1] === "1" ? " board." : " boards.");
+        if ((match = value.match(/^已還原 (\d+) 張白板，可從左上角切換。$/))) return "Restored " + match[1] + (match[1] === "1" ? " board" : " boards") + "; switch at the top left.";
+        if ((match = value.match(/^第一行會改為 ([\d ]+)$/))) return "Line 1 will become " + match[1];
+        if ((match = value.match(/^已忽略第 (\d+) 行起的資料$/))) return "Ignored the data from line " + match[1];
+        if ((match = value.match(/^還差 (\d+) 條邊$/))) return match[1] + (match[1] === "1" ? " edge" : " edges") + " to go";
         if ((match = value.match(/^第 (\d+) 行鄰居數宣告 (\d+)，實際有 (\d+) 個。$/))) return "Line " + match[1] + " declares " + match[2] + (match[2] === "1" ? " neighbor but has " : " neighbors but has ") + match[3] + (match[3] === "1" ? " neighbor." : " neighbors.");
+        if ((match = value.match(/^第 (\d+) 行：(.+)$/)) && dictionary.has(match[2])) return "Line " + match[1] + ": " + dictionary.get(match[2]);
         if ((match = value.match(/^父節點陣列須有且僅有一個根節點；目前為 (\d+) 個。$/))) return "Parent array must have exactly one root; found " + match[1] + ".";
         if ((match = value.match(/^樹須有且僅有一個根節點；目前為 (\d+) 個。$/))) return "Tree must have exactly one root; found " + match[1] + ".";
         if ((match = value.match(/^節點 (.+) 有多個父節點或重複邊。$/))) return "Node " + match[1] + " has multiple parents or duplicate edges.";
@@ -614,7 +797,7 @@ function translateLine(value, locale) {
         if (value.startsWith("Increase ")) return "增加" + translateLine(value.slice(9), locale);
         if (value.startsWith("Expand ")) return "展開" + translateLine(value.slice(7), locale);
         if (value.startsWith("Collapse ")) return "收合" + translateLine(value.slice(9), locale);
-        if ((match = value.match(/^(.+) color component$/))) return match[1] + " 色彩分量";
+        if ((match = value.match(/^(\d+) objects? selected$/))) return "已選取 " + match[1] + " 個物件";
         if ((match = value.match(/^Edit values in (\d+) selected cells?$/))) return "編輯選取的 " + match[1] + " 格內容";
         if ((match = value.match(/^(.+) content$/))) return translateLine(match[1], locale) + "內容";
         if ((match = value.match(/^Selected (\d+) cells?$/))) return "已選取 " + match[1] + " 格";
@@ -649,6 +832,7 @@ function translateLine(value, locale) {
         if ((match = value.match(/^Clear unsynced draft “(.+)”? This cannot be undone\.$/))) return "確定清除「" + match[1] + "」的未同步草稿？此操作無法復原。";
         if ((match = value.match(/^(\d+) nodes? (?:are|is) unreachable from the root\.$/))) return "有 " + match[1] + " 個節點無法從根節點到達。";
         if (value.startsWith("Could not load cloud boards (") && value.endsWith("). The local draft is still available to download.")) return "無法載入雲端清單（" + translateLine(value.slice("Could not load cloud boards (".length, -"). The local draft is still available to download.".length), locale) + "）。仍可下載本機草稿。";
+        if (value.startsWith("Could not open your last cloud board: ")) return "無法開啟上次的雲端白板：" + translateLine(value.slice("Could not open your last cloud board: ".length), locale);
         if (value.startsWith("Could not open shared board: ")) return "無法開啟分享白板：" + translateLine(value.slice("Could not open shared board: ".length), locale);
         if (value.includes("; cleanup of the new board is still pending: ")) {
             const parts = value.split("; cleanup of the new board is still pending: ");
@@ -686,10 +870,21 @@ export function translateText(value, locale = "en") {
     return text.split("\n").map(translate).join("\n");
 }
 
+/** Clerk's sign-in window brings its own texts; translating them again turned "Continue" into something else. */
+const FOREIGN_UI = "#clerk-components, [class^='cl-'], [class*=' cl-'], ";
+
+/** The language picked in the settings, else the browser's: Chinese of any kind means zh-TW, otherwise English. */
+export function detectLocale(stored, languages) {
+    if (stored === "zh-TW" || stored === "en") return stored;
+    return [...(languages || [])].some(tag => /^zh(?:-|$)/i.test(tag)) ? "zh-TW" : "en";
+}
+
 class I18n {
     constructor() {
-        try { this.locale = localStorage.getItem("wb_language") === "zh-TW" ? "zh-TW" : "en"; }
-        catch { this.locale = "en"; }
+        let stored = null;
+        try { stored = localStorage.getItem("wb_language"); } catch { /* private mode */ }
+        const browser = globalThis.navigator;
+        this.locale = detectLocale(stored, browser?.languages?.length ? browser.languages : [browser?.language]);
         this.observer = null;
     }
 
@@ -717,18 +912,15 @@ class I18n {
     }
 
     shouldSkip(element) {
-        return !element || Boolean(element.closest("script, style, textarea, code, pre, [contenteditable='true'], [data-no-i18n], .markdown-preview, .markdown-preview-content, .md-render-container, .layer-name, .whiteboard-user-content"));
+        return !element || Boolean(element.closest(FOREIGN_UI + "script, style, textarea, code, pre, [contenteditable='true'], [data-no-i18n], .md-render-container, .layer-name, .whiteboard-user-content"));
     }
 
     shouldSkipAttributes(element, name = null) {
         if (!element) return true;
-        if (element.closest("script, style, code, pre, [contenteditable='true'], [data-no-i18n], .whiteboard-user-content")) return true;
+        if (element.closest(FOREIGN_UI + "script, style, code, pre, [contenteditable='true'], [data-no-i18n], .whiteboard-user-content")) return true;
         const layerName = element.closest('.layer-name');
         if (layerName && (layerName !== element || (name && name !== 'aria-label'))) return true;
-        const markdownContent = element.closest(".markdown-preview, .markdown-preview-content, .md-render-container");
-        return Boolean(markdownContent && (
-            markdownContent !== element || (name && name !== "aria-label")
-        ));
+        return Boolean(element.closest('.md-render-container'));
     }
 
     apply(root) {
@@ -778,6 +970,7 @@ class I18n {
             for (const element of app.elements || []) {
                 if (element.type === "markdown" && element._renderLimitNotice) element._render();
             }
+            app.propertyPanel?.update();
             app.layerPanel?.update();
             app.renderer?.markDirty();
         }

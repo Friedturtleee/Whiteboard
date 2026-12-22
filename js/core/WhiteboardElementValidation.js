@@ -49,6 +49,19 @@ function isValidTreeOverrideMap(value, kind, hasSource) {
     });
 }
 
+/** What a generated graph was made from (js/graph/StructureGenerators.js). */
+function isValidStructureSource(source) {
+    if (!source || typeof source !== 'object' || Array.isArray(source)) return false;
+    const { kind, input, options = {} } = source;
+    return ['segment', 'heap', 'bit', 'trie', 'dsu'].includes(kind) && typeof input === 'string' && input.length <= 100_000 &&
+        options !== null && typeof options === 'object' && !Array.isArray(options) && Object.keys(options).length <= 16 &&
+        Object.entries(options).every(([key, value]) => /^\w{1,32}$/.test(key) &&
+            (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)) ||
+                (typeof value === 'string' && value.length <= 32)));
+}
+
+const isMarkColor = value => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+
 /** Pure element-data validation shared by JSON import and the collaboration server. */
 export function validateWhiteboardElement(ed) {
     if (!ed || typeof ed !== 'object' || Array.isArray(ed) || typeof ed.type !== 'string' ||
@@ -140,13 +153,19 @@ export function validateWhiteboardElement(ed) {
             }
         }
     } else if (ed.type === 'graph') {
-        if (!Array.isArray(ed.graphNodes) || ed.graphNodes.length > 500 ||
+        if (!Array.isArray(ed.graphNodes) || ed.graphNodes.length > 2000 ||
             !Array.isArray(ed.edges) || ed.edges.length > 100000 ||
             (ed.inputText !== undefined &&
                 (typeof ed.inputText !== 'string' || ed.inputText.length > MAX_IMPORTED_TEXT_LENGTH)) ||
             (ed.directed !== undefined && typeof ed.directed !== 'boolean') ||
             (ed.zeroBased !== undefined && typeof ed.zeroBased !== 'boolean') ||
             (ed.graphMode !== undefined && !['edge-list', 'adj-list'].includes(ed.graphMode)) ||
+            (ed.inputFormat !== undefined && !['auto', 'edge-list', 'edges', 'adjacency', 'parents'].includes(ed.inputFormat)) ||
+            (ed.layout !== undefined && !['auto', 'tree', 'general'].includes(ed.layout)) ||
+            // Not checked against the nodes: collaborators may delete the root in a separate update.
+            (ed.rootId !== undefined && ed.rootId !== null && !isValidGraphId(ed.rootId)) ||
+            (ed.eulerTour !== undefined && typeof ed.eulerTour !== 'boolean') ||
+            (ed.source !== undefined && !isValidStructureSource(ed.source)) ||
             (ed.nodeRadius !== undefined &&
                 (!Number.isFinite(ed.nodeRadius) || ed.nodeRadius <= 0 || ed.nodeRadius > 10000)) ||
             (ed._nextNodeId !== undefined && (!Number.isSafeInteger(ed._nextNodeId) || ed._nextNodeId < 1))) {
@@ -158,6 +177,7 @@ export function validateWhiteboardElement(ed) {
                 Math.abs(node.x) > MAX_WORLD_COORDINATE || Math.abs(node.y) > MAX_WORLD_COORDINATE ||
                 (node.label !== undefined && !isSafeDisplayValue(node.label)) ||
                 (node.nodeWeight !== undefined && node.nodeWeight !== null && !isSafeDisplayValue(node.nodeWeight)) ||
+                (node.mark !== undefined && !isMarkColor(node.mark)) ||
                 nodeIds.has(String(node.id))) {
                 throw new TypeError('圖節點資料無效。');
             }
@@ -167,6 +187,7 @@ export function validateWhiteboardElement(ed) {
             if (!edge || !isValidGraphId(edge.u) || !isValidGraphId(edge.v) ||
                 !nodeIds.has(String(edge.u)) || !nodeIds.has(String(edge.v)) ||
                 (edge.w !== undefined && !isSafeDisplayValue(edge.w)) ||
+                (edge.mark !== undefined && !isMarkColor(edge.mark)) ||
                 (edge.directed !== undefined && typeof edge.directed !== 'boolean')) {
                 throw new TypeError('圖邊連接到不存在的節點。');
             }
@@ -174,7 +195,7 @@ export function validateWhiteboardElement(ed) {
     } else if (ed.type === 'tree') {
         if (typeof ed.inputText !== 'string' || ed.inputText.length > MAX_IMPORTED_TEXT_LENGTH ||
             (ed.treeType !== undefined && !['tree', 'binary', 'bst', 'avl', 'rb', 'red-black', 'euler'].includes(ed.treeType)) ||
-            (ed.inputMode !== undefined && !['auto', 'rooted', 'parent', 'edge', 'values'].includes(ed.inputMode)) ||
+            (ed.inputMode !== undefined && !['auto', 'rooted', 'parent', 'edge', 'values', 'level'].includes(ed.inputMode)) ||
             (ed.zeroBased !== undefined && typeof ed.zeroBased !== 'boolean') ||
             (ed.nodeRadius !== undefined && (!Number.isFinite(ed.nodeRadius) || ed.nodeRadius <= 0 || ed.nodeRadius > 10000)) ||
             (ed.hasWeights !== undefined && typeof ed.hasWeights !== 'boolean') ||

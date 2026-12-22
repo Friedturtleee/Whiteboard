@@ -1,76 +1,324 @@
 /**
- * GraphElement — graph visualization container element.
- * Supports directed & undirected graphs, text-to-graph, draggable nodes.
+ * GraphElement — every structure written as edges or parents: graphs and rooted trees alike.
+ *
+ * `layout` is how it is drawn: 'auto' (a forest hangs from its root, anything else is a graph),
+ * 'tree' (always rooted) or 'general'. `rootId` is the root the user chose, or null for the detected
+ * one. Node positions belong to the element, so nodes can be dragged; `relayout()` resets them.
  */
 import { i18n } from '../ui/I18n.js';
 import { Element } from '../core/Element.js';
-import { GraphParser } from './GraphParser.js';
+import { computeRootedLayout } from './GraphAutoLayout.js';
 import { GraphLayout } from './GraphLayout.js';
 import { GraphRenderer } from './GraphRenderer.js';
+import { WORD_END_COLOR, readStructureSource, rowFontSize } from './StructureGenerators.js';
+import { STRUCTURE_FORMATS, describeStructure, parseStructure, structureToText } from './StructureInput.js';
+
+export const GRAPH_LAYOUTS = ['auto', 'tree', 'general'];
+const MAX_AUTO_ROW = 60;
+const NODE_RADIUS = 20;
 
 export class GraphElement extends Element {
     constructor(x = 0, y = 0) {
         super('graph', x, y, 400, 350);
         this.directed = false;
         this.zeroBased = false;
-        this.graphMode = 'edge-list';
+        this.inputFormat = 'auto';
+        this.layout = 'auto';
+        this.rootId = null;
+        this.eulerTour = false;
         this.nodes = new Map();   // id → { id, x, y, label, nodeWeight }
         this.edges = [];          // [{ u, v, w?, directed }]
-        this.nodeRadius = 20;
+        this.nodeRadius = NODE_RADIUS;
+        this.source = null;       // { kind, input, options } while it is a drawing of StructureGenerators.js
         this._layoutBaseWidth = this.width;
         this._layoutBaseHeight = this.height;
         this.inputText = '';
         this.label = 'Graph';
-        this._draggingNode = null;
         this._nextNodeId = 1;
+        this._facts = null;       // describeStructure() of the current nodes and edges
+        this._eulerTimes = null;
+        this._names = null;       // name in the source text → node id
+        this.overlay = null;      // colours of an algorithm step (AlgorithmPlayer.js); never saved
+    }
+
+    /** Read `text` (see StructureInput.js) and rebuild. Returns an error message, or null. */
+    buildFromText(text, { format = 'auto', directed, zeroBased, layout = this.layout, root = null } = {}) {
+        const found = parseStructure(text, { format, directed, zeroBased, root });
+        if (found?.error) return found.error;
+        if (found?.format === 'values') return '這是一串數值，請改用「由數值建立」。';
+        this.setStructure(found, { text, format, layout, root });
+        return null;
     }
 
     /**
-     * Build graph from text input.
+     * Take over a parsed structure (null = empty); names in it, `root` included, are those of the text.
+     * A node keeps its id (lines on the board are attached to it) and its label for as long as the text
+     * calls it the same, and positions are kept while the shape stays the same.
+     *
+     * With a `source` the structure is a generated one (StructureGenerators.js): it brings its own labels,
+     * marks and node size, and its names are the node ids.
      */
-    buildFromText(text, directed = false, zeroBased = false, graphMode = 'edge-list') {
-        const result = GraphParser.parse(text, directed, zeroBased, graphMode);
-        if (!result) {
-            // Empty input clears the graph (and records the empty inputText)
-            // instead of silently keeping stale data from an earlier build.
-            this._resizeInProgress = false;
-            this.inputText = typeof text === 'string' ? text : '';
-            this.directed = directed;
-            this.zeroBased = zeroBased;
-            this.graphMode = graphMode;
-            this.nodes = new Map();
-            this.edges = [];
-            this._nextNodeId = 1;
-            return null;
+    setStructure(found, { text = this.inputText, format = 'auto', layout = this.layout, root = null, eulerTour = this.eulerTour, source = null } = {}) {
+        const generated = Boolean(this.source || source), hadWordEnds = this.source?.kind === 'trie';
+        const previous = this.nodes, known = generated ? new Map([...this.nodes.keys()].map(id => [id, id])) : this.names;
+        const shape = this._shapeKey(), top = this._topNode(), radius = this.nodeRadius;
+        if (generated) this.nodeRadius = found?.nodeRadius ?? NODE_RADIUS;
+        this.source = source;
+        const names = new Map(), taken = new Set();
+        for (const name of found?.nodes || []) if (known.has(name)) { names.set(name, known.get(name)); taken.add(known.get(name)); }
+        for (const name of found?.nodes || []) {
+            if (names.has(name)) continue;
+            let id = name;
+            while (taken.has(id)) id += "'";
+            names.set(name, id);
+            taken.add(id);
         }
-        if (result.error) return result.error;
         this._resizeInProgress = false;
-
-        this.inputText = text;
-        this.directed = directed;
-        this.zeroBased = zeroBased;
-        this.graphMode = graphMode;
-        this.nodes = result.nodes;
-        this.edges = result.edges;
+        Object.assign(this, { inputText: String(text ?? ''), inputFormat: format, layout, rootId: names.get(root) ?? null,
+            eulerTour: Boolean(eulerTour), directed: found?.directed ?? this.directed, zeroBased: found?.zeroBased ?? this.zeroBased });
+        this.nodes = new Map((found?.nodes || []).map(name => {
+            const id = names.get(name), old = previous.get(id);
+            const label = generated ? found.labels?.get(name) ?? name : known.has(name) ? old.label : name;
+            const mark = found.marks?.get(name) ?? (hadWordEnds && old?.mark === WORD_END_COLOR ? undefined : old?.mark);
+            return [id, { id, x: old?.x ?? 0, y: old?.y ?? 0, label, nodeWeight: old?.nodeWeight ?? null, ...(mark && { mark }) }];
+        }));
+        const edgeMarks = new Map(this.edges.filter(edge => edge.mark).map(edge => [`${edge.u}\n${edge.v}`, edge.mark]));
+        this.edges = (found?.edges || []).map(({ u, v, w }) => ({ u: names.get(u), v: names.get(v), w, directed: this.directed }));
+        if (edgeMarks.size) for (const edge of this.edges) {
+            const mark = edgeMarks.get(`${edge.u}\n${edge.v}`);
+            if (mark) edge.mark = mark;
+        }
+        this._names = generated ? null : names;
+        this._facts = this._eulerTimes = null;
         this._syncNextNodeId();
+        if (source) this._writeText();
+        if (!this.nodes.size) return;
+        if (shape === this._shapeKey() && radius === this.nodeRadius) this._fitRenderedBounds();
+        else this._layoutNodes(top);
+    }
 
-        // Run force-directed layout. Larger graphs need a larger drawing area
-        // so the spring layout does not compress every node against the frame.
-        const layoutSize = GraphLayout.layout(this.nodes, this.edges, {
-            width: this._layoutBaseWidth - 40,
-            height: this._layoutBaseHeight - 40,
-            aspectRatio: this._layoutBaseWidth / this._layoutBaseHeight,
-            nodeRadius: this.nodeRadius,
-            iterations: 80,
-            directed: this.directed
+    get facts() {
+        return this._facts ||= describeStructure([...this.nodes.keys()], this.edges, this.directed, this.rootId);
+    }
+
+    /** True when the nodes hang from a root. */
+    get isRooted() {
+        if (!this.nodes.size || this.layout === 'general') return false;
+        if (this.layout === 'tree') return true;
+        const { facts } = this;
+        return facts.autoRooted ??= (this.directed ? facts.isTree : facts.isForest) && !this._isTooWideForTree();
+    }
+
+    /** A star with hundreds of leaves reads better as a graph than as one endless row. */
+    _isTooWideForTree() {
+        if (this.nodes.size <= MAX_AUTO_ROW) return false;
+        const { neighbors, roots } = this._rootedNeighbors();
+        const { ys } = computeRootedLayout(neighbors, roots.slice(0, 1), { spacing: 1, levelGap: 1, clearance: 0, aspectRatio: Infinity });
+        const rows = new Map();
+        for (const y of ys) rows.set(Math.round(y), (rows.get(Math.round(y)) || 0) + 1);
+        return Math.max(...rows.values()) > Math.max(MAX_AUTO_ROW, rows.size * 20);
+    }
+
+    /**
+     * What the source text calls each node: its label. A label that another node already has cannot be
+     * written there, so such a node goes by its id and the label stays on the node only.
+     */
+    get names() {
+        if (this._names) return this._names;
+        const names = new Map(), rest = [];
+        for (const { id, label } of this.nodes.values()) if (String(label ?? id) === id) names.set(id, id);
+        for (const { id, label } of this.nodes.values()) {
+            const name = String(label ?? id);
+            if (name === id) continue;
+            if (name.trim() && name.length <= 64 && !name.includes('\n') && !names.has(name)) names.set(name, id);
+            else rest.push(id);
+        }
+        for (const id of rest) {
+            let name = id;
+            while (names.has(name)) name += "'";
+            names.set(name, id);
+        }
+        return this._names = names;
+    }
+
+    nameOf(id) {
+        for (const [name, nodeId] of this.names) if (nodeId === id) return name;
+        return id;
+    }
+
+    /** The drawing in the names of the text: { nodes, edges }. */
+    _namedStructure() {
+        const nameOf = new Map([...this.names].map(([name, id]) => [id, name]));
+        return {
+            nodes: [...this.nodes.keys()].map(id => nameOf.get(id)),
+            edges: this.edges.map(({ u, v, w }) => ({ u: nameOf.get(u), v: nameOf.get(v), w }))
+        };
+    }
+
+    /** Does `text`, read as `format`, give exactly this drawing? */
+    matchesText(text = this.inputText, format = this.inputFormat) {
+        const found = parseStructure(text, { format, directed: this.directed, zeroBased: this.zeroBased });
+        if (!found?.nodes) return !this.nodes.size && !found;
+        const { nodes, edges } = this._namedStructure();
+        return found.nodes.length === nodes.length && nodes.every(name => found.nodes.includes(name)) &&
+            found.edges.length === edges.length && found.edges.every((edge, index) => edge.u === edges[index].u &&
+                edge.v === edges[index].v && String(edge.w ?? '') === String(edges[index].w ?? ''));
+    }
+
+    _shapeKey() {
+        if (!this.nodes.size) return '';
+        const rooted = this.isRooted;
+        return JSON.stringify([rooted, rooted && this.facts.root, rooted && this.eulerTour, this.directed,
+            [...this.nodes.keys()].sort(), this.edges.map(edge => [edge.u, edge.v])]);
+    }
+
+    /** Lay the nodes out again, dropping positions set by hand. */
+    relayout() {
+        const top = this._topNode();
+        this._facts = null;
+        if (this.nodes.size) this._layoutNodes(top);
+    }
+
+    _topNode() {
+        return this.isRooted ? this.nodes.get(this.facts.root) : null;
+    }
+
+    setLayout({ layout = this.layout, rootId = this.rootId, eulerTour = this.eulerTour } = {}) {
+        const top = this._topNode();
+        Object.assign(this, { layout, rootId, eulerTour });
+        this._facts = null;
+        if (this.nodes.size) this._layoutNodes(top);
+    }
+
+    /** `top` is the root of the drawing being replaced: the new root goes there, so the tree stays put. */
+    _layoutNodes(top) {
+        const rooted = this.isRooted;
+        const anchored = Boolean(rooted && top && (top.x || top.y));
+        const anchor = anchored ? this._nodeToWorld(top)
+            : { x: this.x + this.width / 2, y: this.y + this.height / 2 };
+        this._eulerTimes = null;
+        if (rooted) this._layoutRooted();
+        else {
+            for (const node of this.nodes.values()) node.x = node.y = 0;
+            const size = GraphLayout.layout(this.nodes, this.edges, {
+                width: 1, height: 1, aspectRatio: this._layoutBaseWidth / this._layoutBaseHeight,
+                nodeRadius: this.nodeRadius, iterations: 80, directed: this.directed,
+                freeTrees: this.layout === 'general'
+            });
+            this.width = size.width + 40;
+            this.height = size.height + 40;
+        }
+        this._refitFrame();
+        const now = anchored ? this._nodeToWorld(this.nodes.get(this.facts.root))
+            : { x: this.x + this.width / 2, y: this.y + this.height / 2 };
+        this.x += anchor.x - now.x;
+        this.y += anchor.y - now.y;
+    }
+
+    _rootedNeighbors() {
+        const ids = [...this.nodes.keys()];
+        const indexOf = new Map(ids.map((id, index) => [id, index]));
+        const neighbors = ids.map(() => new Set());
+        const incoming = new Uint32Array(ids.length);
+        for (const { u, v } of this.edges) {
+            const a = indexOf.get(u), b = indexOf.get(v);
+            if (a === b || a === undefined || b === undefined) continue;
+            neighbors[a].add(b);
+            neighbors[b].add(a);
+            incoming[b]++;
+        }
+        // The only child of the last inner node of a heap is a left child: keep the right place free.
+        if (this.source?.kind === 'heap' && ids.length % 2 === 0) {
+            neighbors[ids.length / 2 - 1].add(ids.length);
+            neighbors.push(new Set([ids.length / 2 - 1]));
+        }
+        const root = indexOf.get(this.facts.root);
+        const sources = this.directed ? ids.map((_, index) => index).filter(index => !incoming[index]) : [];
+        return { ids, neighbors: neighbors.map(list => [...list].sort((a, b) => a - b)), roots: [root, ...sources] };
+    }
+
+    _layoutRooted() {
+        const r = this.nodeRadius;
+        const { ids, neighbors, roots } = this._rootedNeighbors();
+        const widest = this.edges.reduce((length, { w }) => Math.max(length, w == null ? 0 : Math.min(48, String(w).length)), 0);
+        const { xs, ys } = computeRootedLayout(neighbors, roots, {
+            // Sibling weights sit half as far apart as the siblings themselves.
+            spacing: Math.max(r * 2 + (this.eulerTour ? 44 : 14), widest ? 2 * (widest * 6.7 + 10) : 0),
+            levelGap: r * 2 + (widest ? 42 : 34), clearance: r + 15
         });
-        this.width = layoutSize.width + 40;
-        this.height = layoutSize.height + 40;
-        this._fitRenderedBounds();
+        ids.forEach((id, index) => { const node = this.nodes.get(id); node.x = xs[index]; node.y = ys[index]; });
+        this.width = this.height = 0;
+    }
 
-        // Offset node positions so they are relative to element origin
-        // (layout gives positions in 0..width-40 range)
-        return null;
+    /** Euler-tour entry/exit times (both count up), following the drawn left-to-right order. */
+    get eulerTimes() {
+        if (this._eulerTimes) return this._eulerTimes;
+        const { ids, neighbors, roots } = this._rootedNeighbors();
+        const { childrenOf, rootOrder } = computeRootedLayout(neighbors, roots, { spacing: 1, levelGap: 1, clearance: 0 });
+        const times = new Map();
+        let clock = 0;
+        for (const root of rootOrder) {
+            const stack = [[root, 0]];
+            while (stack.length) {
+                const frame = stack.at(-1), [node] = frame;
+                if (frame[1] === 0) times.set(ids[node], [++clock, 0]);
+                const child = childrenOf[node][frame[1]++];
+                if (child !== undefined) stack.push([child, 0]);
+                else { times.get(ids[node])[1] = ++clock; stack.pop(); }
+            }
+        }
+        return this._eulerTimes = times;
+    }
+
+    _nodeToWorld(node) {
+        return this.toWorldPoint(this.x + 20 + node.x, this.y + 20 + node.y);
+    }
+
+    /** Wrap the frame tightly around the drawing without moving anything on the board. */
+    _refitFrame() {
+        const [first] = this.nodes.values();
+        const bounds = first && GraphRenderer.getContentBounds(this.nodes, this.edges, {
+            nodeRadius: this.nodeRadius, directed: this.directed
+        });
+        if (!bounds) return;
+        const before = this._nodeToWorld(first);
+        const dx = 4 - bounds.minX, dy = 4 - bounds.minY;
+        for (const node of this.nodes.values()) { node.x += dx; node.y += dy; }
+        this.width = bounds.maxX + dx + 44 + 1e-6 + (this.isRooted && this.eulerTour ? 24 : 0);
+        this.height = bounds.maxY + dy + 44 + 1e-6;
+        this._layoutBaseWidth = this.width;
+        this._layoutBaseHeight = this.height;
+        const after = this._nodeToWorld(first);
+        this.x += before.x - after.x;
+        this.y += before.y - after.y;
+    }
+
+    /** Put a node's centre at a world position (dragging). */
+    moveNodeTo(id, wx, wy) {
+        const node = this.nodes.get(id);
+        if (!node) return;
+        const point = this.toLocalPoint(wx, wy);
+        node.x = point.x - this.x - 20;
+        node.y = point.y - this.y - 20;
+        this._refitFrame();
+    }
+
+    /**
+     * Rewrite the source text after an edit made on the canvas, so the editor shows the same thing.
+     * A generated drawing changed by hand is an ordinary graph from then on.
+     */
+    syncText() {
+        this.source = null;
+        this._writeText();
+    }
+
+    _writeText() {
+        this._facts = this._eulerTimes = this._names = null;
+        const header = /^\s*\d+\s*(?:\n|$)/.test(this.inputText) ? 1 : 2;
+        const { nodes, edges } = this._namedStructure();
+        this.inputText = nodes.length ? structureToText(nodes, edges, { header, directed: this.directed }) : '';
+        // Rarely the first edge looks like a header; then the format is said outright.
+        this.inputFormat = this.matchesText(this.inputText, 'auto') ? 'auto' : 'edges';
     }
 
     _fitRenderedBounds() {
@@ -100,6 +348,8 @@ export class GraphElement extends Element {
         this._nextNodeId = nextId >= Number.MAX_SAFE_INTEGER ? 1 : nextId + 1;
         const id = String(nextId);
         this.nodes.set(id, { id, x: relX, y: relY, label: id });
+        this.source = null;
+        this._facts = this._eulerTimes = this._names = null;
         return id;
     }
 
@@ -116,21 +366,6 @@ export class GraphElement extends Element {
             ? this._nextNodeId
             : 1;
         this._nextNodeId = Math.max(savedNextId, nextFromNodes);
-    }
-
-    /**
-     * Add an edge between two node IDs.
-     */
-    addEdge(uId, vId, w = null) {
-        this.edges.push({ u: uId, v: vId, w, directed: this.directed });
-    }
-
-    /**
-     * Remove a node and its connected edges.
-     */
-    removeNode(nodeId) {
-        this.nodes.delete(nodeId);
-        this.edges = this.edges.filter(e => e.u !== nodeId && e.v !== nodeId);
     }
 
     draw(ctx, camera) {
@@ -154,7 +389,7 @@ export class GraphElement extends Element {
             ctx.font = '13px sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText(i18n.t('雙擊編輯圖資料'), this.x + this.width / 2, this.y + this.height / 2);
+            if (!this.isEditing) ctx.fillText(i18n.t('雙擊編輯圖資料'), this.x + this.width / 2, this.y + this.height / 2);
             ctx.restore();
             return;
         }
@@ -166,8 +401,22 @@ export class GraphElement extends Element {
             offsetY: this.y + 20,
             opacity: this.opacity,
             directed: this.directed,
-            strokeWidth: this.strokeWidth
+            strokeWidth: this.strokeWidth,
+            overlay: this.overlay,
+            labelFontSize: this.source ? rowFontSize(this.nodes.values(), this.nodeRadius) : null
         });
+        if (this.eulerTour && this.isRooted) {
+            ctx.globalAlpha = this.opacity;
+            ctx.fillStyle = this.getEffectiveColor(this.color);
+            ctx.font = `${this.nodeRadius * 0.55}px Consolas, monospace`;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            for (const [id, [enter, leave]] of this.eulerTimes) {
+                const node = this.nodes.get(id), x = this.x + 20 + node.x + this.nodeRadius + 4;
+                ctx.fillText(String(enter), x, this.y + 20 + node.y - this.nodeRadius * 0.35);
+                ctx.fillText(String(leave), x, this.y + 20 + node.y + this.nodeRadius * 0.35);
+            }
+        }
         ctx.restore();
     }
 
@@ -383,21 +632,25 @@ export class GraphElement extends Element {
 
     serialize() {
         const nodesArr = [];
-        for (const [id, node] of this.nodes) {
+        for (const node of this.nodes.values()) {
             nodesArr.push({ ...node });
         }
         return {
             ...super.serialize(),
             directed: this.directed,
             zeroBased: this.zeroBased,
-            graphMode: this.graphMode,
+            inputFormat: this.inputFormat,
+            layout: this.layout,
+            rootId: this.rootId,
+            eulerTour: this.eulerTour,
             graphNodes: nodesArr,
             edges: this.edges,
             nodeRadius: this.nodeRadius,
             _layoutBaseWidth: this._layoutBaseWidth,
             _layoutBaseHeight: this._layoutBaseHeight,
             inputText: this.inputText,
-            _nextNodeId: this._nextNodeId
+            _nextNodeId: this._nextNodeId,
+            ...(this.source && { source: this.source })
         };
     }
 
@@ -409,10 +662,16 @@ export class GraphElement extends Element {
         this._resizeInProgress = false;
         this.directed = data.directed || false;
         this.zeroBased = data.zeroBased || false;
-        this.graphMode = data.graphMode || 'edge-list';
+        // Boards saved before `layout` existed keep the drawing they were saved with.
+        this.layout = GRAPH_LAYOUTS.includes(data.layout) ? data.layout : 'general';
+        this.inputFormat = STRUCTURE_FORMATS.includes(data.inputFormat) ? data.inputFormat
+            : data.graphMode === 'adj-list' ? 'adjacency' : 'auto';
+        this.rootId = typeof data.rootId === 'string' ? data.rootId : null;
+        this.eulerTour = data.eulerTour === true;
+        this._facts = this._eulerTimes = this._names = null;
         this.nodeRadius = Number.isFinite(data.nodeRadius)
             ? Math.max(1, Math.min(200, data.nodeRadius))
-            : 20;
+            : NODE_RADIUS;
         const savedBaseWidth = Number(data._layoutBaseWidth);
         const savedBaseHeight = Number(data._layoutBaseHeight);
         this._layoutBaseWidth = Number.isFinite(savedBaseWidth) && savedBaseWidth >= 40 && savedBaseWidth <= 1e7
@@ -422,6 +681,7 @@ export class GraphElement extends Element {
             ? savedBaseHeight
             : this.height;
         this.inputText = data.inputText || '';
+        this.source = readStructureSource(data.source);
         this._nextNodeId = Number.isSafeInteger(data._nextNodeId) && data._nextNodeId >= 1
             ? data._nextNodeId
             : 1;
@@ -450,7 +710,8 @@ export class GraphElement extends Element {
         // node that merely sits near an edge is a valid (often user-made)
         // placement: re-repairing it on every load made large saved graphs
         // drift each time the board was opened.
-        const hasOverlaps = GraphLayout.hasOverlaps(nodeList, this.nodeRadius * 2 + 8);
+        // Nodes dragged close together by hand are left alone; only (nearly) stacked ones are repaired.
+        const hasOverlaps = GraphLayout.hasOverlaps(nodeList, this.nodeRadius);
         // Half-pixel slack: layouts place edge nodes exactly on the margin and
         // float rounding must not count that as "outside".
         const slack = 0.5;
@@ -479,7 +740,6 @@ export class GraphElement extends Element {
     }
 
     static fromData(data) {
-        const el = new GraphElement(data.x, data.y);
-        return el;
+        return new GraphElement(data.x, data.y);
     }
 }

@@ -1,19 +1,75 @@
 /**
- * MarkdownElement — renders Markdown text onto the canvas.
+ * MarkdownElement — a Markdown note on the canvas.
  *
- * Libraries (all from GitHub CDN):
- *   • marked.js   (⭐33k) — Markdown → HTML
- *   • highlight.js (⭐24k) — code syntax highlighting
- *   • KaTeX        (⭐18k) — LaTeX math rendering
- *   • html2canvas  (⭐30k) — DOM → Canvas screenshot (solves SVG foreignObject limits)
+ * Markdown → HTML (marked 12, highlight.js, KaTeX; raw HTML is escaped) → MarkdownLayout, which lets the
+ * browser lay the HTML out once and then paints it as real canvas text. No bitmap is involved.
  *
- * Pipeline: Markdown → HTML (with hljs + KaTeX) → hidden DOM div → html2canvas → Canvas image
+ * Size: the user controls the width; text reflows and the height always follows the content.
+ *   renderWidth  column width in layout pixels (at `fontSize`)
+ *   width / renderWidth  scale of the note (boards saved by older versions are usually below 1)
  */
 import { Element } from '../core/Element.js';
 import { i18n } from '../ui/I18n.js';
+import { layoutMarkdown, paintMarkdown, canLayoutMarkdown, getFontEpoch } from './MarkdownLayout.js';
 
-const MAX_RENDER_DIMENSION = 16_384;
-const MAX_RENDER_PIXELS = 16_000_000;
+const MAX_LAYOUT_HEIGHT = 120_000;
+const MIN_RENDER_WIDTH = 80;
+const MAX_RENDER_WIDTH = 10_000;
+/** Above this, a drag-resize reflows once at the end instead of on every pointer move. */
+const LIVE_REFLOW_BUDGET_MS = 40;
+const MAX_CACHE_ENTRIES = 300;
+const MAX_IMAGES = 64;
+const SPECIAL_IMAGE_SCHEME = /^(?:mailto|tel):/i;
+
+/** Languages offered by the editor; also the candidates for auto-detection of untagged code. */
+export const CODE_LANGUAGES = [
+    ['cpp', 'C++'], ['c', 'C'], ['python', 'Python'], ['java', 'Java'], ['javascript', 'JavaScript'],
+    ['go', 'Go'], ['rust', 'Rust'], ['kotlin', 'Kotlin'], ['bash', 'Shell'], ['text', 'Text']
+];
+const LANGUAGE_NAMES = new Map(CODE_LANGUAGES);
+const LANGUAGE_ALIASES = {
+    'c++': 'cpp', js: 'javascript', ts: 'typescript', py: 'python', rb: 'ruby', cs: 'csharp', 'c#': 'csharp',
+    sh: 'bash', shell: 'bash', yml: 'yaml', md: 'markdown', kt: 'kotlin', rs: 'rust', hs: 'haskell', txt: 'text'
+};
+export const normalizeCodeLanguage = name => {
+    const key = String(name ?? '').trim().toLowerCase();
+    return LANGUAGE_ALIASES[key] || key;
+};
+
+/** Small first-in-first-out cache: retyping one line must not re-highlight or re-typeset the rest. */
+function cached(cache, key, create) {
+    if (cache.has(key)) return cache.get(key);
+    const value = create();
+    if (cache.size >= MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
+    cache.set(key, value);
+    return value;
+}
+const formulaCache = new Map();
+const highlightCache = new Map();
+
+/**
+ * External images are fetched with anonymous CORS only, so they can never taint the canvas;
+ * one that is refused or still loading is shown as its alt text.
+ */
+const images = new Map();
+function resolveImage(url) {
+    if (!url || SPECIAL_IMAGE_SCHEME.test(url) || typeof Image === 'undefined') return null;
+    let entry = images.get(url);
+    if (!entry) {
+        entry = { image: new Image(), ready: false };
+        if (images.size >= MAX_IMAGES) images.delete(images.keys().next().value);
+        images.set(url, entry);
+        entry.image.crossOrigin = 'anonymous';
+        entry.image.onload = () => {
+            entry.ready = entry.image.naturalWidth > 0 && entry.image.naturalHeight > 0;
+            imageEpoch++;
+            window.appInstance?.renderer.markDirty();
+        };
+        entry.image.src = url;
+    }
+    return entry.ready ? entry.image : null;
+}
+let imageEpoch = 0;
 
 function exceedsRenderLineLimit(text, limit) {
     let lines = 1;
@@ -44,22 +100,31 @@ export class MarkdownElement extends Element {
     static MAX_RENDER_LINES = 2_000;
 
     constructor(x = 0, y = 0, markdownText = '') {
-        super('markdown', x, y, 320, 200);
+        super('markdown', x, y, 420, 48);
         this.markdownText = markdownText;
-        this.img = null;
         this.label = 'Markdown';
         this.fontSize = 15;
-        this._renderWidth = 600;   // internal content width in px
-        this._naturalW = 600;      // rendered image natural dimensions
-        this._naturalH = 200;
-        this._rendering = false;
-        this._renderRevision = 0;
+        this.renderWidth = 420;
+        this.autoHeight = true;          // Transform / HitTest: only the width can be dragged
+        this._layout = null;
+        this._layoutCost = 0;
+        this._renderLimitNotice = false;
+        this._resizeScale = 0;           // > 0 while a resize is in progress
+        this._trustHeight = false;       // the height came from a saved board
+        this._sharedDraft = null;        // see serialize()
         if (markdownText) this._render();
     }
 
     // ═════════════════════════════════════════════════════
-    // Static: Markdown → HTML rendering pipeline
+    // Static: Markdown → HTML
     // ═════════════════════════════════════════════════════
+
+    /** Why this source is not rendered, or ''. */
+    static sizeError(md) {
+        if (md.length > MarkdownElement.MAX_SOURCE_LENGTH) return 'Markdown 資料不得超過 1 MB。';
+        if (exceedsRenderLineLimit(md, MarkdownElement.MAX_RENDER_LINES)) return 'Markdown 最多顯示 2,000 行，請縮短內容。';
+        return '';
+    }
 
     /**
      * Full pipeline: Markdown → HTML with code highlighting, LaTeX, blockquote limit.
@@ -68,12 +133,8 @@ export class MarkdownElement extends Element {
      */
     static renderToHTML(md) {
         if (typeof md !== 'string' || !md.trim()) return '';
-        if (md.length > MarkdownElement.MAX_SOURCE_LENGTH) {
-            return '<p>Markdown 預覽資料不得超過 1 MB。</p>';
-        }
-        if (exceedsRenderLineLimit(md, MarkdownElement.MAX_RENDER_LINES)) {
-            return '<p>Markdown 預覽上限為 2,000 行；請縮短內容。</p>';
-        }
+        const sizeError = MarkdownElement.sizeError(md);
+        if (sizeError) return `<p>${sizeError}</p>`;
 
         // 1. Limit blockquote nesting to 5 levels
         md = MarkdownElement._limitBlockquoteDepth(md, 5);
@@ -115,15 +176,20 @@ export class MarkdownElement extends Element {
             html = `<pre style="white-space:pre-wrap">${escapeHTML(processed)}</pre>`;
         }
 
-        // 4. Highlight code blocks
+        // 4. Highlight code blocks. Formulas that ended up inside code or an attribute go back to their source.
+        const toSource = text => text.replace(/\uE000KATEX_(\d+)D?\uE001/g,
+            (match, index) => katexOutputs[Number(index)]?.source ?? match);
+        html = html.replace(/<(pre|code)>[\s\S]*?<\/\1>/g, toSource);
         html = MarkdownElement._highlightCodeBlocks(html);
 
-        // 5. Restore KaTeX placeholders
-        for (let i = 0; i < katexOutputs.length; i++) {
-            html = html.split(`\uE000KATEX_${i}\uE001`).join(katexOutputs[i]);
-        }
-
-        return html;
+        // 5. Insert the formulas; a display formula is a block, so line breaks around it go away
+        return html.replace(/(<br>\s*)?\uE000KATEX_(\d+)(D?)\uE001(\s*<br>)?|<[^>]*>/g,
+            (match, before, index, display, after) => {
+                if (index === undefined) return toSource(match);
+                const formula = katexOutputs[Number(index)];
+                if (!formula) return match;
+                return display ? formula.html : (before || '') + formula.html + (after || '');
+            });
     }
 
     /** Limit `>` blockquote nesting to maxDepth. */
@@ -141,410 +207,249 @@ export class MarkdownElement extends Element {
         }).join('\n');
     }
 
-    /** Extract and render LaTeX. Protects fenced/inline code from processing. */
+    /** Extract and render LaTeX. Protects fenced/inline code (also an unfinished fence) and "\\$". */
     static _processLatex(md) {
         const katexOutputs = [];
-        if (typeof katex === 'undefined') return { text: md, katexOutputs };
+        if (typeof katex === 'undefined' || !md.includes('$')) return { text: md, katexOutputs };
 
-        // Protect code blocks and inline code
-        const codeSlots = [];
-        let text = md.replace(/(```[\s\S]*?```|`[^`\n]+`)/g, (m) => {
-            codeSlots.push(m);
-            return `\uFFFCCD${codeSlots.length - 1}\uFFFC`;
-        });
+        const slots = [];
+        const protect = value => { slots.push(value); return `\uFFFCCD${slots.length - 1}\uFFFC`; };
+        let text = md
+            .replace(/^[ \t>*+-]*(```+(?=[^`\n]*$)|~~~+)[^\n]*(?:\n[\s\S]*?(?:\n[ \t>]*\1[`~]*[ \t]*$|(?![\s\S]))|(?![\s\S]))/gm, protect)
+            .replace(/(`+)(?!`)[^\n]*?[^`\n]\1(?!`)/g, protect)
+            .replace(/\\\$/g, protect);
 
-        const opts = (display) => ({ displayMode: display, throwOnError: false, output: 'html' });
+        const render = (tex, display) => {
+            const html = cached(formulaCache, (display ? 'D' : 'I') + tex, () => {
+                try {
+                    return katex.renderToString(tex, {
+                        displayMode: display, throwOnError: false, output: 'html', strict: 'ignore', maxSize: 100, errorColor: '#ee7b84'
+                    });
+                } catch { return null; }
+            });
+            if (html === null) return null;
+            katexOutputs.push({
+                html: display ? `<span class="md-katex-display">${html}</span>` : html,
+                source: escapeHTML(display ? `$$${tex}$$` : `$${tex}$`)
+            });
+            return `\uE000KATEX_${katexOutputs.length - 1}${display ? 'D' : ''}\uE001`;
+        };
+        // $$…$$, then $…$ (not next to a space, so "$5 and $6" stays text).
+        text = text
+            .replace(/\$\$([\s\S]+?)\$\$/g, (match, tex) => render(tex.trim(), true) ?? match)
+            .replace(/(^|[^$])\$(?!\$|\s)([^$\n]*[^$\s])\$(?!\$|\d)/g,     // no lookbehind: Safari before 16.4 rejects the whole file
+                (match, before, tex) => { const html = render(tex, false); return html == null ? match : before + html; });
 
-        // Display math $$…$$
-        text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, tex) => {
-            try {
-                const html = katex.renderToString(tex.trim(), opts(true));
-                katexOutputs.push(`<div class="md-katex-display">${html}</div>`);
-                return `\uE000KATEX_${katexOutputs.length - 1}\uE001`;
-            } catch (e) {
-                return `$$${tex}$$`;
-            }
-        });
-
-        // Inline math $…$ (not $$ and not in middle of words with digits)
-        text = text.replace(/(?<!\$)\$(?!\$|\s)([^\$\n]+?)(?<!\s)\$(?!\$)/g, (_, tex) => {
-            try {
-                const html = katex.renderToString(tex.trim(), opts(false));
-                katexOutputs.push(html);
-                return `\uE000KATEX_${katexOutputs.length - 1}\uE001`;
-            } catch (e) {
-                return `$${tex}$`;
-            }
-        });
-
-        // Restore code blocks
-        text = text.replace(/\uFFFCCD(\d+)\uFFFC/g, (_, i) => codeSlots[Number(i)]);
-
+        text = text.replace(/\uFFFCCD(\d+)\uFFFC/g, (match, index) => slots[Number(index)] ?? match);
         return { text, katexOutputs };
     }
 
-    /** Highlight fenced code blocks, using auto-detection when no language is tagged. */
+    /** Highlight fenced code; tagged blocks also get a language label. Tabs become spaces (canvas text has no tabs). */
     static _highlightCodeBlocks(html) {
-        if (typeof hljs === 'undefined') return html;
-
         return html.replace(
-            /<pre><code(?: class="language-([\w+\-#]+)")?>([\s\S]*?)<\/code><\/pre>/g,
-            (match, lang, code) => {
-                const decoded = code
-                    .replace(/&amp;/g, '&').replace(/&lt;/g, '<')
-                    .replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
-
-                const langMap = {
-                    'cpp': 'cpp', 'c++': 'cpp', 'js': 'javascript', 'ts': 'typescript',
-                    'py': 'python', 'rb': 'ruby', 'cs': 'csharp', 'c#': 'csharp',
-                    'sh': 'bash', 'shell': 'bash', 'yml': 'yaml', 'md': 'markdown',
-                    'kt': 'kotlin', 'rs': 'rust', 'go': 'go', 'hs': 'haskell',
-                };
-                const normalizedLang = lang?.toLowerCase();
-                const resolved = normalizedLang
-                    ? (langMap[normalizedLang] || normalizedLang)
-                    : null;
-
-                try {
-                    const result = resolved && hljs.getLanguage(resolved)
-                        ? hljs.highlight(decoded, { language: resolved })
-                        : hljs.highlightAuto(decoded);
-                    const detectedLanguage = resolved || result.language;
-                    if (!result.language && !resolved) return match;
-                    return `<pre><code class="hljs language-${detectedLanguage}">${result.value}</code></pre>`;
-                } catch (_) {
-                    return match;
-                }
+            /<pre><code(?: class="language-([^"]+)")?>([\s\S]*?)<\/code><\/pre>/g,
+            (match, tag, code) => {
+                const language = tag ? normalizeCodeLanguage(tag) : '';
+                const source = code.replace(/\n$/, '')
+                    .replace(/^[^\n]*\t[^\n]*/gm, line => {
+                        let column = 0, out = '';
+                        for (const char of line) {
+                            const step = char === '\t' ? 4 - column % 4 : 1;
+                            out += char === '\t' ? ' '.repeat(step) : char;
+                            column += step;
+                        }
+                        return out;
+                    });
+                const body = cached(highlightCache, `${language}\n${source}`, () => {
+                    if (typeof hljs === 'undefined' || language === 'text') return source;
+                    const plain = source.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+                        .replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+                    try {
+                        if (!language) return hljs.highlightAuto(plain, CODE_LANGUAGES.map(([id]) => id).filter(id => id !== 'text')).value;
+                        return hljs.getLanguage(language) ? hljs.highlight(plain, { language }).value : source;
+                    } catch { return source; }
+                });
+                const label = tag ? `<span class="md-code-language">${LANGUAGE_NAMES.get(language) || tag}</span>` : '';
+                return `<pre>${label}<code class="hljs${language ? ` language-${language}` : ''}">${body}</code></pre>`;
             }
         );
     }
 
     // ═════════════════════════════════════════════════════
-    // Instance: render to canvas image via html2canvas
+    // Layout and size
     // ═════════════════════════════════════════════════════
 
+    get scale() {
+        return this._resizeScale || (this.width > 0 && this.renderWidth > 0 ? this.width / this.renderWidth : 1);
+    }
+
+    /** Content, font size or column width changed: lay out again and adopt the new height. */
     _render() {
-        const revision = ++this._renderRevision;
-        this._rendering = true;
-        this._renderLimitNotice = false;
-
-        const md = this.markdownText;
-        if (!md || !md.trim()) {
-            this.img = null;
-            this._rendering = false;
-            return;
-        }
-        if (md.length > MarkdownElement.MAX_SOURCE_LENGTH) {
-            this._showRenderLimitNotice(i18n.t('Markdown preview data must be 1 MB or less.'));
-            return;
-        }
-        if (exceedsRenderLineLimit(md, MarkdownElement.MAX_RENDER_LINES)) {
-            this._showRenderLimitNotice(i18n.t('Markdown preview limit is 2,000 lines. Shorten the content.'));
-            return;
-        }
-
-        const html = MarkdownElement.renderToHTML(md);
-        const w = this._renderWidth;
-
-        // Create a hidden container styled identically to preview
-        const container = document.createElement('div');
-        container.className = 'md-render-container';
-        container.style.cssText = `
-            position: fixed; left: -9999px; top: 0;
-            width: ${w}px;
-            background: transparent;
-            padding: 0;
-            font-family: Inter, 'Zen Maru Gothic', -apple-system, sans-serif;
-            font-size: ${this.fontSize}px; line-height: 1.5;
-            color: ${this.color || '#e0e0e0'};
-            box-sizing: border-box;
-            overflow: visible;
-        `;
-        container.innerHTML = html;
-
-        // Apply inline styles that match our CSS
-        MarkdownElement._applyRenderStyles(container);
-
-        document.body.appendChild(container);
-
-        // Wait a frame for layout + KaTeX fonts to apply
-        requestAnimationFrame(() => {
-            if (revision !== this._renderRevision) {
-                if (container.parentNode) container.parentNode.removeChild(container);
-                return;
-            }
-            const actualH = container.scrollHeight;
-            const requiredScale = Math.min(
-                2,
-                MAX_RENDER_DIMENSION / w,
-                MAX_RENDER_DIMENSION / actualH,
-                Math.sqrt(MAX_RENDER_PIXELS / (w * actualH))
-            );
-            const minimumScale = typeof html2canvas !== 'undefined' ? 0.5 : 1;
-            if (!Number.isFinite(requiredScale) || requiredScale < minimumScale) {
-                if (container.parentNode) container.parentNode.removeChild(container);
-                this._showRenderLimitNotice();
-                return;
-            }
-
-            if (typeof html2canvas !== 'undefined') {
-                html2canvas(container, {
-                    backgroundColor: null,
-                    scale: requiredScale,
-                    useCORS: true,
-                    logging: false,
-                    width: w,
-                    height: actualH,
-                }).then(canvas => {
-                    if (container.parentNode) container.parentNode.removeChild(container);
-                    if (revision !== this._renderRevision) return;
-
-                    const oldScale = (this._naturalW > 0) ? (this.width / this._naturalW) : 1;
-                    
-                    this.img = canvas;
-                    this._naturalW = canvas.width / requiredScale;
-                    this._naturalH = canvas.height / requiredScale;
-                    
-                    this.width = this._naturalW * oldScale;
-                    this.height = this._naturalH * oldScale;
-                    this._rendering = false;
-                    if (window.appInstance) window.appInstance.renderer.markDirty();
-                }).catch(() => {
-                    if (container.parentNode) container.parentNode.removeChild(container);
-                    if (revision === this._renderRevision) {
-                        this._showRenderLimitNotice(i18n.t('Markdown 渲染失敗，請檢查內容後重試。'));
-                    }
-                });
-            } else {
-                // Fallback: SVG foreignObject (basic, may miss styles)
-                this._renderFallbackSVG(html, w, actualH, container, revision);
-            }
-        });
+        this._layout = null;
+        this._trustHeight = false;
+        this.ensureLayout();
+        globalThis.window?.appInstance?.renderer?.markDirty();
     }
 
-    _showRenderLimitNotice(message = i18n.t('Markdown is too large to render. Shorten it to show the canvas preview.')) {
-        this._renderLimitNotice = true;
-        const width = Math.min(Math.max(this._renderWidth || 600, 240), 1200);
-        const height = 48;
-        const scale = 2;
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.ceil(width * scale);
-        canvas.height = height * scale;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-            ctx.scale(scale, scale);
-            ctx.fillStyle = '#e0e0e0';
-            ctx.font = '14px sans-serif';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(message, 8, height / 2, width - 16);
+    /** Lay out when anything that affects the layout changed (cheap when nothing did). */
+    ensureLayout() {
+        if (!canLayoutMarkdown()) return null;
+        const hasText = Boolean(this.markdownText?.trim());
+        const current = this._layout;
+        const epoch = getFontEpoch() + imageEpoch;
+        if (current && current.text === this.markdownText && current.width === this.renderWidth &&
+            current.fontSize === this.fontSize && current.epoch === epoch) return current;
+        if (current && this._resizeScale && this._layoutCost > LIVE_REFLOW_BUDGET_MS) return current;
+        const started = performance.now();
+        const options = { width: this.renderWidth, fontSize: this.fontSize, maxHeight: MAX_LAYOUT_HEIGHT, resolveImage };
+        let layout = null, notice = '';
+        if (hasText) {
+            notice = i18n.t(MarkdownElement.sizeError(this.markdownText));
+            if (!notice) {
+                try {
+                    layout = layoutMarkdown(MarkdownElement.renderToHTML(this.markdownText), options);
+                    if (layout.tooLarge) notice = i18n.t('Markdown 內容過長，無法顯示，請縮短或拆成多個。');
+                } catch (error) {
+                    console.error('[Markdown] layout failed', error);
+                    notice = i18n.t('Markdown 無法顯示，請檢查內容。');
+                }
+            }
         }
-        const oldScale = this._naturalW > 0 ? this.width / this._naturalW : 1;
-        this.img = canvas;
-        this._naturalW = width;
-        this._naturalH = height;
-        this.width = width * oldScale;
-        this.height = height * oldScale;
-        this._rendering = false;
-        globalThis.window?.appInstance?.renderer.markDirty();
+        this._renderLimitNotice = Boolean(notice);
+        if (notice) layout = layoutMarkdown(`<p>${escapeHTML(notice)}</p>`, options);
+        layout ||= { ops: [], tasks: [], height: this.fontSize * 1.6 + 12 };
+        Object.assign(layout, { text: this.markdownText, width: this.renderWidth, fontSize: this.fontSize, epoch });
+        this._layout = layout;
+        this._layoutCost = performance.now() - started;
+        this._adoptHeight(layout.height * this.scale);
+        return layout;
     }
 
-    /** Apply inline styles for html2canvas rendering */
-    static _applyRenderStyles(container) {
-        container.querySelectorAll('h1').forEach(el => {
-            el.style.cssText = 'font-size:1.8em;font-weight:700;line-height:1.2;margin:0 0 0.35em;color:#8ecbff;';
-        });
-        container.querySelectorAll('h2').forEach(el => {
-            el.style.cssText = 'font-size:1.4em;font-weight:600;line-height:1.25;margin:0.55em 0 0.3em;color:#8bd5ca;';
-        });
-        container.querySelectorAll('h3').forEach(el => {
-            el.style.cssText = 'font-size:1.2em;font-weight:600;line-height:1.3;margin:0.45em 0 0.25em;color:#c3a6ff;';
-        });
-        container.querySelectorAll('h4,h5,h6').forEach(el => {
-            el.style.cssText = 'font-size:1em;font-weight:600;margin:0.4em 0 0.2em;color:#f0c987;';
-        });
-        container.querySelectorAll('p').forEach(el => {
-            el.style.cssText = 'margin:0 0 0.35em;';
-        });
-        container.querySelectorAll('ul,ol').forEach(el => {
-            el.style.cssText = 'margin:0.15em 0 0.35em;padding-left:1.35em;';
-        });
-        container.querySelectorAll('li').forEach(el => {
-            el.style.cssText = 'margin:0.08em 0;';
-        });
-        container.querySelectorAll('blockquote').forEach(el => {
-            el.style.cssText = 'margin:0.25em 0;padding:0 0 0 0.8em;border-left:2px solid #80cbc4;color:#aebbc7;';
-        });
-        container.querySelectorAll('a').forEach(el => {
-            el.style.cssText = 'color:#82aaff;text-decoration:underline;text-decoration-color:rgba(130,170,255,0.45);';
-        });
-        container.querySelectorAll('strong').forEach(el => {
-            el.style.cssText = 'color:#f0c987;font-weight:700;';
-        });
-        container.querySelectorAll('em').forEach(el => {
-            el.style.cssText = 'font-style:italic;color:#8bd5ca;';
-        });
-        container.querySelectorAll('pre').forEach(el => {
-            el.style.cssText = 'margin:0.35em 0;padding:0;overflow-x:auto;';
-        });
-        container.querySelectorAll('code').forEach(el => {
-            if (el.parentElement && el.parentElement.tagName === 'PRE') {
-                el.style.cssText = 'font-family:Fira Code,JetBrains Mono,Consolas,monospace;font-size:0.88em;line-height:1.55;color:#cdd6f4;background:transparent;padding:0;';
-            } else {
-                el.style.cssText = 'font-family:Fira Code,JetBrains Mono,Consolas,monospace;font-size:0.88em;background:transparent;padding:0;color:#f2a2c0;';
-            }
-        });
-        container.querySelectorAll('table').forEach(el => {
-            el.style.cssText = 'border-collapse:collapse;margin:0.35em 0;width:auto;';
-        });
-        container.querySelectorAll('th').forEach(el => {
-            el.style.cssText = 'border-bottom:1px solid rgba(140,160,180,0.5);padding:0.2em 0.65em 0.2em 0;text-align:left;color:#8ecbff;font-weight:600;';
-        });
-        container.querySelectorAll('td').forEach(el => {
-            el.style.cssText = 'border-bottom:1px solid rgba(140,160,180,0.22);padding:0.2em 0.65em 0.2em 0;text-align:left;';
-        });
-        container.querySelectorAll('hr').forEach(el => {
-            el.style.cssText = 'border:none;border-top:1px solid rgba(140,160,180,0.45);margin:0.65em 0;';
-        });
-        container.querySelectorAll('img').forEach(el => {
-            el.style.cssText = 'max-width:100%;height:auto;';
-        });
-        container.querySelectorAll('.md-katex-display').forEach(el => {
-            el.style.cssText = 'text-align:center;margin:0.45em 0;overflow-x:auto;';
-        });
-        // hljs token colors
-        const tokenStyles = {
-            'hljs-keyword': 'color:#c792ea;',
-            'hljs-string': 'color:#c3e88d;',
-            'hljs-number': 'color:#f78c6c;',
-            'hljs-comment': 'color:#676e95;font-style:italic;',
-            'hljs-title': 'color:#82aaff;',
-            'hljs-function': 'color:#82aaff;',
-            'hljs-built_in': 'color:#ffcb6b;',
-            'hljs-type': 'color:#ffcb6b;',
-            'hljs-attr': 'color:#f07178;',
-            'hljs-variable': 'color:#f07178;',
-            'hljs-meta': 'color:#89ddff;',
-            'hljs-operator': 'color:#89ddff;',
-            'hljs-punctuation': 'color:#89ddff;',
-        };
-        for (const [cls, style] of Object.entries(tokenStyles)) {
-            container.querySelectorAll(`.${cls}`).forEach(el => {
-                el.style.cssText += style;
-            });
-        }
+    _adoptHeight(height) {
+        const change = Math.abs(height - this.height);
+        // Another computer's fonts may differ by a pixel or two, and web fonts arrive late. Keeping the saved
+        // height then avoids meaningless edits on a shared board.
+        if (this._trustHeight && (document.fonts?.status === 'loading' || change <= Math.max(2, height * 0.03))) return;
+        if (change > 0.01) this._setHeight(height);
     }
 
-    /** Fallback SVG foreignObject rendering (when html2canvas is unavailable) */
-    _renderFallbackSVG(html, w, h, container, revision) {
-        if (container.parentNode) document.body.removeChild(container);
+    _setHeight(height) {
+        const corner = this.toWorldPoint(this.x, this.y);
+        this.height = height;
+        const moved = this.toWorldPoint(this.x, this.y);   // the top-left corner stays put, also when rotated
+        this.x += corner.x - moved.x;
+        this.y += corner.y - moved.y;
+        const app = globalThis.window?.appInstance;
+        if (app?.elements?.includes(this)) app._updateConnectedLines?.([this.id]);
+    }
 
-        const css = `* { margin:0; padding:0; box-sizing:border-box; }
-            .md-root { font-family:sans-serif; font-size:15px; line-height:1.5; color:#e0e0e0; }
-            pre { margin:0.35em 0; overflow-x:auto; }
-            code { font-family:monospace; font-size:0.88em; color:#f2a2c0; }
-            pre code { color:#cdd6f4; }
-            .hljs-keyword { color:#c792ea; }
-            .hljs-string { color:#c3e88d; }
-            .hljs-number { color:#f78c6c; }
-            .hljs-comment { color:#676e95; font-style:italic; }
-            .hljs-title, .hljs-function { color:#82aaff; }
-            .hljs-built_in, .hljs-type { color:#ffcb6b; }
-            .hljs-attr, .hljs-variable { color:#f07178; }
-            .hljs-meta, .hljs-operator, .hljs-punctuation { color:#89ddff; }
-            a { color:#82aaff; } strong { color:#f0c987; } em { color:#8bd5ca; }
-            p { margin:0 0 0.35em; } h1 { font-size:1.8em; margin:0 0 0.35em; color:#8ecbff; }`;
+    /** Undo / redo: the text was replaced and its height is known. */
+    restoreHeight(height) {
+        this._setHeight(height);
+        this._trustHeight = true;
+        globalThis.window?.appInstance?.renderer?.markDirty();
+    }
 
-        // foreignObject content must be well-formed XHTML; marked emits HTML
-        // (<br>, <hr>, <img> unclosed), so round-trip it through the HTML
-        // parser and XMLSerializer. If that is impossible, show an error
-        // placeholder instead of a blank element.
-        let xhtml;
-        try {
-            const doc = new DOMParser().parseFromString(
-                '<!DOCTYPE html><html><body>' + html + '</body></html>', 'text/html');
-            const serializer = new XMLSerializer();
-            xhtml = Array.from(doc.body.childNodes)
-                .map(node => serializer.serializeToString(node)).join('');
-        } catch {
-            if (revision === this._renderRevision) {
-                this._showRenderLimitNotice(i18n.t('Markdown 渲染失敗（無法產生預覽）。'));
-            }
-            return;
-        }
+    /** Reflow at a new width and return the resulting height (used while dragging a side or corner). */
+    reflow(width) {
+        const { scale } = this;
+        this.renderWidth = Math.min(MAX_RENDER_WIDTH, Math.max(MIN_RENDER_WIDTH, width / scale));
+        this.width = this.renderWidth * scale;
+        this._trustHeight = false;
+        this.ensureLayout();
+        return this.height;
+    }
 
-        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">
-            <foreignObject width="100%" height="100%">
-                <div xmlns="http://www.w3.org/1999/xhtml" class="md-root"><style>${css}</style>${xhtml}</div>
-            </foreignObject></svg>`;
+    get minWidth() {
+        return MIN_RENDER_WIDTH * this.scale;
+    }
 
-        const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const img = new Image();
-        img.onload = () => {
-            if (revision !== this._renderRevision) {
-                URL.revokeObjectURL(url);
-                return;
-            }
-            const oldScale = (this._naturalW > 0) ? (this.width / this._naturalW) : 1;
-            
-            this.img = img;
-            this._naturalW = w;
-            this._naturalH = h;
-            
-            this.width = w * oldScale;
-            this.height = h * oldScale;
-            URL.revokeObjectURL(url);
-            this._rendering = false;
-            if (window.appInstance) window.appInstance.renderer.markDirty();
-        };
-        img.onerror = () => {
-            URL.revokeObjectURL(url);
-            if (revision === this._renderRevision) {
-                this._showRenderLimitNotice(i18n.t('Markdown 渲染失敗（預覽圖載入錯誤）。'));
-            }
-        };
-        img.src = url;
+    onResizeStart() {
+        this._resizeScale = 0;
+        this._resizeScale = this.scale;
+    }
+
+    onResize(width) {
+        this.reflow(width);
+    }
+
+    onResizeEnd() {
+        const { scale } = this;
+        this._resizeScale = 0;
+        this.width = this.renderWidth * scale;
+        this.ensureLayout();
+    }
+
+    captureResizeState() {
+        return { renderWidth: this.renderWidth };
+    }
+
+    restoreResizeState(state) {
+        this._resizeScale = 0;
+        this.renderWidth = state.renderWidth;
+        this._trustHeight = true;
+        this.ensureLayout();
+    }
+
+    get taskCount() {
+        return this._layout?.tasks.length || 0;
+    }
+
+    /** Index of the task-list checkbox at a world point, or -1. */
+    hitTestTask(wx, wy) {
+        const tasks = this._layout?.tasks;
+        if (!tasks?.length) return -1;
+        const point = this.toLocalPoint(wx, wy);
+        const x = (point.x - this.x) / this.scale, y = (point.y - this.y) / this.scale;
+        const slack = this.fontSize * 0.25;
+        return tasks.findIndex(task => x >= task.x - slack && x <= task.x + task.size + slack &&
+            y >= task.y - slack && y <= task.y + task.size + slack);
     }
 
     // ═════════════════════════════════════════════════════
-    // Draw
+    // Draw / serialize
     // ═════════════════════════════════════════════════════
 
-    draw(ctx, camera) {
+    draw(ctx) {
+        const layout = this.ensureLayout();
+        if (!layout?.ops.length) return;
         this.applyStyle(ctx);
-        const { x, y, width: w, height: h, rotation } = this;
-
         ctx.save();
-        if (rotation) {
-            const cx = x + w / 2, cy = y + h / 2;
-            ctx.translate(cx, cy);
-            ctx.rotate(rotation);
-            ctx.translate(-cx, -cy);
+        if (this.rotation) {
+            const { x, y } = this.getRotationCenter();
+            ctx.translate(x, y);
+            ctx.rotate(this.rotation);
+            ctx.translate(-x, -y);
         }
-
-        if (this.img) {
-            // Draw at element size — since width/height match natural dims, no distortion
-            ctx.drawImage(this.img, x, y, w, h);
-        }
-
+        ctx.translate(this.x, this.y);
+        ctx.scale(this.scale, this.scale);
+        paintMarkdown(ctx, layout, this.getEffectiveColor(this.color));
         ctx.restore();
     }
 
+    /**
+     * While the note is being edited on a cloud board, `_sharedDraft` holds the text from before the edit,
+     * so the shared document gets the whole edit at once (one undo step) and not every keystroke.
+     */
     serialize() {
         return {
             ...super.serialize(),
             markdownText: this.markdownText,
-            renderWidth: this._renderWidth,
+            renderWidth: this.renderWidth,
             fontSize: this.fontSize,
+            ...this._sharedDraft
         };
     }
 
     deserialize(data) {
         super.deserialize(data);
         this.markdownText = data.markdownText || '';
-        this._renderWidth = data.renderWidth || 600;
+        this.renderWidth = data.renderWidth || 600;   // boards without the field used 600
         this.fontSize = data.fontSize || 15;
-        this._render();
+        this.autoHeight = true;
+        this._resizeScale = 0;
+        this._trustHeight = true;
+        globalThis.window?.appInstance?.renderer?.markDirty();   // laid out when it is drawn
         return this;
     }
 

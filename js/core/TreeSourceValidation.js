@@ -21,11 +21,12 @@ export function validateTreeElementSource(data) {
     else if (inputMode === 'parent') parsed = TreeParser.parseParentFormat(lines);
     else if (inputMode === 'edge') parsed = TreeParser.parseEdgeFormat(lines);
     else if (inputMode === 'values') {
-        const values = data.inputText.replace(/,/g, ' ').trim().split(/\s+/).filter(Boolean);
+        const values = TreeParser.splitValues(data.inputText);
         parsed = values.length > MAX_TREE_NODES
             ? { error: 'Tree input contains too many values.' }
             : TreeParser._buildByType(values, data.treeType || 'tree');
-    } else parsed = TreeParser.autoDetectAndParse(data.inputText, data.treeType || 'tree', zeroBased);
+    } else if (inputMode === 'level') parsed = TreeParser.buildLevelOrder(TreeParser.splitValues(data.inputText));
+    else parsed = TreeParser.autoDetectAndParse(data.inputText, data.treeType || 'tree', zeroBased);
     if (parsed?.error || !parsed?.root) throw new Error('Tree source cannot be restored.');
 
     const validPaths = new Set();

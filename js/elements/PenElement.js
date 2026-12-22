@@ -90,19 +90,22 @@ export class PenElement extends Element {
     // ── Rendering ─────────────────────────────────────────────────────────
     /**
      * Cheap O(n) fingerprint of the geometry. Moves, resizes, undo and remote edits all rewrite
-     * `points` in place, so the cached outline is keyed on the content rather than on a flag.
+     * `points` in place, so the cached outline is keyed on the content rather than on a flag. It is measured
+     * from the first point: a stroke that is only moved keeps its outline (dragging 3000 of them stays smooth).
      */
     _geometryKey() {
         let hash = 0;
-        const points = this.points;
+        const points = this.points, originX = points[0]?.x, originY = points[0]?.y;
         for (let i = 0; i < points.length; i++) {
             const point = points[i];
-            hash = (hash + point.x * (i + 1) * 0.7071 + point.y * (i + 3) * 1.3183 + (point.p ?? 0) * (i + 5)) % 1e12;
+            // Rounded, since moving changes the differences in their last bits.
+            const x = Math.round((point.x - originX) * 1e4), y = Math.round((point.y - originY) * 1e4);
+            hash = (hash + x * (i + 1) * 0.7071 + y * (i + 3) * 1.3183 + (point.p ?? 0) * (i + 5) * 1e4) % 1e12;
         }
         return `${points.length}|${this.strokeWidth}|${this._live ? 1 : 0}|${hash}`;
     }
 
-    /** Filled outline of the stroke as a Path2D (world space), or null without Path2D. */
+    /** Filled outline of the stroke as a Path2D measured from its first point, or null without Path2D. */
     getOutlinePath() {
         if (typeof Path2D === 'undefined' || this.points.length === 0) return null;
         const key = this._geometryKey();
@@ -113,13 +116,14 @@ export class PenElement extends Element {
             const dot = new Path2D();
             const first = this.points[0];
             const radius = (size / 2) * (this.hasPressure() ? 0.5 + (first.p ?? 0.5) : 1) * 1.15;
-            dot.arc(first.x, first.y, Math.max(0.6, radius), 0, Math.PI * 2);
+            dot.arc(0, 0, Math.max(0.6, radius), 0, Math.PI * 2);
             this._outline = dot;
             this._outlineKey = key;
             return dot;
         }
         const pressure = this.hasPressure();
-        const input = this.points.map(point => [point.x, point.y, point.p ?? 0.5]);
+        const { x: originX, y: originY } = this.points[0];
+        const input = this.points.map(point => [point.x - originX, point.y - originY, point.p ?? 0.5]);
         const outline = getStroke(input, {
             size,
             thinning: pressure ? 0.6 : 0,
@@ -162,6 +166,7 @@ export class PenElement extends Element {
         const color = this.getEffectiveColor(this.color);
         const path = this.getOutlinePath();
         if (path && typeof ctx.fill === 'function') {
+            ctx.translate(this.points[0].x, this.points[0].y);
             ctx.fillStyle = color;
             ctx.fill(path, 'nonzero');
         } else {
@@ -264,14 +269,19 @@ export class PenElement extends Element {
 
     // Lines/pens are connectors-sourced themselves — no connection ports
     getConnectionPorts() { return []; }
+    findNearestConnectionPort() { return null; }
 
     // ── Serialization ─────────────────────────────────────────────────────
     serialize() {
+        // Two decimals are far below one screen pixel at any zoom; full doubles would more than double
+        // the size of handwritten boards in local storage and on the network.
+        const points = this.points.map(point => point.p === undefined
+            ? { x: round(point.x, 100), y: round(point.y, 100) }
+            : { x: round(point.x, 100), y: round(point.y, 100), p: round(point.p, 1000) || 0.001 });
         return {
             ...super.serialize(),
-            points:      this.points.map(point => point.p === undefined
-                ? { x: point.x, y: point.y }
-                : { x: point.x, y: point.y, p: point.p }),
+            ...roundedBounds(points),
+            points,
             strokeWidth: this.strokeWidth,
         };
     }
@@ -294,6 +304,21 @@ export class PenElement extends Element {
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
+function round(value, scale) {
+    return Math.round(value * scale) / scale;
+}
+
+/** Bounds of the rounded points, so x/y/width/height always agree with what a reader recomputes. */
+function roundedBounds(points) {
+    if (!points.length) return {};
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const { x, y } of points) {
+        minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+        minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+    }
+    return { x: minX, y: minY, width: round(maxX - minX, 100), height: round(maxY - minY, 100) };
+}
+
 function _ptSegDistSquared(px, py, x1, y1, x2, y2) {
     const dx = x2 - x1, dy = y2 - y1;
     const lenSq = dx * dx + dy * dy;

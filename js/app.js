@@ -20,6 +20,7 @@ import { History } from './core/History.js';
 import { Serializer } from './core/Serializer.js?v=2';
 
 import { AutosaveStore } from './core/AutosaveStore.js';
+import { LocalBoardIndex } from './core/LocalBoardIndex.js';
 
 // ── Elements ────────────────────────────────────────────
 import { ShapeElement } from './elements/ShapeElement.js';
@@ -30,14 +31,15 @@ import { QueueElement } from './elements/QueueElement.js';
 
 import { createToolRegistry } from './tools/index.js';
 
-import { TreeElement } from './tree/TreeElement.js?v=2';
-import { GraphElement } from './graph/GraphElement.js';
 
 // ── UI ──────────────────────────────────────────────────
 import { Toolbar } from './ui/Toolbar.js';
 import { PropertyPanel } from './ui/PropertyPanel.js';
+import { ToolOptions } from './ui/ToolOptions.js';
+import { AlgorithmPlayer } from './ui/AlgorithmPlayer.js';
+import { CommandPalette } from './ui/CommandPalette.js';
 import { LayerPanel } from './ui/LayerPanel.js';
-import { TextInputDialog } from './ui/TextInputDialog.js';
+import { getOpenSidePanel } from './ui/SidePanel.js';
 import { initInterface } from './ui/Interface.js';
 import { BrushCursor } from './ui/BrushCursor.js';
 import { bindModal } from './ui/Modal.js';
@@ -45,6 +47,7 @@ import { CloudBoards } from './network/CloudBoards.js?v=2';
 import { i18n } from './ui/I18n.js';
 import { installImport } from './import/index.js';
 
+import { startsCellText } from './ui/Toolbar.js';
 import { CREATE_DRAG_THRESHOLD_PX, RUBBER_BAND_CLICK_THRESHOLD_PX, DRAG_START_THRESHOLD_PX, DEFAULT_ZOOM, PASTE_OFFSET, TOAST_DURATION_MS, TOAST_ERROR_MIN_DURATION_MS, DOUBLE_CLICK_CLEANUP_MS, NUDGE_MERGE_MS, ELEMENT_TYPE_MAP } from './app/constants.js';
 import { installAppModules } from './app/index.js';
 
@@ -69,7 +72,10 @@ export class App {
         this._markdownDialogCancel = null;
         this._markdownDialogConfirm = null;
         this._markdownDialogClose = null;
+        this._markdownSession = null;  // open Markdown editor (js/app/MarkdownEditor.js)
         this._pendingElementDialogElement = null;
+        this._elementEdit = null;      // the open data editor (js/app/DataEditor.js)
+        this._nodeDrag = null;         // graph node being dragged (js/app/StructureEditor.js)
         this.tools = createToolRegistry();   // pluggable tools: pen, eraser, plugins (js/tools/)
         this._snapPreview = null;      // connection-port snap while dragging a line endpoint
         this._creatingTool = null;     // tool of the shape currently being drag-created
@@ -107,15 +113,18 @@ export class App {
         // ── UI Components ───────────────────────────────
         this.toolbar = new Toolbar(this);
         this.propertyPanel = new PropertyPanel(this);
+        this.toolOptions = new ToolOptions(this);
+        this.algorithmPlayer = new AlgorithmPlayer(this);
+        this.commandPalette = new CommandPalette(this);
         this.layerPanel = new LayerPanel(this);
-        this.textInputDialog = new TextInputDialog(this);
-        initInterface();
+        initInterface(this);
         this._bindEmptyHint();
 
         // ── Bind Events ─────────────────────────────────
         // ── Settings ────────────────────────────────────
         this.settings = {
             showGrid: true,
+            snapGuides: true,
             gridSpacing: 40,
             defaultPenSize: 2,
             defaultPenSmoothing: 3,
@@ -152,6 +161,7 @@ export class App {
         }
         this._bindTopBar();
         this._bindContextMenu();
+        this._bindCopyAsInput();
         this._bindResize();
         this._bindSettings();
 
@@ -164,11 +174,16 @@ export class App {
         this._skipAutosave = false;
         this._autosaveFailed = false;
         this.autosaveStore = new AutosaveStore();
-        this.autosaveKey = 'cp_whiteboard_autosave_whiteboard';
+        this.localBoards = new LocalBoardIndex();
+        this.autosaveKey = this.localBoards.keyOf(this.localBoards.currentId);
         this._tryLoadAutosave();
+        this._updateHistoryButtons();
         this.cloudBoards = new CloudBoards(this);
+        this._bindLocalBoards();
+        this._initBackup();
         // Paste / drag & drop / "匯入" dialog / window.CPWhiteboard (js/import/).
-        installImport(this).catch(error => console.error('[import] setup failed', error));
+        Promise.resolve(this.restoring).then(() => installImport(this))
+            .catch(error => console.error('[import] setup failed', error));
 
         this._fetchGitHubVersion();
     }
@@ -305,7 +320,8 @@ export class App {
         $('zoom-display')?.addEventListener('click', () => this._zoomStep(0, DEFAULT_ZOOM, { animate: false }));
 
         $('btn-export-json')?.addEventListener('click', () => Serializer.exportJSON(this));
-        $('btn-export-png')?.addEventListener('click', () => Serializer.exportPNG(this));
+        this._bindImageExport();
+        this._bindArrange();
         $('btn-cloud-boards')?.addEventListener('click', () => this.cloudBoards?.openPanel());
         $('btn-import-json')?.addEventListener('click', () => $('json-file-input').click());
         $('btn-settings')?.addEventListener('click', () => {
@@ -329,6 +345,8 @@ export class App {
                 e.target.value = '';
                 return;
             }
+            // A backup of several boards adds them; it never replaces anything.
+            if (await this._restoreIfBackup(file)) { e.target.value = ''; return; }
             // Import replaces the whole board (and clears undo history).
             if (this.elements.length > 0 &&
                 !confirm('匯入 JSON 會取代目前白板的所有內容，且無法復原。要繼續嗎？')) {
@@ -373,6 +391,7 @@ export class App {
     /** Refresh panels / zoom label / canvas without scheduling a save. */
     _updatePanels() {
         this.propertyPanel.update();
+        this._updateMarkControls();
         this.layerPanel.update();
         this._updateEmptyHint();
         this._updateZoomDisplay();
@@ -382,13 +401,13 @@ export class App {
 
     // Empty-board welcome: shown while the board has no elements and Select is the active tool.
     _bindEmptyHint() {
+        document.getElementById('btn-example')?.addEventListener('click', () => this._addExample());
         document.querySelectorAll('#empty-hint [data-create]').forEach(button => {
             button.addEventListener('click', () => {
                 if (this.cloudBoards?.isReadOnly) return;
                 const { x, y } = this.camera.screenToWorld(this.canvas.clientWidth / 2, this.canvas.clientHeight / 2);
                 const type = button.dataset.create;
-                if (type === 'tree') this._createTree(x - 150, y - 100);
-                else if (type === 'graph') this._createGraph(x - 200, y - 175);
+                if (type === 'tree' || type === 'graph') this._createGraph(x, y);
                 else this._createDataStructure(type, x - 60, y - 60);
             });
         });
@@ -450,7 +469,13 @@ export class App {
         this.canvas.addEventListener('mousedown', e => {
             const overlay = document.getElementById('text-edit-overlay');
             if (this._textEditing && overlay && document.activeElement === overlay) e.preventDefault();
+            // Likewise keep typing in an open editor panel after panning or clicking the board.
+            if (getOpenSidePanel()?.root.contains(document.activeElement)) e.preventDefault();
         });
+        // Linux pastes the selection on a middle click; panning must not paste into an open editor.
+        for (const type of ['mouseup', 'auxclick']) {
+            this.canvas.addEventListener(type, e => { if (e.button === 1) e.preventDefault(); });
+        }
         this.canvas.addEventListener('pointerdown', e => this._onPointerDown(e));
         this.canvas.addEventListener('pointermove', e => this._onPointerMove(e));
         this.canvas.addEventListener('pointerup',   e => this._onPointerUp(e));
@@ -493,6 +518,13 @@ export class App {
         // ── Finish any text editing ────────────────
         this._finishTextEditing();
 
+        // ── An open editor panel: a click beside its element keeps the result and closes it ──
+        if (e.button === 0 && tool !== 'pan' && getOpenSidePanel() &&
+            HitTest.hitTestAll(this.elements, wx, wy, this.camera) !== this._pendingElementDialogElement) {
+            const justOpened = this._panelOpenedAt && Date.now() - this._panelOpenedAt < DOUBLE_CLICK_CLEANUP_MS;
+            if (justOpened || !getOpenSidePanel().confirm()) return;
+        }
+
         // ── Pan tool or middle button ──────────────
         if (tool === 'pan' || e.button === 1) {
             this._isPanning = true;
@@ -521,9 +553,15 @@ export class App {
                 }
                 return;
             }
-            // If hit an element, do nothing here and let contextmenu event handle it
+            // On an object the contextmenu event does the work. Let go of the pointer: WebKit may never send the
+            // pointerup, and with the capture still held the menu could not be clicked.
+            this._releaseCapture(e.pointerId);
+            this._activePointerId = null;
             return;
         }
+
+        // ── Marking nodes / edges of the selected graph ─
+        if (tool === 'select' && this._markAt(wx, wy)) return;
 
         // ── Pluggable tools (pen, eraser, plugins) ─
         if (e.button !== 2 && this.tools.pointerDown(this, e, { x: wx, y: wy }, tool)) return;
@@ -559,12 +597,8 @@ export class App {
             return;
         }
 
-        // ── Tree/Graph tool: open their native dialogs ──
-        if (tool === 'tree') {
-            this._createTree(wx, wy);
-            return;
-        }
-        if (tool === 'graph') {
+        // ── Graph / tree: the editor opens right away ──
+        if (tool === 'graph' || tool === 'tree') {
             this._createGraph(wx, wy);
             return;
         }
@@ -582,6 +616,11 @@ export class App {
         }
         if (this._pinch) return;
         if (this._activePointerId !== null && e.pointerId !== this._activePointerId) return;
+        if (this._tempRightClickTool && e.pointerType === 'mouse' && e.buttons === 0) {
+            this._endRightDrag(e);             // the release was swallowed (see _onPointerDown)
+            this._activePointerId = null;
+            return;
+        }
         const { sx, sy } = this._screenPos(e);
         const { x: wx, y: wy } = this._worldPos(e);
 
@@ -606,9 +645,20 @@ export class App {
             return;
         }
 
+        // ── Dragging a graph node ──────────────────
+        if (this._nodeDrag) {
+            const start = this._pointerDownScreen;
+            if (this._nodeDrag.started || Math.hypot(sx - start.sx, sy - start.sy) >= DRAG_START_THRESHOLD_PX) this._moveNodeDrag(wx, wy);
+            return;
+        }
+
         // ── Transform (drag / resize / rotate) ─────
         if (this._matrixCellSelection) {
             this._updateMatrixCellSelection(wx, wy);
+            return;
+        }
+        if (this.transform.mode === 'endpoint') {
+            this._dragLineEnd(wx, wy, e.shiftKey);
             return;
         }
         if (this.transform.mode) {
@@ -619,12 +669,9 @@ export class App {
                 if (start && Math.hypot(sx - start.sx, sy - start.sy) < DRAG_START_THRESHOLD_PX) return;
                 this._dragStarted = true;
             }
-            this.transform.update(wx, wy, e.shiftKey);
-            // Compute snap preview for endpoint drag
-            if (this.transform.mode === 'endpoint') {
-                this._snapPreview = this._findSnapPort(wx, wy, this.transform.targetElement);
-                this.renderer.markDirty();
-            }
+            this.transform.update(wx, wy, e.shiftKey,
+                this.settings.snapGuides && !e.altKey && !e.ctrlKey && !e.metaKey);
+            this._followTransform();
             // Panels refresh at most once per frame; the save happens on pointerup.
             this._scheduleUIRefresh();
             return;
@@ -646,6 +693,7 @@ export class App {
 
         // ── Cursor hint (hover) ────────────────────
         this._updateCursorHover(wx, wy);
+        this._hoverLineSnap(wx, wy);
     }
 
     // ────────── Pointer Up ──────────────────────────────
@@ -663,6 +711,24 @@ export class App {
         }
     }
 
+    /** Back from the temporary tool of a right-button drag on empty canvas. */
+    _endRightDrag(e) {
+        this._releaseCapture(e.pointerId);
+        this.toolbar.setTool(this._tempRightClickTool);
+        this._tempRightClickTool = null;
+        if (this._isPanning) {
+            this._isPanning = false;
+            this._lastPanScreen = null;
+            this.canvas.style.cursor = '';
+            this._autosave({ camera: true });
+        }
+        if (this.selectionManager.rubberBand) {
+            this._finishRubberBand(e);
+            this._refreshUI();
+            this.canvas.style.cursor = '';
+        }
+    }
+
     _finishPointerUp(e) {
         const { x: wx, y: wy } = this._worldPos(e);
         if (this._matrixCellSelection) {
@@ -674,19 +740,7 @@ export class App {
 
         // ── Revert temporary right-click tool toggle ──
         if (e.button === 2 && this._tempRightClickTool) {
-            this.toolbar.setTool(this._tempRightClickTool);
-            this._tempRightClickTool = null;
-            if (this._isPanning) {
-                this._isPanning = false;
-                this._lastPanScreen = null;
-                this.canvas.style.cursor = '';
-                this._autosave({ camera: true });
-            }
-            if (this.selectionManager.rubberBand) {
-                this._finishRubberBand(e);
-                this._refreshUI();
-                this.canvas.style.cursor = '';
-            }
+            this._endRightDrag(e);
             return;
         }
 
@@ -709,10 +763,19 @@ export class App {
             return;
         }
 
+        if (this._nodeDrag) {
+            this._finishNodeDrag();
+            return;
+        }
+
         // ── Finish transform ───────────────────────
         if (this.transform.mode) {
             const info = this.transform.finish();
-            if (info) {
+            if (info && this._elementEdit) {
+                // Moving the element being edited belongs to that edit, not to the history.
+                this._elementEdit.moved = true;
+                this._updateConnectedLines([this._elementEdit.element.id]);
+            } else if (info) {
                 if (info.mode === 'endpoint') {
                     const el = info.element;
                     const snap = this._snapPreview;
@@ -794,11 +857,16 @@ export class App {
                     const moves = info.elements.filter(m =>
                         m.fromX !== m.toX || m.fromY !== m.toY
                     );
+                    if (!this._dragStarted && !e.shiftKey && info.elements.length === 1) {
+                        this._toggleMarkdownTask(info.elements[0].el, wx, wy);
+                    }
+                    // A click (no drag) inside a multi-selection narrows it to the clicked object.
+                    if (!this._dragStarted && !e.shiftKey && !e.ctrlKey && !e.metaKey && info.elements.length > 1) {
+                        const clicked = HitTest.hitTestAll(this.elements, wx, wy, this.camera);
+                        if (clicked) this.selectionManager.select(clicked);
+                    }
                     if (moves.length) {
-                        const movedIds = moves.map(move => move.el.id);
-                        this.history.pushMove(moves, () => this._updateConnectedLines(movedIds));
-                        // Update any lines connected to moved elements
-                        this._updateConnectedLines(movedIds);
+                        this._pushMove(moves);
                     }
                 }
                 if (info.mode === 'resize') {
@@ -850,7 +918,7 @@ export class App {
             pointerId !== this._activePointerId) return;
         const hasActiveInteraction = this._isPanning || this.tools.active || this._isCreating ||
             this.transform.mode || this.selectionManager.rubberBand || this._edgePreview ||
-            this._tempRightClickTool || this._matrixCellSelection;
+            this._tempRightClickTool || this._matrixCellSelection || this._nodeDrag;
         if (!hasActiveInteraction) {
             const activePointerId = this._activePointerId;
             this._activePointerId = null;
@@ -884,7 +952,8 @@ export class App {
         this._createStart = null;
         this._creatingTool = null;
 
-        this.transform.cancel();
+        this._cancelTransform();
+        this._finishNodeDrag({ cancel: true });
         if (this.selectionManager.rubberBand) this.selectionManager.rubberBand = null;
         this._edgePreview = null;
         this._matrixCellSelection = null;
@@ -894,6 +963,12 @@ export class App {
         this._releaseCapture(activePointerId);
         this.layerManager._reindex();
         this._refreshUI();
+    }
+
+    /** Whether the pointer is in the middle of drawing or changing something (not panning or selecting). */
+    _gestureActive() {
+        return Boolean(this.tools?.active || this._isCreating || this._nodeDrag?.started || this._edgePreview ||
+            (this.transform.mode && (this.transform.mode !== 'drag' || this._dragStarted)));
     }
 
     /** Release pointer capture, remembering it was us so lostpointercapture is not a cancel. */
@@ -932,7 +1007,14 @@ export class App {
     }
 
     _onDoubleClick(e) {
-        if (this.cloudBoards?.isReadOnly) return;
+        if (this.cloudBoards?.isReadOnly) {
+            // Visitors cannot edit, but they can step through an algorithm for themselves.
+            const { x, y } = this._worldPos(e);
+            const graph = HitTest.hitTestAll(this.elements, x, y, this.camera);
+            if (['graph', 'matrix'].includes(graph?.type) && !this.algorithmPlayer.isOpen) this.algorithmPlayer.open(graph);
+            return;
+        }
+        if (getOpenSidePanel()) return;
         // Freehand tools: two quick taps are two dots (e.g. a colon), never "leave the tool".
         if (this.toolbar && this.tools.get(this.toolbar.currentTool)?.keepsToolOnDoubleClick) return;
         if (this.toolbar && this.toolbar.currentTool !== 'select') {
@@ -955,8 +1037,6 @@ export class App {
                 recent.delete(cmd);
             }
 
-            // Close dialogs if they were opened by the first click
-            if (this.textInputDialog) this.textInputDialog.close();
             this._finishTextEditing();
 
             this.renderer.markDirty();
@@ -1016,19 +1096,19 @@ export class App {
                     return;
                 }
             }
-            this._showTreeDialog(hit);
-            return;
-        }
-
-        // ── Graph → input dialog ───────────────────
-        if (hit.type === 'graph') {
             this._showGraphDialog(hit);
             return;
         }
 
-        // ── Markdown → edit dialog ─────────────────
+        // ── Graph → rename a node, set a weight, or open the editor ──
+        if (hit.type === 'graph') {
+            if (!this._editGraphAt(hit, wx, wy)) this._showGraphDialog(hit);
+            return;
+        }
+
+        // ── Markdown → side-panel editor ───────────
         if (hit.type === 'markdown') {
-            this._showMarkdownDialog(hit);
+            if (hit.hitTestTask(wx, wy) < 0) this._showMarkdownDialog(hit);
             return;
         }
     }
@@ -1039,8 +1119,8 @@ export class App {
     _handleSelectDown(wx, wy, e) {
         const sel = this.selectionManager;
 
-        // 1) Check handle hit on currently selected single element
-        if (sel.selectedElements.length === 1) {
+        // 1) Check handle hit on currently selected single element (hidden while it is being edited)
+        if (sel.selectedElements.length === 1 && !this._elementEdit) {
             const el = sel.selectedElements[0];
             const handle = HitTest.hitTestHandles(el, wx, wy, this.camera);
             if (handle) {
@@ -1069,7 +1149,9 @@ export class App {
             // A cell click should select its matrix and the cell in one step.
             // Otherwise the first click only selects/drags the matrix, which
             // makes Ctrl/Shift multi-cell selection appear broken.
-            if (hit.type === 'matrix' && !hit.locked && typeof hit.hitTestCell === 'function') {
+            // Pressing any member of a multi-selection moves all of it, so cells are out of reach then.
+            const inGroup = sel.isSelected(hit) && sel.selectedElements.length > 1;
+            if (hit.type === 'matrix' && !inGroup && !hit.locked && typeof hit.hitTestCell === 'function') {
                 const cell = hit.hitTestCell(wx, wy);
                 if (cell) {
                     if (!sel.isSelected(hit)) {
@@ -1113,7 +1195,7 @@ export class App {
             }
 
             // ── Cell / item selection for already-selected data structures ──
-            if (sel.isSelected(hit) && ['matrix', 'stack', 'queue'].includes(hit.type)) {
+            if (sel.isSelected(hit) && !inGroup && ['stack', 'queue'].includes(hit.type)) {
                 if ((hit.type === 'stack' || hit.type === 'queue') && typeof hit.hitTestItem === 'function') {
                     const idx = hit.hitTestItem(wx, wy);
                     if (idx >= 0) {
@@ -1130,7 +1212,8 @@ export class App {
                         }
                         hit._lastItemIdx = idx;
                         this.renderer.markDirty();
-                        return; // Don't start drag
+                        if (e.shiftKey || e.ctrlKey || e.metaKey) return;
+                        // A plain press goes on to start a drag: a click picks the item, dragging moves the whole.
                     }
                 }
             }
@@ -1154,7 +1237,9 @@ export class App {
                         };
                         return;
                     }
-                    // Single node drag (handled by transform as drag on the element)
+                    // The first press selects the graph; after that its nodes can be dragged.
+                    if (sel.isSelected(hit) && sel.selectedElements.length === 1 && !hit.locked && !e.shiftKey &&
+                        this._startNodeDrag(hit, wx, wy)) return;
                 }
             }
 
@@ -1211,11 +1296,12 @@ export class App {
         }
 
         const hit = HitTest.hitTestAll(this.elements, wx, wy, this.camera);
-        this.canvas.style.cursor = hit ? 'move' : 'default';
+        this.canvas.style.cursor = !hit ? 'default'
+            : hit.type === 'markdown' && hit.hitTestTask(wx, wy) >= 0 ? 'pointer' : 'move';
     }
 
     // ═════════════════════════════════════════════════════
-    // Shape Creation (rectangle / circle / line / arrow / matrix / stack / queue / tree / graph)
+    // Shape Creation (rectangle / circle / line / arrow / matrix / stack / queue)
     // ═════════════════════════════════════════════════════
     _startCreating(tool, wx, wy, screenX = null, screenY = null) {
         this._isCreating = true;
@@ -1235,10 +1321,6 @@ export class App {
             el = new StackElement(wx, wy);
         } else if (tool === 'queue') {
             el = new QueueElement(wx, wy);
-        } else if (tool === 'tree') {
-            el = new TreeElement(wx, wy);
-        } else if (tool === 'graph') {
-            el = new GraphElement(wx, wy);
         } else {
             el = new ShapeElement(tool, wx, wy, 0, 0);
         }
@@ -1247,6 +1329,7 @@ export class App {
         if (el.type !== 'text' && el.type !== 'markdown') {
             el.strokeWidth = this.settings.defaultStrokeWidth || 2;
         }
+        if (tool === 'line' || tool === 'arrow') this._startLine(el, wx, wy);
         this._creatingElement = el;
         this.elements.push(el);
         this.renderer.markDirty();
@@ -1261,9 +1344,7 @@ export class App {
         let rawH = wy - start.wy;
 
         if (tool === 'line' || tool === 'arrow') {
-            el.width = rawW;
-            el.height = rawH;
-            this.renderer.markDirty();
+            this._drawLineTo(el, wx, wy, shiftKey);
             return;
         }
 
@@ -1310,9 +1391,6 @@ export class App {
             el.height = h;
             el.cellWidth = Math.max(24, h - 16);
             el.width = w;
-        } else if (tool === 'tree' || tool === 'graph') {
-            el.width = w;
-            el.height = h;
         } else {
             // Shape (rectangle, circle, ellipse)
             el.width = w;
@@ -1341,8 +1419,8 @@ export class App {
         if (!isDrag) {
             // Point click: use default sizes
             if (tool === 'line' || tool === 'arrow') {
-                el.x = startWx; el.y = startWy;
                 el.width = 150; el.height = 0;
+                el.connections.p2 = null;
             } else if (tool === 'matrix') {
                 el.x = startWx; el.y = startWy;
                 el.rows = 3; el.cols = 3; el.cellSize = 42;
@@ -1353,12 +1431,6 @@ export class App {
             } else if (tool === 'queue') {
                 el.x = startWx; el.y = startWy;
                 el.width = 300; el.height = 60; el.cellWidth = 44;
-            } else if (tool === 'tree') {
-                el.x = startWx; el.y = startWy;
-                el.width = 300; el.height = 200;
-            } else if (tool === 'graph') {
-                el.x = startWx; el.y = startWy;
-                el.width = 400; el.height = 350;
             } else if (tool === 'circle') {
                 // A plain click must give a true circle, not the 120x80 default used by rectangles.
                 el.x = startWx; el.y = startWy;
@@ -1370,32 +1442,21 @@ export class App {
         }
 
         this.layerManager._reindex();
-        const opensDataStructureDialog = ['matrix', 'stack', 'queue', 'tree', 'graph'].includes(tool);
-        this._pushCreation(el, { discardable: opensDataStructureDialog });
-        // The new element is selected so it can be adjusted right away (handles, property panel),
-        // and the tool returns to Select. With the tool lock on (Q) the tool stays and nothing is
-        // selected, so handles never get in the way of the next shape.
-        if (opensDataStructureDialog || !this.toolbar.toolLocked) this.selectionManager.select(el);
-        else this.selectionManager.clear();
+        this._snapPreview = null;
         this._isCreating = false;
         this._creatingElement = null;
         this._createStart = null;
         this._creatingTool = null;
 
-        // For data structures: open dialog after creation
-        if (['matrix', 'stack', 'queue', 'tree', 'graph'].includes(tool)) {
-            // Force size to 0 so there is no empty collision box visible while typing for the first time
-            if (!el.inputText) {
-                if (tool === 'tree' || tool === 'graph') {
-                    el.buildFromText('', tool === 'graph' ? false : 'values');
-                } else {
-                    el.setFromText('');
-                }
-            }
-            if (tool === 'tree') this._showTreeDialog(el, true);
-            else if (tool === 'graph') this._showGraphDialog(el, true);
-            else this._showDataStructureDialog(el, true);
+        if (['matrix', 'stack', 'queue'].includes(tool)) {
+            this._showDataStructureDialog(el, true);     // recorded in the history when the editor is confirmed
         } else {
+            this._pushCreation(el);
+            // The new element is selected so it can be adjusted right away (handles, property panel),
+            // and the tool returns to Select. With the tool lock on (Q) the tool stays and nothing is
+            // selected, so handles never get in the way of the next shape.
+            if (this.toolbar.toolLocked) this.selectionManager.clear();
+            else this.selectionManager.select(el);
             this._lastClickCreation = !isDrag && !this.toolbar.toolLocked
                 ? { command: this.history.undoStack[this.history.undoStack.length - 1], time: Date.now() }
                 : null;
@@ -1422,14 +1483,6 @@ export class App {
         this._recentCreations = this._recentCreations.filter(item => item.command !== record.command);
         this._refreshUI();
         return true;
-    }
-
-    _discardPendingElementCreation(el) {
-        // Cancelling a new matrix/tree/graph dialog should not leave a creation tool armed.
-        this.toolbar?.finishCreation?.();
-        this._deleteElement(el);
-        this.history?.discardAdd?.(el);
-        this.renderer.markDirty();
     }
 
     _restoreElementSnapshot(el, snapshot, index) {
@@ -1471,27 +1524,9 @@ export class App {
         const graph = ep.graphElement;
         const tgtNode = graph.hitTestNode(wx, wy);
         if (tgtNode && tgtNode !== ep.sourceNode) {
-            const edge = {
-                u: ep.sourceNode.id,
-                v: tgtNode.id,
-                w: null,
-                directed: graph.directed
-            };
-            const edgeIndex = graph.edges.length;
-            graph.edges.splice(edgeIndex, 0, edge);
-            this.history.push({
-                description: 'Add Edge',
-                undo: () => {
-                    const currentIndex = graph.edges.indexOf(edge);
-                    if (currentIndex >= 0) graph.edges.splice(currentIndex, 1);
-                    this.renderer.markDirty();
-                },
-                redo: () => {
-                    if (!graph.edges.includes(edge)) {
-                        graph.edges.splice(Math.min(edgeIndex, graph.edges.length), 0, edge);
-                    }
-                    this.renderer.markDirty();
-                }
+            this._changeGraph(graph, 'Add edge', () => {
+                graph.edges.push({ u: ep.sourceNode.id, v: tgtNode.id, w: null, directed: graph.directed });
+                graph.syncText();
             });
         }
         this.renderer.markDirty();
@@ -1518,7 +1553,7 @@ export class App {
             }));
             session.time = now;
         } else {
-            this.history.pushMove(moves, () => this._updateConnectedLines(ids));
+            this._pushMove(moves);
             this._nudgeSession = { command: this.history.undoStack[this.history.undoStack.length - 1], moves, time: now };
         }
         this._updateConnectedLines(ids);
@@ -1537,10 +1572,15 @@ export class App {
                 e.target.tagName === 'SELECT' || e.target.isContentEditable) return;
             if ((e.key === 'Delete' || e.key === 'Backspace') &&
                 e.target.closest?.('button, [role="button"], a')) return;
-            if (this._pendingElementDialogElement) return;
+            const panel = getOpenSidePanel();
+            if (panel && e.key === 'Escape') { e.preventDefault(); panel.cancel(); return; }
+            if (panel && (e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); panel.confirm(); return; }
+            // While editing, only holding Space to pan keeps working on the board.
+            if ((panel || this._pendingElementDialogElement) && e.key !== ' ') return;
             if (this.cloudBoards?.isReadOnly && e.key !== 'Escape') return;
 
             const ctrl = e.ctrlKey || e.metaKey;
+            const key = e.key.toLowerCase();   // Caps Lock must not switch shortcuts off
 
             if (!ctrl && !e.altKey && e.shiftKey && (e.code === 'Digit1' || e.code === 'Digit2')) {
                 e.preventDefault();
@@ -1550,10 +1590,14 @@ export class App {
 
             const boardKey = e.target === this.canvas || e.target === document || e.target === document.body || e.target === document.documentElement;
             const matrix = boardKey ? this._selectedMatrixWithCells() : null;
+            if (boardKey && !this._gestureActive() && this._onSequenceKey(e)) return;
             if (matrix && !this._matrixCellSelection && !e.altKey && this._navigateMatrixCells(matrix, e)) return;
-            if (boardKey && !ctrl && !e.altKey && (e.key === 'Enter' || e.key === 'F2')) {
+            // Digits and symbols start typing in the selected cells, like a spreadsheet; letters stay tool
+            // shortcuts. The key itself lands in the editor, which opens with its old text selected.
+            const typesInCell = matrix && startsCellText(e.key);
+            if (boardKey && !ctrl && !e.altKey && (e.key === 'Enter' || e.key === 'F2' || typesInCell)) {
                 if (matrix) {
-                    e.preventDefault();
+                    if (!typesInCell) e.preventDefault();
                     this._cancelPointerInteraction();
                     if (matrix.selectedCells.size > 1) this._editSelectedMatrixCells(matrix);
                     else {
@@ -1562,6 +1606,13 @@ export class App {
                     }
                     return;
                 }
+            }
+
+            // An edit in the middle of a gesture would work on half-moved objects: undo gives the gesture up.
+            if (this._gestureActive() && (ctrl || e.key === 'Delete' || e.key === 'Backspace')) {
+                e.preventDefault();
+                if (ctrl && key === 'z') this._cancelPointerInteraction();
+                return;
             }
 
             // ── Delete ─────────────────────────────
@@ -1590,7 +1641,7 @@ export class App {
             }
 
             // ── Ctrl+Z  Undo ──────────────────────
-            if (ctrl && !e.shiftKey && e.key === 'z') {
+            if (ctrl && !e.shiftKey && key === 'z') {
                 e.preventDefault();
                 this.history.undo();
                 this._refreshUI();
@@ -1598,7 +1649,7 @@ export class App {
             }
 
             // ── Ctrl+Shift+Z  Redo ────────────────
-            if (ctrl && e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
+            if (ctrl && e.shiftKey && key === 'z') {
                 e.preventDefault();
                 this.history.redo();
                 this._refreshUI();
@@ -1606,7 +1657,7 @@ export class App {
             }
 
             // ── Ctrl+Y  Redo (alternative) ────────
-            if (ctrl && e.key === 'y') {
+            if (ctrl && key === 'y') {
                 e.preventDefault();
                 this.history.redo();
                 this._refreshUI();
@@ -1614,7 +1665,7 @@ export class App {
             }
 
             // ── Ctrl+A  Select All ────────────────
-            if (ctrl && e.key === 'a') {
+            if (ctrl && key === 'a') {
                 e.preventDefault();
                 this.selectionManager.selectAll();
                 this._refreshUI();
@@ -1693,6 +1744,8 @@ export class App {
 
             // ── Escape ──────────────────────────
             if (e.key === 'Escape') {
+                if (this._gestureActive()) this._cancelPointerInteraction();
+                this._hideContextMenu();
                 this._closeSettings();
                 this._clearAllCellSelections();
                 this.selectionManager.clear();
@@ -1707,7 +1760,7 @@ export class App {
                     this._createStart = null;
                     this._creatingTool = null;
                 }
-                this.transform.cancel();
+                this._cancelTransform();
                 if (this.toolbar) this.toolbar.setTool('select');
                 this._refreshUI();
                 return;
@@ -1724,76 +1777,13 @@ export class App {
             }
         });
 
-        document.addEventListener('keyup', e => {
-            if (e.key === ' ' && this._spaceHeld) {
-                this._spaceHeld = false;
-                this.toolbar.setTool(this._prevTool || 'select');
-            }
-        });
-    }
-
-    // ═════════════════════════════════════════════════════
-    // Connection Port Snap
-    // ═════════════════════════════════════════════════════
-
-    /**
-     * Find the nearest connection port within snap radius.
-     * excludeEl: the line being dragged (skip its own ports).
-     * Returns { x, y, elementId, portId } or null.
-     */
-    _findSnapPort(wx, wy, excludeEl) {
-        const SNAP_RADIUS = 24 / this.camera.zoom;
-        let best = null, bestDist = Infinity;
-        for (const el of this.elements) {
-            if (el === excludeEl || el.hidden) continue;
-            if (!el.findNearestConnectionPort) continue;
-            const port = el.findNearestConnectionPort(wx, wy, SNAP_RADIUS);
-            if (port && port.distance < bestDist) {
-                bestDist = port.distance;
-                best = { x: port.x, y: port.y, elementId: el.id, portId: port.id };
-            }
-        }
-        return best;
-    }
-
-    /**
-     * After a drag or resize, update all line/arrow endpoints that are
-     * connected to any element in movedIds.
-     */
-    _updateConnectedLines(movedIds) {
-        const idSet = new Set(movedIds);
-        const portCache = new Map();
-        let targets = null;
-        const getPort = connection => {
-            if (!portCache.has(connection.elementId)) {
-                targets ||= new Map(this.elements.map(element => [element.id, element]));
-                const target = targets.get(connection.elementId);
-                portCache.set(connection.elementId,
-                    new Map((target?.getConnectionPorts?.() || []).map(port => [port.id, port])));
-            }
-            return portCache.get(connection.elementId).get(connection.portId);
+        const releaseSpace = () => {
+            if (!this._spaceHeld) return;
+            this._spaceHeld = false;
+            this.toolbar.setTool(this._prevTool || 'select');
         };
-        for (const el of this.elements) {
-            if (el.shapeType !== 'line' && el.shapeType !== 'arrow') continue;
-            let updated = false;
-            for (const [index, endpoint] of ['p1', 'p2'].entries()) {
-                const connection = el.connections?.[endpoint];
-                if (!connection || !idSet.has(connection.elementId)) continue;
-                const port = getPort(connection);
-                if (!port) continue;
-                if (typeof el.setEndpointWorld === 'function') el.setEndpointWorld(index, port);
-                else if (index === 0) {
-                    const endX = el.x + el.width, endY = el.y + el.height;
-                    el.x = port.x; el.y = port.y;
-                    el.width = endX - port.x; el.height = endY - port.y;
-                } else {
-                    el.width = port.x - el.x; el.height = port.y - el.y;
-                }
-                updated = true;
-            }
-            if (updated) portCache.delete(el.id);
-        }
-        this.renderer.markDirty();
+        document.addEventListener('keyup', e => { if (e.key === ' ') releaseSpace(); });
+        window.addEventListener('blur', releaseSpace);   // the keyup goes to the other window
     }
 
     // ═════════════════════════════════════════════════════
@@ -1801,7 +1791,7 @@ export class App {
     // ═════════════════════════════════════════════════════
     _showContextMenu(e) {
         e.preventDefault();
-        if (this.cloudBoards?.isReadOnly) return;
+        if (this.cloudBoards?.isReadOnly || getOpenSidePanel()) return;
         const { x: wx, y: wy } = this._worldPos(e);
         const hit = HitTest.hitTestAll(this.elements, wx, wy, this.camera);
 
@@ -1833,12 +1823,15 @@ export class App {
         if (mPrefix) mPrefix.style.display = (hit.type === 'matrix') ? '' : 'none';
         if (mDiff) mDiff.style.display = (hit.type === 'matrix') ? '' : 'none';
 
+        this._updateGraphMenu(hit, wx, wy);
+        this._updateCopyAsInput(hit);
+
         // Position (clamp inside viewport)
         menu.style.display = 'block';
         const bounds = menu.getBoundingClientRect();
         menu.style.left = Math.max(4, Math.min(e.clientX, innerWidth - bounds.width - 4)) + 'px';
         menu.style.top = Math.max(4, Math.min(e.clientY, innerHeight - bounds.height - 4)) + 'px';
-        menu.querySelector('.ctx-item:not([style*="display: none"])')?.focus({ preventScroll: true });
+        [...menu.querySelectorAll('.ctx-item')].find(item => item.getClientRects().length)?.focus({ preventScroll: true });
     }
 
     _hideContextMenu() {
@@ -1854,7 +1847,7 @@ export class App {
         const b = el.getBounds ? el.getBounds() : { x: el.x, y: el.y, w: el.width || 60, h: el.height || 40 };
         const rect = this.canvas.getBoundingClientRect();
         const sp = this.camera.worldToScreen(b.x + b.w / 2, b.y + b.h / 2);
-        inp.value = el.label || el.type;
+        inp.value = this.layerPanel.nameOf(el);
         inp.style.left = Math.max(4, rect.left + sp.x - 80) + 'px';
         inp.style.top = Math.max(4, rect.top + sp.y - 16) + 'px';
         inp.style.display = 'block';
@@ -1864,25 +1857,16 @@ export class App {
         inp.focus();
         inp.select();
 
-        const oldLabel = el.label;
-        const commit = () => {
-            const newLabel = inp.value.trim() || oldLabel;
+        const finish = commit => {
             inp.style.display = 'none';
             inp.onblur = null; inp.onkeydown = null;
-            if (newLabel !== oldLabel) {
-                el.label = newLabel;
-                this.history.push({
-                    description: 'Rename',
-                    undo: () => { el.label = oldLabel; this._refreshUI(); },
-                    redo: () => { el.label = newLabel; this._refreshUI(); }
-                });
-                this._refreshUI();
-            }
+            if (commit) this.layerPanel.rename(el, inp.value);
         };
-        inp.onblur = commit;
+        inp.onblur = () => finish(true);
         inp.onkeydown = (ev) => {
-            if (ev.key === 'Enter') { ev.preventDefault(); commit(); }
-            if (ev.key === 'Escape') { inp.value = oldLabel ?? ''; inp.blur(); }
+            if (ev.isComposing) return;
+            if (ev.key === 'Enter') { ev.preventDefault(); finish(true); }
+            if (ev.key === 'Escape') finish(false);
         };
     }
 
@@ -1914,6 +1898,12 @@ export class App {
             }
         }, { capture: true });
 
+        this._bindGraphMenu();
+        document.getElementById('ctx-copy-image')?.addEventListener('click', () => {
+            const el = this._ctxTarget;
+            this._hideContextMenu();
+            if (el) this._copyImage(this.selectionManager.isSelected(el) ? this.selectionManager.selectedElements : [el]);
+        });
         document.getElementById('ctx-rename')?.addEventListener('click', () => {
             const el = this._ctxTarget;
             this._hideContextMenu();
@@ -1983,6 +1973,7 @@ export class App {
                 const connection = el.connections?.[endpoint];
                 const duplicateId = connection && idMap.get(connection.elementId);
                 if (duplicateId) connection.elementId = duplicateId;
+                else if (connection) el.connections[endpoint] = null;   // a copy would snap back onto the original
             }
         }
     }
@@ -2013,19 +2004,36 @@ export class App {
         return element;
     }
 
+    /** Paste a little beside the original, or in the middle of the view when that would be out of sight. */
+    _pasteOffset(items) {
+        const boxes = items.map(({ x, y, width = 0, height = 0 }) => ({
+            left: Math.min(x, x + width), right: Math.max(x, x + width),
+            top: Math.min(y, y + height), bottom: Math.max(y, y + height)
+        }));
+        const left = Math.min(...boxes.map(box => box.left)), right = Math.max(...boxes.map(box => box.right));
+        const top = Math.min(...boxes.map(box => box.top)), bottom = Math.max(...boxes.map(box => box.bottom));
+        const { clientWidth, clientHeight } = this.canvas;
+        const from = this.camera.screenToWorld(0, 0), to = this.camera.screenToWorld(clientWidth, clientHeight);
+        const visible = right + PASTE_OFFSET > from.x && left + PASTE_OFFSET < to.x &&
+            bottom + PASTE_OFFSET > from.y && top + PASTE_OFFSET < to.y;
+        if (visible || ![left, right, top, bottom].every(Number.isFinite) || !clientWidth) return [PASTE_OFFSET, PASTE_OFFSET];
+        return [(from.x + to.x - left - right) / 2, (from.y + to.y - top - bottom) / 2];
+    }
+
     _pasteFromClipboard() {
         if (!this._clipboard || !this._clipboard.length) return;
         const newEls = [];
         const idMap = new Map();
+        const [dx, dy] = this._pasteOffset(this._clipboard);
         for (const data of this._clipboard) {
-            const newEl = this._createOffsetCopy(data, PASTE_OFFSET, PASTE_OFFSET);
+            const newEl = this._createOffsetCopy(data, dx, dy);
             if (!newEl) continue;
             if (data.id) idMap.set(data.id, newEl.id);
             this.elements.push(newEl);
             newEls.push(newEl);
 
             // Also update the clipboard data so next paste offsets again!
-            this._shiftSerializedData(data, PASTE_OFFSET, PASTE_OFFSET);
+            this._shiftSerializedData(data, dx, dy);
         }
         if (newEls.length) {
             this._remapDuplicatedConnections(newEls, idMap);
@@ -2068,6 +2076,7 @@ export class App {
         delete data.id;
         data.x += 50;
         data.y += 50;
+        data.highlights = {};       // the marks belong to the original values
         
         let matrixData = data.data.map(row => row.map(value => {
             if (value == null || String(value).trim() === '') return 0;

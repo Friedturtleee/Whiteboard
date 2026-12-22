@@ -1,28 +1,33 @@
 import { bindModal } from './Modal.js';
+import { Flyout } from './Flyout.js';
 
 /** Real shortcuts (see Toolbar.js and app.js _bindKeyboard). "Mod" = Ctrl on Windows/Linux, ⌘ on macOS. */
 const SHORTCUT_GROUPS = [
     { title: '工具', items: [
-        ['選取', ['V']], ['平移', ['H']], ['矩形', ['R']], ['圓形', ['C']],
-        ['線段', ['L']], ['箭頭', ['A']], ['文字', ['T']], ['Markdown', ['M']], ['畫筆', ['P']], ['橡皮擦', ['E']], ['直線筆畫（畫筆時）', ['Shift']],
+        ['選取', ['V']], ['平移', ['H']], ['畫筆', ['P']], ['直線筆畫（畫筆時）', ['Shift']], ['橡皮擦', ['E']],
+        ['矩形', ['R']], ['圓形', ['C']], ['線段', ['L']], ['箭頭', ['A']], ['文字', ['T']], ['Markdown', ['M']],
         ['鎖定工具（畫完不回到選取）', ['Q']]
     ] },
     { title: '競程資料結構', items: [
-        ['矩陣', ['1']], ['堆疊', ['2']], ['佇列', ['3']], ['樹', ['4']], ['圖論', ['5']]
+        ['矩陣', ['1']], ['堆疊', ['2']], ['佇列', ['3']], ['圖 / 樹', ['4']]
     ] },
     { title: '編輯', items: [
         ['復原', ['Mod', 'Z']], ['取消復原', ['Mod', 'Shift', 'Z']],
         ['複製／剪下／貼上物件', ['Mod', 'C / X / V']], ['建立副本', ['Mod', 'D']], ['全選', ['Mod', 'A']],
-        ['微調位置（Shift 移動 10）', ['方向鍵']], ['刪除選取', ['Delete']], ['取消目前操作並回到選取', ['Esc']]
+        ['微調位置（Shift 移動 10）', ['方向鍵']], ['拖曳時暫停對齊', ['Alt', '拖曳']],
+        ['刪除選取', ['Delete']], ['取消目前操作並回到選取', ['Esc']]
     ] },
     { title: '檢視', items: [
         ['捲動畫布', ['滾輪 / 觸控板']], ['縮放', ['Mod', '滾輪 / 雙指縮放']], ['暫時平移', ['Space', '拖曳']],
         ['放大／縮小', ['Mod', '= / -']], ['縮放 100%', ['Mod', '0']],
-        ['顯示全部', ['Shift', '1']], ['顯示選取物件', ['Shift', '2']]
+        ['搜尋指令與內容', ['Mod', 'K']], ['顯示全部', ['Shift', '1']], ['顯示選取物件', ['Shift', '2']]
     ] },
     { title: '矩陣儲存格', items: [
-        ['移動選取格', ['方向鍵 / Tab']], ['擴大選取範圍', ['Shift', '方向鍵']], ['編輯儲存格', ['Enter / F2']],
+        ['選取多格', ['拖曳']], ['移動選取格', ['方向鍵 / Tab']], ['擴大選取範圍', ['Shift', '方向鍵']], ['編輯儲存格', ['Enter / F2 / 0–9']],
         ['複製／剪下／貼上格子', ['Mod', 'C / X / V']]
+    ] },
+    { title: '圖層', items: [
+        ['選取多個圖層', ['Mod / Shift', '點選']], ['重新命名', ['F2']], ['調整順序', ['Alt', '↑ / ↓']]
     ] },
     { title: '檔案與對話框', items: [
         ['匯出 JSON', ['Mod', 'S']], ['對話框確認', ['Mod', 'Enter']], ['對話框取消', ['Esc']], ['顯示此說明', ['?']]
@@ -63,9 +68,9 @@ function buildShortcutsDialog() {
             keys.forEach((key, index) => {
                 if (index) dd.append(' + ');
                 const kbd = document.createElement('kbd');
-                kbd.textContent = key === 'Mod' ? (isMac ? '⌘' : 'Ctrl') : key;
+                kbd.textContent = key.replace('Mod', isMac ? '⌘' : 'Ctrl');
                 // Physical key caps ("Delete", "Esc"...) must not be run through the translator.
-                if (!/[^\x20-\x7e]/.test(kbd.textContent)) kbd.dataset.noI18n = '';
+                if (!/\p{Script=Han}/u.test(kbd.textContent)) kbd.dataset.noI18n = '';
                 dd.appendChild(kbd);
             });
             list.append(dt, dd);
@@ -105,7 +110,17 @@ export function toggleShortcutsDialog() {
     release = bindModal(dialog, { onCancel: dismiss, onConfirm: dismiss, initialFocus: close });
 }
 
-/** Labels, bounded tooltips, and collapsible panels for the canvas UI. */
+/** 檔案 menu: import and export. App binds the JSON / PNG items by id; the import dialog arrives later. */
+function initFileMenu(app) {
+    const button = document.getElementById('btn-file');
+    const menu = document.getElementById('file-menu');
+    if (!button || !menu) return;
+    const flyout = new Flyout(button, menu);
+    button.addEventListener('click', () => flyout.toggle());
+    document.getElementById('btn-import')?.addEventListener('click', () => app?.importer?.openDialog());
+}
+
+/** Give icon-only controls an accessible name and hide their icons from screen readers. */
 export function labelTooltipControls(root) {
     root.querySelectorAll('[data-tooltip]').forEach(control => {
         if (!control.getAttribute('aria-label')?.trim()) control.setAttribute('aria-label', control.dataset.tooltip);
@@ -118,7 +133,7 @@ export function labelTooltipControls(root) {
 }
 
 /** Labels, bounded tooltips, number steppers, shortcut help and collapsible panels for the canvas UI. */
-export function initInterface() {
+export function initInterface(app) {
     labelTooltipControls(document);
     document.querySelectorAll('button .material-symbols-outlined').forEach(icon =>
         icon.setAttribute('aria-hidden', 'true'));
@@ -147,28 +162,21 @@ export function initInterface() {
         input.dispatchEvent(new Event('change', { bubbles: true }));
     });
 
-    // Collapsible panels. On phones the panels are a bottom drawer, so start collapsed to keep the board visible.
-    const compact = window.matchMedia?.('(max-width: 760px)').matches ?? false;
-    for (const [buttonId, panelId, label, expandedIcon, collapsedIcon] of [
-        ['toggle-properties', 'property-panel', '屬性', 'expand_less', 'expand_more'],
-        ['toggle-layers', 'layer-panel', '圖層', 'expand_more', 'expand_less']
-    ]) {
-        const button = document.getElementById(buttonId);
-        const panel = document.getElementById(panelId);
-        if (!button || !panel) continue;
+    initFileMenu(app);
+
+    // On phones the property panel is a drawer over the board, so it starts as just its header.
+    const panel = document.getElementById('property-panel');
+    const toggle = document.getElementById('toggle-properties');
+    if (panel && toggle) {
         const setCollapsed = collapsed => {
             panel.classList.toggle('collapsed', collapsed);
-            button.setAttribute('aria-expanded', String(!collapsed));
-            button.setAttribute('aria-label', `${collapsed ? '展開' : '收合'}${label}`);
-            button.querySelector('.material-symbols-outlined').textContent =
-                collapsed ? collapsedIcon : expandedIcon;
+            toggle.setAttribute('aria-expanded', String(!collapsed));
+            toggle.setAttribute('aria-label', collapsed ? '展開屬性' : '收合屬性');
+            toggle.querySelector('.material-symbols-outlined').textContent = collapsed ? 'expand_more' : 'expand_less';
         };
-        button.addEventListener('click', () => setCollapsed(!panel.classList.contains('collapsed')));
-        // The whole header bar is a tap target (the chevron alone is small on a phone).
-        panel.querySelector('.property-panel-header, .layer-panel-header')?.addEventListener('click', event => {
-            if (!event.target.closest('button')) button.click();
-        });
-        if (compact) setCollapsed(true);
+        panel.querySelector('.property-panel-header').addEventListener('click', () =>
+            setCollapsed(!panel.classList.contains('collapsed')));
+        setCollapsed(window.matchMedia?.('(max-width: 640px)').matches ?? false);
     }
 
     // Keyboard shortcut help: "?" button and the "?" key.
@@ -176,7 +184,7 @@ export function initInterface() {
     document.addEventListener('keydown', event => {
         if (event.key !== '?' || event.ctrlKey || event.metaKey || event.altKey) return;
         if (event.defaultPrevented || event.isComposing || event.target.isContentEditable ||
-            event.target.closest?.('input, textarea, select, [role="dialog"], .modal-overlay, .markdown-dialog-overlay, #settings-modal.open')) return;
+            event.target.closest?.('input, textarea, select, [role="dialog"], .modal-overlay, #settings-modal.open')) return;
         event.preventDefault();
         toggleShortcutsDialog();
     });
@@ -190,13 +198,14 @@ export function initInterface() {
     const hide = () => { active = null; tooltip.hidden = true; };
     const show = target => {
         const control = target.closest?.('[data-tooltip]');
-        if (!control || control.disabled) return;
+        if (!control || control.disabled || control.getAttribute('aria-expanded') === 'true') return;
         active = control;
         tooltip.textContent = control.dataset.tooltip;
         tooltip.hidden = false;
         const rect = control.getBoundingClientRect();
         const box = tooltip.getBoundingClientRect();
-        const beside = control.closest('#toolbar');
+        const toolbar = control.closest('#toolbar');
+        const beside = toolbar && toolbar.offsetHeight > toolbar.offsetWidth;
         let x = beside ? rect.right + 8 : rect.x + (rect.width - box.width) / 2;
         let y = beside ? rect.y + (rect.height - box.height) / 2 : rect.bottom + 8;
         if (y + box.height > innerHeight - 8) y = rect.top - box.height - 8;
@@ -208,7 +217,8 @@ export function initInterface() {
     document.addEventListener('pointerout', e => {
         if (active && !active.contains(e.relatedTarget)) hide();
     });
-    document.addEventListener('focusin', e => show(e.target));
+    // Keyboard focus only: a tap or click also moves the focus.
+    document.addEventListener('focusin', e => { if (e.target.matches?.(':focus-visible')) show(e.target); });
     document.addEventListener('focusout', hide);
     document.addEventListener('pointerdown', hide);
     document.addEventListener('scroll', hide, true);

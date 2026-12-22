@@ -89,3 +89,27 @@ test('unavailable storage is handled', () => {
     assert.equal(store.save('k', {}).reason, 'unavailable');
     assert.equal(store.load('k', () => {}).status, 'unavailable');
 });
+
+test('a board too large for localStorage leaves a note instead of a truncated or stale snapshot', () => {
+    const data = new Map([['board', '{"version":1,"elements":[],"old":true}']]);
+    const storage = {
+        get length() { return data.size; },
+        key: index => [...data.keys()][index] ?? null,
+        getItem: key => data.get(key) ?? null,
+        setItem(key, value) {
+            if (value.length > 200) throw Object.assign(new Error('full'), { name: 'QuotaExceededError' });
+            data.set(key, value);
+        },
+        removeItem: key => data.delete(key)
+    };
+    const store = new AutosaveStore({ getStorage: () => storage });
+    const large = { version: 1, elements: Array.from({ length: 100 }, (_, id) => ({ id })) };
+    const refused = store.save('board', large);
+    assert.equal(refused.reason, 'quota');
+    assert.deepEqual(JSON.parse(refused.text), large, 'the serialized board can be stored elsewhere');
+    assert.match(data.get('board'), /old/, 'the previous snapshot stays until the large one is safe');
+    assert.equal(store.markLarge('board'), true);
+    assert.deepEqual(store.load('board', () => assert.fail('nothing to restore here')), { status: 'large' });
+    store.lock('board');
+    assert.equal(store.markLarge('board'), false);
+});

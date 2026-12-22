@@ -39,7 +39,15 @@ export class TreeLayout {
         for (let head = 0; head < nodes.length; head++) {
             const node = nodes[head];
             const kids = [];
+            const onlyChild = options.showSides && (node.children || []).filter(Boolean).length === 1;
             for (const child of node.children || []) {
+                if (!child && onlyChild) {
+                    // An invisible sibling keeps an only child visibly on its own side.
+                    kids.push(nodes.length);
+                    depth.push(depth[head] + 1);
+                    nodes.push({ children: [] });
+                    continue;
+                }
                 if (!child || child.value === null || indexOf.has(child)) continue;
                 indexOf.set(child, nodes.length);
                 kids.push(nodes.length);

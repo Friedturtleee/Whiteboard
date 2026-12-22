@@ -1,6 +1,26 @@
 /**
  * Transform — handles drag, resize, rotate interactions.
  */
+import { unionBox, snapBox, snapEdges, edgeGuides } from './Snapping.js';
+
+const SNAP_DISTANCE_PX = 6;
+const MIN_TARGET_SIZE_PX = 8;      // smaller objects are specks at this zoom: snapping to them feels random
+// Edges that each resize handle moves (order: NW NE SE SW N E S W).
+const HANDLE_SIDES = [
+    { x: 'start', y: 'start' }, { x: 'end', y: 'start' }, { x: 'end', y: 'end' }, { x: 'start', y: 'end' },
+    { x: null, y: 'start' }, { x: 'end', y: null }, { x: null, y: 'end' }, { x: 'start', y: null }
+];
+const PROPORTIONAL_TYPES = ['text', 'matrix', 'stack', 'queue', 'tree', 'graph'];
+
+const worldBox = el => {
+    const box = el.getRotatedBounds ? el.getRotatedBounds() : el.getBounds();
+    return [box.x, box.y, box.w, box.h].every(Number.isFinite) ? box : null;
+};
+/** A line tied to another object goes where that object goes. */
+export const isConnectedLine = el => Boolean((el.shapeType === 'line' || el.shapeType === 'arrow') &&
+    (el.connections?.p1 || el.connections?.p2));
+const isHandwriting = el => el.type === 'pen' || el.shapeType === 'pen';
+
 export class Transform {
     constructor(app) {
         this.app = app;
@@ -12,6 +32,62 @@ export class Transform {
         this.startResizeState = null;
         this.startRotation = 0;
         this.startPositions = [];   // for multi-drag
+        this.guides = [];           // alignment guides to draw (see Snapping.js)
+        this._snap = null;          // what the current drag can snap to
+    }
+
+    /**
+     * Boxes to line up with, collected once per gesture (again only if the view moves). Handwriting is left
+     * out: its many edges would catch everything.
+     */
+    _snapTargets(moving) {
+        const { camera, canvas } = this.app;
+        const view = { width: canvas.clientWidth / camera.zoom, height: canvas.clientHeight / camera.zoom };
+        const key = `${camera.x}|${camera.y}|${camera.zoom}|${view.width}|${view.height}`;
+        if (this._snap?.key === key) return this._snap.targets;
+        const skip = new Set(moving), targets = [];
+        for (const el of this.app.elements) {
+            if (el.hidden || skip.has(el) || isHandwriting(el) || isConnectedLine(el)) continue;
+            const box = worldBox(el);
+            if (!box || Math.max(box.w, box.h) * camera.zoom < MIN_TARGET_SIZE_PX) continue;
+            if (box.x > camera.x + view.width || box.x + box.w < camera.x ||
+                box.y > camera.y + view.height || box.y + box.h < camera.y) continue;
+            targets.push(box);
+        }
+        this._snap = { ...this._snap, key, targets };
+        return targets;
+    }
+
+    /** Adjust a drag of (dx, dy) so that the selection lines up with something close. */
+    _snapDrag(dx, dy) {
+        const moving = this.startPositions.map(position => position.el);
+        if (this._snap?.box === undefined) {
+            // Measured before the first move, so the box is where the selection started.
+            const solid = moving.filter(el => !isConnectedLine(el));
+            const boxes = (solid.length ? solid : moving).map(worldBox).filter(Boolean);
+            this._snap = { box: moving.every(isHandwriting) ? null : unionBox(boxes) };
+        }
+        const { box } = this._snap;
+        if (!box) return { dx, dy };
+        const snapped = snapBox({ ...box, x: box.x + dx, y: box.y + dy }, this._snapTargets(moving),
+            SNAP_DISTANCE_PX / this.app.camera.zoom);
+        this.guides = snapped.guides;
+        return { dx: dx + snapped.dx, dy: dy + snapped.dy };
+    }
+
+    /** Free-form objects snap the dragged edges; a fixed aspect ratio would push one of them off again. */
+    _snapResize(dx, dy) {
+        const el = this.targetElement, { x, y, w, h } = this.startBounds;
+        const handle = HANDLE_SIDES[this.handleIndex];
+        this._resizeSides = { x: handle.x, y: el.autoHeight ? null : handle.y };
+        const from = { x: handle.x === 'start' ? x + dx : x, y: handle.y === 'start' ? y + dy : y };
+        const box = { ...from, w: (handle.x === 'end' ? x + w + dx : x + w) - from.x, h: (handle.y === 'end' ? y + h + dy : y + h) - from.y };
+        const snapped = snapEdges(box, this._resizeSides, this._snapTargets([el]), SNAP_DISTANCE_PX / this.app.camera.zoom);
+        return { dx: dx + snapped.dx, dy: dy + snapped.dy };
+    }
+
+    _isProportional(el, shiftKey) {
+        return !el.autoHeight && (PROPORTIONAL_TYPES.includes(el.type) || el.keepAspectRatio === true || shiftKey);
     }
 
     startEndpoint(wx, wy, epIndex, el) {
@@ -73,8 +149,10 @@ export class Transform {
         this.targetElement = el;
     }
 
-    update(wx, wy, shiftKey = false) {
+    /** `snap` lines a dragged or resized object up with others; keyboard moves and Alt / Ctrl leave it off. */
+    update(wx, wy, shiftKey = false, snap = false) {
         if (!this.mode) return;
+        this.guides = [];
 
         if (this.mode === 'endpoint') {
             const el = this.targetElement;
@@ -95,8 +173,9 @@ export class Transform {
         }
 
         if (this.mode === 'drag') {
-            const dx = wx - this.startX;
-            const dy = wy - this.startY;
+            let dx = wx - this.startX;
+            let dy = wy - this.startY;
+            if (snap) ({ dx, dy } = this._snapDrag(dx, dy));
             for (const sp of this.startPositions) {
                 if ((sp.el.type === 'pen' || sp.el.shapeType === 'pen') && sp.points) {
                     for (let i = 0; i < sp.points.length; i++) {
@@ -112,10 +191,11 @@ export class Transform {
         if (this.mode === 'resize') {
             const el = this.targetElement;
             const sb = this.startBounds;
-            const theta = el.rotation || 0;
 
-            const dx = wx - this.startX;
-            const dy = wy - this.startY;
+            let dx = wx - this.startX;
+            let dy = wy - this.startY;
+            const snapping = snap && !el.rotation && !isHandwriting(el) && !this._isProportional(el, shiftKey);
+            if (snapping) ({ dx, dy } = this._snapResize(dx, dy));
 
             let localDx = dx;
             let localDy = dy;
@@ -162,8 +242,7 @@ export class Transform {
                     break;
             }
 
-            const DATA_TYPES = ['text', 'matrix', 'stack', 'queue', 'tree', 'graph', 'markdown'];
-            const forceProportional = DATA_TYPES.includes(el.type) || el.keepAspectRatio === true || shiftKey;
+            const forceProportional = this._isProportional(el, shiftKey);
             if (forceProportional && sb.h > 0) {
                 const ratio = sb.w / sb.h;
                 let w = right - left;
@@ -186,6 +265,15 @@ export class Transform {
                     h = w / ratio;
                     top = -h/2; bottom = h/2;
                 }
+            }
+
+            // Notes reflow: a side or corner sets the width, the content sets the height, the top edge stays put.
+            if (el.autoHeight) {
+                const width = Math.max(el.minWidth, right - left);
+                if ([0, 3, 7].includes(this.handleIndex)) left = right - width;
+                else right = left + width;
+                top = -sb.h / 2;
+                bottom = top + el.reflow(width);
             }
 
             el.width = right - left;
@@ -223,7 +311,8 @@ export class Transform {
 
 
             // Notify element of resize so it can update internal layout
-            if (el.onResize) el.onResize(el.width, el.height);
+            if (el.onResize && !el.autoHeight) el.onResize(el.width, el.height);
+            if (snapping) this.guides = edgeGuides(worldBox(el), this._resizeSides, this._snap.targets);
         }
 
         if (this.mode === 'rotate') {
@@ -282,6 +371,8 @@ export class Transform {
         }
 
         this.mode = null;
+        this.guides = [];
+        this._snap = null;
         this.handleIndex = -1;
         this.startPositions = [];
         this.startPoints = null;
@@ -332,6 +423,8 @@ export class Transform {
             this.targetElement.rotation = this.startRotation;
         }
         this.mode = null;
+        this.guides = [];
+        this._snap = null;
         this.handleIndex = -1;
         this.startPositions = [];
         this.startPoints = null;

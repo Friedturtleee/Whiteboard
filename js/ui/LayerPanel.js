@@ -1,384 +1,478 @@
+/**
+ * LayerPanel — the list of objects from front to back, bottom right. Collapsed to its header until opened.
+ *
+ * update() is called after almost every edit. While collapsed it only refreshes the count and the running
+ * numbers. While open it renders just the rows inside the scroll window (keyed by element id, so focus and
+ * scroll position survive), which keeps boards with thousands of strokes fast.
+ */
 import { elementsInFrontOrder } from '../core/ElementOrder.js';
+import { LayerNumbers, buildLayerRows, layerName, layerType, strokeGroupName } from '../core/LayerNames.js';
 import { i18n } from './I18n.js';
 
-/** Friendly layer names (translated through the i18n dictionary, which has these tool labels). */
-const TYPE_NAMES = {
-    rectangle: '矩形', circle: '圓形', line: '線段', arrow: '箭頭', text: '文字', markdown: 'Markdown',
-    pen: '畫筆', matrix: '矩陣', stack: '堆疊', queue: '佇列', tree: '樹', graph: '圖論', image: '圖片'
-};
-const SNIPPET_LENGTH = 18;
-/** Element.label starts out as the English type name; only a different value is a user's rename. */
-const DEFAULT_LABELS = new Set(['rectangle', 'circle', 'ellipse', 'line', 'arrow', 'text', 'markdown', 'matrix',
-    'pen', 'queue', 'stack', 'tree', 'graph', 'image']);
-const customLabel = el => el.label && !DEFAULT_LABELS.has(String(el.label).toLowerCase()) ? el.label : '';
+const OPEN_KEY = 'wb_layers_open';
+const OVERSCAN = 6;
+const DRAG_START_PX = 4;
+const AUTOSCROLL_EDGE_PX = 28;
 
-/** First non-empty line of text/markdown content, trimmed for the layer list. */
-function contentSnippet(el) {
-    const raw = el.type === 'text' ? el.text : el.type === 'markdown' ? el.markdownText : '';
-    if (typeof raw !== 'string') return '';
-    const line = raw.split(/\r?\n/).map(l => l.replace(/^[#>*\-\s]+/, '').trim()).find(Boolean) || '';
-    return line.length > SNIPPET_LENGTH ? `${line.slice(0, SNIPPET_LENGTH)}…` : line;
+function symbol(className, name = '') {
+    const span = document.createElement('span');
+    span.className = `material-symbols-outlined ${className}`;
+    span.setAttribute('aria-hidden', 'true');
+    span.textContent = name;
+    return span;
 }
 
-/**
- * Readable names for every layer: the user's own label, else the text content, else "<type> <n>"
- * where n counts layers of the same type from the back (only added when there are several).
- */
-function buildLayerNames(elements) {
-    const totals = new Map();
-    const kind = el => el.shapeType || el.type;
-    for (const el of elements) totals.set(kind(el), (totals.get(kind(el)) || 0) + 1);
-    const seen = new Map();
-    const names = new Map();
-    for (const el of elements) {
-        const k = kind(el);
-        const n = (seen.get(k) || 0) + 1;
-        seen.set(k, n);
-        // I18n deliberately skips .layer-name (it may hold user text), so translate the type name here.
-        const base = TYPE_NAMES[k] ? i18n.t(TYPE_NAMES[k]) : k;
-        names.set(el, customLabel(el) || contentSnippet(el) || (totals.get(k) > 1 ? `${base} ${n}` : base));
-    }
-    return names;
-}
-
-/**
- * LayerPanel — bottom-right panel for z-order management.
- * Supports multi-select (Ctrl+click) and range-select (Shift+click).
- *
- * update() is called after almost every edit, so it reconciles a keyed row cache instead of rebuilding
- * the list: rows are created once per element, only changed fields touch the DOM, and rows are moved
- * only when the stacking order changed. Scroll position and keyboard focus survive naturally.
- */
 export class LayerPanel {
     constructor(app) {
         this.app = app;
-        this._list = document.getElementById('layer-list');
         this._panel = document.getElementById('layer-panel');
-        this._upButton = document.getElementById('layer-up');
-        this._downButton = document.getElementById('layer-down');
-        this._rows = new Map();     // element id -> { el, item, parts, state }
-        this._dragSrc = null;       // element being dragged (HTML5 DnD or pointer drag)
-        this._pointerDrag = null;   // active touch/pen drag session
-        this._lastClickedEl = null; // for shift-range select
+        this._list = document.getElementById('layer-list');
+        this._toggle = document.getElementById('toggle-layers');
+        this._count = document.getElementById('layer-count');
+        this._numbers = new LayerNumbers();
+        this._rows = [];                // row models, front to back
+        this._nodes = new Map();        // row key -> { node, parts, state } of the rendered rows
+        this._openStrokes = new WeakSet();  // strokes whose group row is expanded
+        this._focusKey = null;          // roving tabindex
+        this._anchorKey = null;         // start of a Shift range
+        this._shownSelection = '';      // last selection scrolled into view
+        this._drag = null;
+        this._renaming = null;
+        if (!this._list) return;
 
-        this._upButton?.addEventListener('click', () => this._moveSelection('up'));
-        this._downButton?.addEventListener('click', () => this._moveSelection('down'));
+        this._body = document.createElement('div');
+        this._body.className = 'layer-rows';
+        this._body.setAttribute('role', 'presentation');
+        this._dropLine = document.createElement('div');
+        this._dropLine.className = 'layer-drop-line';
+        this._dropLine.hidden = true;
+        this._list.append(this._body);
+
+        // Phones start closed: there the list covers part of the board.
+        let open = false;
+        if (!window.matchMedia?.('(max-width: 640px)').matches) try { open = localStorage.getItem(OPEN_KEY) === '1'; } catch { /* private mode */ }
+        this.setOpen(open, { remember: false });
+        this._panel.querySelector('.layer-panel-header').addEventListener('click', () => this.setOpen(!this.isOpen));
+        this._list.addEventListener('scroll', () => this._renderWindow(), { passive: true });
+        this._list.addEventListener('keydown', event => this._onKey(event));
+        this._list.addEventListener('focusin', event => {
+            const key = event.target.closest('.layer-item')?.dataset.key;
+            if (key && key !== this._focusKey) { this._focusKey = key; this._syncTabStops(); }
+        });
+        window.addEventListener('resize', () => this._renderWindow());
+        this._bindDrag();
     }
 
-    // ── Reordering ────────────────────────────────────────────────
+    get _readOnly() { return Boolean(this.app.cloudBoards?.isReadOnly); }
 
-    /** Move every selected layer one step toward the front ("up") or back ("down"), keeping their relative order. */
-    _moveSelection(direction) {
-        const selected = new Set(this.app.selectionManager.selectedElements);
-        const elements = this.app.elements;
-        if (!selected.size || !elements.some(el => selected.has(el))) return;
-        const oldArr = elements.slice();
-        let moved = false;
-        if (direction === 'up') {
-            // Walk from the front so a selected block shifts as one unit and stops at the top.
-            for (let i = elements.length - 2; i >= 0; i--) {
-                if (selected.has(elements[i]) && !selected.has(elements[i + 1])) {
-                    [elements[i], elements[i + 1]] = [elements[i + 1], elements[i]];
-                    moved = true;
-                }
-            }
-        } else {
-            for (let i = 1; i < elements.length; i++) {
-                if (selected.has(elements[i]) && !selected.has(elements[i - 1])) {
-                    [elements[i], elements[i - 1]] = [elements[i - 1], elements[i]];
-                    moved = true;
-                }
-            }
-        }
-        if (moved) {
-            this.app.layerManager._reindex();
-            this.app.layerManager._pushHistory?.(oldArr);
-        }
+    get isOpen() { return !this._panel.classList.contains('collapsed'); }
+
+    setOpen(open, { remember = true } = {}) {
+        this._panel.classList.toggle('collapsed', !open);
+        this._toggle.setAttribute('aria-expanded', String(open));
+        this._toggle.setAttribute('aria-label', open ? '收合圖層' : '展開圖層');
+        this._toggle.querySelector('.material-symbols-outlined').textContent = open ? 'expand_more' : 'expand_less';
+        if (remember) try { localStorage.setItem(OPEN_KEY, open ? '1' : '0'); } catch { /* private mode */ }
+        this._shownSelection = '';
         this.update();
     }
 
-    /** Drop `source` onto `target`'s slot in the front-to-back list. */
-    _reorder(source, target) {
-        if (!source || !target || source === target) return;
-        const elements = this.app.elements;
-        const srcIdx = elements.indexOf(source);
-        const dstIdx = elements.indexOf(target);
-        if (srcIdx < 0 || dstIdx < 0) return;
-
-        const oldArr = elements.slice();
-        elements.splice(srcIdx, 1);
-        const newDst = elements.indexOf(target);
-        // The panel shows the topmost layer first, so dropping ON an item places the dragged
-        // item above it (higher index) when it came from below.
-        elements.splice(newDst + (srcIdx > dstIdx ? 1 : 0), 0, source);
-        this.app.layerManager._reindex();
-        this.app.layerManager._pushHistory?.(oldArr);
-        this.update();
-    }
+    /** Name shown for `el` here and in the property panel. */
+    nameOf(el) { return layerName(el, this._numbers.of(el), i18n.locale); }
 
     // ── Rendering ─────────────────────────────────────────────────
 
     update() {
         if (!this._list) return;
         const elements = this.app.elements;
-        if (elements.length === 0) {
-            if (this._panel) this._panel.style.display = 'none';
-            for (const row of this._rows.values()) row.item.remove();
-            this._rows.clear();
+        this._numbers.sync(elements);
+        const empty = elements.length === 0;
+        if (this._panel.hidden !== empty) this._panel.hidden = empty;
+        const count = String(elements.length);
+        if (this._count.textContent !== count) this._count.textContent = count;
+        if (empty || !this.isOpen) {
+            this._rows = [];
+            this._clearNodes();
             return;
         }
-        if (this._panel) this._panel.style.display = '';
+        this._rows = buildLayerRows(elementsInFrontOrder(elements),
+            strokes => this._openStrokes.has(strokes[0]) || this._openStrokes.has(strokes.at(-1)));
+        this._rowHeight = parseFloat(getComputedStyle(this._list).getPropertyValue('--layer-row')) || 32;
+        this._body.style.height = `${this._rows.length * this._rowHeight}px`;
+        this._list.setAttribute('aria-rowcount', String(this._rows.length));
+        if (!this._rows.some(row => row.key === this._focusKey)) this._focusKey = this._rows[0].key;
+        this._revealSelection();
+        this._renderWindow();
+    }
 
-        const selection = this.app.selectionManager;
-        const focused = document.activeElement;
-        const focusedInList = this._list.contains(focused) ? focused : null;
+    /** Scroll to what was just selected on the canvas; do nothing while the selection stays the same. */
+    _revealSelection() {
+        const selected = this.app.selectionManager.selectedElements;
+        const signature = `${selected.length}:${selected[0]?.id}:${selected.at(-1)?.id}`;
+        if (signature === this._shownSelection) return;
+        this._shownSelection = signature;
+        if (!selected.length || this._list.contains(document.activeElement)) return;
+        const index = this._rows.findIndex(row => row.els.includes(selected[0]));
+        if (index >= 0) this._scrollToRow(index);
+    }
 
-        // Front-most layer first.
-        const sorted = elementsInFrontOrder(elements);
-        const layerNames = buildLayerNames(elements);
-        const next = new Map();
-        for (const el of sorted) {
-            let row = this._rows.get(el.id);
-            if (!row || row.el !== el) {
-                row?.item.remove();
-                row = this._createRow(el);
+    _scrollToRow(index) {
+        const top = index * this._rowHeight;
+        const list = this._list;
+        if (top < list.scrollTop) list.scrollTop = top;
+        else if (top + this._rowHeight > list.scrollTop + list.clientHeight) list.scrollTop = top + this._rowHeight - list.clientHeight;
+    }
+
+    _clearNodes() {
+        for (const { node } of this._nodes.values()) node.remove();
+        this._nodes.clear();
+    }
+
+    _renderWindow() {
+        if (!this._rows.length) return;
+        const height = this._rowHeight;
+        const first = Math.max(0, Math.floor(this._list.scrollTop / height) - OVERSCAN);
+        const last = Math.min(this._rows.length, Math.ceil((this._list.scrollTop + this._list.clientHeight) / height) + OVERSCAN);
+        const selected = new Set(this.app.selectionManager.selectedElements);
+        const wanted = new Set();
+        const focusedKey = this._body.contains(document.activeElement)
+            ? document.activeElement.closest('.layer-item')?.dataset.key : null;
+        for (let index = 0; index < this._rows.length; index++) {
+            const row = this._rows[index];
+            // A focused row stays rendered outside the window, or keyboard focus would be lost.
+            if ((index < first || index >= last) && row.key !== focusedKey) continue;
+            wanted.add(row.key);
+            let entry = this._nodes.get(row.key);
+            if (!entry) {
+                entry = this._createRow(row.key);
+                this._nodes.set(row.key, entry);
+                this._body.append(entry.node);
             }
-            this._syncRow(row, el, selection.isSelected(el), layerNames.get(el));
-            next.set(el.id, row);
+            this._syncRow(entry, row, index, selected);
         }
-        for (const [id, row] of this._rows) {
-            if (next.get(id) !== row) row.item.remove();
+        for (const [key, { node }] of this._nodes) {
+            if (wanted.has(key)) continue;
+            node.remove();
+            this._nodes.delete(key);
         }
-        this._rows = next;
-
-        // Put rows in order, moving only the ones that are out of place.
-        let cursor = this._list.firstElementChild;
-        for (const el of sorted) {
-            const item = next.get(el.id).item;
-            if (item === cursor) cursor = cursor.nextElementSibling;
-            else this._list.insertBefore(item, cursor);
-        }
-        if (focusedInList && document.activeElement !== focusedInList && focusedInList.isConnected) {
-            focusedInList.focus({ preventScroll: true });
-        }
-
-        this._syncMoveButtons(elements, selection.selectedElements);
+        this._syncTabStops();
     }
 
-    _syncMoveButtons(elements, selectedElements) {
-        if (!this._upButton && !this._downButton) return;
-        const selected = new Set(selectedElements);
-        const indexes = elements.map((el, i) => selected.has(el) ? i : -1).filter(i => i >= 0);
-        const none = indexes.length === 0;
-        if (this._upButton) this._upButton.disabled = none || indexes.every((index, i) => index === elements.length - indexes.length + i);
-        if (this._downButton) this._downButton.disabled = none || indexes.every((index, i) => index === i);
-    }
-
-    _syncRow(row, el, isSelected, layerName = el.label || el.type) {
-        const state = row.state;
-        const hidden = Boolean(el.hidden);
-        const locked = Boolean(el.locked);
-        const { item, name, vis, lock, colorDot } = row.parts;
-
-        if (state.selected !== isSelected) {
-            state.selected = isSelected;
-            item.classList.toggle('selected', isSelected);
-            name.setAttribute('aria-pressed', String(isSelected));
-        }
-        if (state.name !== layerName) {
-            state.name = layerName;
-            name.textContent = layerName;
-            name.title = layerName;
-            name.setAttribute('aria-label', `選取 ${layerName}`);
-            vis.setAttribute('aria-label', `圖層可見 ${layerName}`);
-            lock.setAttribute('aria-label', `圖層鎖定 ${layerName}`);
-        }
-        if (state.color !== el.color) {
-            state.color = el.color;
-            colorDot.style.background = el.color;
-        }
-        if (state.hidden !== hidden) {
-            state.hidden = hidden;
-            vis.classList.toggle('hidden', hidden);
-            vis.textContent = hidden ? '◯' : '◉';
-            vis.title = hidden ? '顯示圖層' : '隱藏圖層';
-            vis.setAttribute('aria-pressed', String(!hidden));
-        }
-        if (state.locked !== locked) {
-            state.locked = locked;
-            lock.textContent = locked ? '🔒' : '🔓';
-            lock.title = locked ? '解鎖圖層' : '鎖定圖層';
-            lock.setAttribute('aria-pressed', String(locked));
-        }
-    }
-
-    _createRow(el) {
-        const item = document.createElement('div');
-        item.className = 'layer-item';
-        item.draggable = true;
-        item.dataset.elId = el.id;
-
-        const dragHandle = document.createElement('span');
-        dragHandle.className = 'layer-drag-handle';
-        dragHandle.textContent = '⠿';
-        dragHandle.title = '拖動排序';
-        dragHandle.setAttribute('aria-hidden', 'true');
-
-        const colorDot = document.createElement('span');
-        colorDot.className = 'layer-color';
-
-        const name = document.createElement('button');
-        name.type = 'button';
+    _createRow(key) {
+        const node = document.createElement('div');
+        node.className = 'layer-item';
+        node.setAttribute('role', 'row');
+        node.dataset.key = key;
+        const grip = symbol('layer-grip', 'drag_indicator');
+        const twisty = symbol('layer-twisty');
+        const icon = symbol('layer-icon');
+        const main = document.createElement('span');
+        main.className = 'layer-main';
+        main.setAttribute('role', 'gridcell');
+        const name = document.createElement('span');
         name.className = 'layer-name';
-
-        const vis = document.createElement('button');
-        vis.type = 'button';
-        vis.className = 'layer-visibility';
-        vis.addEventListener('click', (e) => {
-            e.stopPropagation();
-            const oldVal = el.hidden;
-            el.hidden = !el.hidden;
-            this.app.history.pushPropertyChange(el, 'hidden', oldVal, el.hidden);
-            this.app.renderer.markDirty();
-            this.update();
-        });
-
-        const lock = document.createElement('button');
-        lock.type = 'button';
-        lock.className = 'layer-lock';
-        lock.addEventListener('click', (e) => {
-            e.stopPropagation();
-            const oldVal = el.locked;
-            if (!oldVal) this._cancelEditsForLock(el);
-            el.locked = !oldVal;
-            if (el.locked) {
-                this.app.selectionManager.selectedElements = this.app.selectionManager.selectedElements
-                    .filter(selected => selected !== el);
-                this.app.propertyPanel.update();
-            }
-            this.app.history.pushPropertyChange(el, 'locked', oldVal, el.locked);
-            this.app.renderer.markDirty();
-            this.update();
-        });
-
-        item.append(dragHandle, colorDot, name, vis, lock);
-
-        // ── Click to select (with Ctrl/Shift multi-select) ─────────────────
-        item.addEventListener('click', (e) => {
-            e.stopPropagation();
-            const sel = this.app.selectionManager;
-
-            if (e.ctrlKey || e.metaKey) {
-                // Ctrl+click: toggle this element in selection
-                sel.toggleSelect(el);
-            } else if (e.shiftKey && this._lastClickedEl) {
-                // Shift+click: range select between lastClicked and this
-                const allEls = elementsInFrontOrder(this.app.elements);
-                const fromIdx = allEls.indexOf(this._lastClickedEl);
-                const toIdx   = allEls.indexOf(el);
-                if (fromIdx >= 0 && toIdx >= 0) {
-                    const lo = Math.min(fromIdx, toIdx);
-                    const hi = Math.max(fromIdx, toIdx);
-                    for (let i = lo; i <= hi; i++) {
-                        if (!sel.isSelected(allEls[i])) sel.toggleSelect(allEls[i]);
-                    }
-                }
-            } else {
-                // Single click: exclusive select
-                sel.select(el);
-                this.app._focusOnElement(el);
-            }
-
-            this._lastClickedEl = el;
-            this.app.propertyPanel.update();
-            this.update();
-        });
-
-        // ── Drag-to-reorder (mouse: HTML5 drag and drop) ────────────────────
-        item.addEventListener('dragstart', (e) => {
-            this._dragSrc = el;
-            e.dataTransfer.effectAllowed = 'move';
-            item.style.opacity = '0.4';
-        });
-        item.addEventListener('dragend', () => {
-            item.style.opacity = '';
-            this._clearDragOver();
-        });
-        item.addEventListener('dragover', (e) => {
-            e.preventDefault();
-            e.dataTransfer.dropEffect = 'move';
-            this._clearDragOver();
-            item.classList.add('drag-over');
-        });
-        item.addEventListener('dragleave', () => {
-            item.classList.remove('drag-over');
-        });
-        item.addEventListener('drop', (e) => {
-            e.preventDefault();
-            item.classList.remove('drag-over');
-            const source = this._dragSrc;
-            this._dragSrc = null;
-            this._reorder(source, el);
-        });
-
-        // ── Drag-to-reorder (touch / pen: pointer events on the handle) ─────
-        // HTML5 drag and drop does not fire for touch, so the handle runs its own drag session.
-        dragHandle.addEventListener('pointerdown', (e) => {
-            if (e.pointerType === 'mouse' || e.button > 0) return;
-            e.preventDefault();
-            e.stopPropagation();
-            dragHandle.setPointerCapture?.(e.pointerId);
-            this._dragSrc = el;
-            this._pointerDrag = { id: e.pointerId, target: null, handle: dragHandle };
-            item.classList.add('dragging');
-        });
-        dragHandle.addEventListener('pointermove', (e) => {
-            const drag = this._pointerDrag;
-            if (!drag || drag.id !== e.pointerId) return;
-            this._autoScroll(e.clientY);
-            const under = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.layer-item');
-            const target = under && this._list.contains(under)
-                ? this._rowElement(under) : null;
-            this._clearDragOver();
-            drag.target = target && target !== el ? target : null;
-            if (drag.target) this._rows.get(drag.target.id)?.item.classList.add('drag-over');
-        });
-        const finishPointerDrag = (e, commit) => {
-            const drag = this._pointerDrag;
-            if (!drag || drag.id !== e.pointerId) return;
-            this._pointerDrag = null;
-            this._dragSrc = null;
-            dragHandle.releasePointerCapture?.(e.pointerId);
-            item.classList.remove('dragging');
-            this._clearDragOver();
-            if (commit && drag.target) this._reorder(el, drag.target);
+        main.append(grip, twisty, icon, name);
+        const actions = document.createElement('span');
+        actions.className = 'layer-actions';
+        actions.setAttribute('role', 'gridcell');
+        const button = (className, onClick) => {
+            const element = document.createElement('button');
+            element.type = 'button';
+            element.className = className;
+            element.append(symbol(''));
+            element.addEventListener('click', event => { event.stopPropagation(); onClick(); });
+            actions.append(element);
+            return element;
         };
-        dragHandle.addEventListener('pointerup', (e) => finishPointerDrag(e, true));
-        dragHandle.addEventListener('pointercancel', (e) => finishPointerDrag(e, false));
-        dragHandle.addEventListener('click', (e) => e.stopPropagation());
+        const lock = button('layer-lock', () => this._toggleLock(this._row(key)));
+        const vis = button('layer-visibility', () => this._toggleVisibility(this._row(key)));
+        node.append(main, actions);
 
-        return {
-            el, item,
-            parts: { item, name, vis, lock, colorDot },
-            state: {}
+        node.addEventListener('click', event => {
+            if (this._renaming || this._suppressClick) return;
+            const row = this._row(key);
+            if (!row) return;
+            node.focus({ preventScroll: true });
+            if (row.group && event.target.closest('.layer-twisty')) this._setExpanded(row, !row.expanded);
+            else this._select(row, event);
+        });
+        node.addEventListener('dblclick', event => {
+            if (event.target.closest('button, input, .layer-twisty')) return;
+            const row = this._row(key);
+            if (row?.group) this._setExpanded(row, !row.expanded);
+            else if (row) this._startRename(row);
+        });
+        return { node, parts: { icon, twisty, name, vis, lock }, state: {} };
+    }
+
+    _syncRow({ node, parts, state }, row, index, selected) {
+        const el = row.els[0];
+        const set = (key, value, apply) => { if (state[key] !== value) { state[key] = value; apply(value); } };
+        set('index', index, value => {
+            node.style.transform = `translateY(${value * this._rowHeight}px)`;
+            node.setAttribute('aria-rowindex', String(value + 1));
+        });
+        const chosen = row.els.reduce((sum, item) => sum + selected.has(item), 0);
+        set('selected', chosen === 0 ? 'none' : chosen === row.els.length ? 'all' : 'some', value => {
+            node.classList.toggle('selected', value === 'all');
+            node.classList.toggle('partly-selected', value === 'some');
+            node.setAttribute('aria-selected', String(value === 'all'));
+        });
+        set('level', row.level, value => node.setAttribute('aria-level', String(value)));
+        set('group', `${row.group}:${row.expanded}`, () => {
+            node.classList.toggle('layer-group', row.group);
+            parts.twisty.textContent = row.group ? (row.expanded ? 'expand_more' : 'chevron_right') : '';
+            if (row.group) node.setAttribute('aria-expanded', String(row.expanded));
+            else {
+                node.removeAttribute('aria-expanded');
+                node.dataset.elId = el.id;
+            }
+        });
+        set('icon', layerType(el).icon, value => { parts.icon.textContent = value; });
+        set('color', el.type === 'image' || el.type === 'mermaid' ? '' : el.color, value => { parts.icon.style.color = value; });
+        const name = row.group ? strokeGroupName(row.els.length, i18n.locale) : this.nameOf(el);
+        const hidden = row.els.every(item => item.hidden);
+        const locked = row.els.every(item => item.locked);
+        set('name', name, value => {
+            if (this._renaming?.key !== row.key) parts.name.textContent = value;
+            parts.name.title = value;
+            parts.vis.setAttribute('aria-label', `圖層可見 ${value}`);
+            parts.lock.setAttribute('aria-label', `圖層鎖定 ${value}`);
+        });
+        set('hidden', hidden, value => {
+            node.classList.toggle('is-hidden', value);
+            parts.vis.classList.toggle('on', value);
+            parts.vis.firstChild.textContent = value ? 'visibility_off' : 'visibility';
+            parts.vis.title = value ? '顯示圖層' : '隱藏圖層';
+            parts.vis.setAttribute('aria-pressed', String(!value));
+        });
+        set('locked', locked, value => {
+            parts.lock.classList.toggle('on', value);
+            parts.lock.firstChild.textContent = value ? 'lock' : 'lock_open';
+            parts.lock.title = value ? '解鎖圖層' : '鎖定圖層';
+            parts.lock.setAttribute('aria-pressed', String(value));
+        });
+    }
+
+    /** One tab stop for the list; the buttons of the focused row are reachable with Tab. */
+    _syncTabStops() {
+        for (const [key, { node, parts }] of this._nodes) {
+            const tabIndex = key === this._focusKey ? 0 : -1;
+            node.tabIndex = tabIndex;
+            parts.vis.tabIndex = parts.lock.tabIndex = tabIndex;
+        }
+    }
+
+    _row(key) { return this._rows.find(row => row.key === key); }
+
+    _setExpanded(row, expanded) {
+        for (const el of row.els) if (expanded) this._openStrokes.add(el); else this._openStrokes.delete(el);
+        this.update();
+    }
+
+    // ── Selection ─────────────────────────────────────────────────
+
+    /** Click: select and reveal. Ctrl/⌘ adds or removes, Shift selects the range from the last click. */
+    _select(row, { ctrlKey = false, metaKey = false, shiftKey = false } = {}) {
+        const app = this.app;
+        const tool = app.toolbar?.currentTool;
+        if (tool && tool !== 'select' && tool !== 'pan') app.toolbar.setTool('select');
+        const manager = app.selectionManager;
+        let targets = row.els;
+        const from = shiftKey ? this._rows.findIndex(item => item.key === this._anchorKey) : -1;
+        if (from >= 0) {
+            const to = this._rows.indexOf(row);
+            targets = this._rows.slice(Math.min(from, to), Math.max(from, to) + 1).flatMap(item => item.els);
+        } else this._anchorKey = row.key;
+        targets = [...new Set(targets)].filter(el => !el.locked);
+
+        if (ctrlKey || metaKey) {
+            const current = new Set(manager.selectedElements);
+            const add = !targets.every(el => current.has(el));
+            for (const el of targets) if (add) current.add(el); else current.delete(el);
+            targets = [...current];
+        }
+        manager.selectedElements = targets;
+        manager._rememberSelectedColor();
+        if (!ctrlKey && !metaKey && !shiftKey) app._fitView(row.els, { reveal: true, animate: false });
+        app.propertyPanel.update();
+        app.renderer.markDirty();
+        this.update();
+    }
+
+    // ── Visibility, lock, name ────────────────────────────────────
+
+    _setFlag(els, prop, value, description) {
+        const changed = els.filter(el => Boolean(el[prop]) !== value);
+        const apply = next => {
+            for (const el of changed) el[prop] = next;
+            this.app.renderer.markDirty();
         };
+        apply(value);
+        this.app.history.push({ description, undo: () => apply(!value), redo: () => apply(value) });
+        this.app.propertyPanel.update();
+        this.update();
     }
 
-    _rowElement(itemNode) {
-        for (const row of this._rows.values()) if (row.item === itemNode) return row.el;
-        return null;
+    _toggleVisibility(row) {
+        if (!row || this._readOnly) return;
+        this._setFlag(row.els, 'hidden', !row.els.every(el => el.hidden), 'Layer visibility');
     }
 
-    _clearDragOver() {
-        this._list.querySelectorAll('.layer-item.drag-over').forEach(i => i.classList.remove('drag-over'));
+    _toggleLock(row) {
+        if (!row || this._readOnly) return;
+        const locked = !row.els.every(el => el.locked);
+        if (locked) {
+            for (const el of row.els) this._cancelEditsForLock(el);
+            const locking = new Set(row.els);
+            const manager = this.app.selectionManager;
+            manager.selectedElements = manager.selectedElements.filter(el => !locking.has(el));
+        }
+        this._setFlag(row.els, 'locked', locked, 'Layer lock');
     }
 
-    /** Scroll the list while a pointer drag is held near its top or bottom edge. */
-    _autoScroll(clientY) {
-        const rect = this._list.getBoundingClientRect();
-        const edge = 28;
-        if (clientY < rect.top + edge) this._list.scrollTop -= 12;
-        else if (clientY > rect.bottom - edge) this._list.scrollTop += 12;
+    /** Give `el` a name of its own; an empty name goes back to the automatic one. */
+    rename(el, value) {
+        const next = value.trim().slice(0, 1024) || el.shapeType || el.type;
+        const previous = el.label;
+        if (next === previous || value.trim() === this.nameOf(el)) return;
+        const apply = label => { el.label = label; this.app._refreshUI(); };
+        apply(next);
+        this.app.history.push({ description: 'Rename', undo: () => apply(previous), redo: () => apply(next) });
+    }
+
+    _startRename(row) {
+        const entry = this._nodes.get(row.key);
+        if (!entry || row.group || this._readOnly) return;
+        const el = row.els[0];
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'layer-rename';
+        input.maxLength = 1024;
+        input.setAttribute('aria-label', i18n.t('物件名稱'));    // the observer skips .layer-name
+        input.value = this.nameOf(el);
+        this._renaming = { key: row.key };
+        entry.parts.name.replaceChildren(input);
+        input.focus();
+        input.select();
+        const finish = commit => {
+            if (!this._renaming) return;
+            this._renaming = null;
+            const value = input.value;
+            entry.state.name = null;
+            entry.parts.name.replaceChildren();
+            if (commit) this.rename(el, value);
+            this.update();
+            this._nodes.get(row.key)?.node.focus({ preventScroll: true });
+        };
+        input.addEventListener('blur', () => finish(true));
+        input.addEventListener('keydown', event => {
+            event.stopPropagation();
+            if (event.isComposing) return;
+            if (event.key === 'Enter' || event.key === 'Escape') { event.preventDefault(); finish(event.key === 'Enter'); }
+        });
+    }
+
+    // ── Keyboard ──────────────────────────────────────────────────
+
+    _focusRow(index) {
+        const row = this._rows[Math.max(0, Math.min(this._rows.length - 1, index))];
+        if (!row) return;
+        this._focusKey = row.key;
+        this._scrollToRow(this._rows.indexOf(row));
+        this._renderWindow();
+        this._nodes.get(row.key)?.node.focus({ preventScroll: true });
+    }
+
+    _onKey(event) {
+        // Keys on the small buttons (Enter, Space) belong to the buttons; only arrows move on.
+        const onRow = event.target.classList.contains('layer-item');
+        const index = this._rows.findIndex(row => row.key === event.target.closest('.layer-item')?.dataset.key);
+        const row = this._rows[index];
+        if (!row || (event.ctrlKey || event.metaKey) && event.key !== ' ') return;
+        const { key } = event;
+        if (event.altKey && (key === 'ArrowUp' || key === 'ArrowDown')) {
+            this._moveRow(row.els, key === 'ArrowUp' ? index - 1 : this._nextSibling(index, 2));
+            this._focusRow(this._rows.findIndex(item => item.key === row.key));
+        } else if (key === 'ArrowDown') this._focusRow(index + 1);
+        else if (key === 'ArrowUp') this._focusRow(index - 1);
+        else if (key === 'Home') this._focusRow(0);
+        else if (key === 'End') this._focusRow(this._rows.length - 1);
+        else if (key === 'ArrowRight' && row.group && !row.expanded) this._setExpanded(row, true);
+        else if (key === 'ArrowLeft' && row.group && row.expanded) this._setExpanded(row, false);
+        else if (onRow && (key === 'Enter' || key === ' ')) this._select(row, event);
+        else if (onRow && key === 'F2') this._startRename(row);
+        else return;    // Delete, undo and the tool shortcuts go on to the app
+        event.preventDefault();
+        event.stopPropagation();
+    }
+
+    /** Gap `steps` rows further down, skipping the strokes inside an expanded group. */
+    _nextSibling(index, steps) {
+        let gap = index;
+        for (let step = 0; step < steps; step++) {
+            const level = this._rows[index].level;
+            do gap++; while (gap < this._rows.length && this._rows[gap].level > level);
+        }
+        return Math.min(gap, this._rows.length);
+    }
+
+    // ── Drag to reorder ───────────────────────────────────────────
+
+    /** Drop `els` into the gap above row `gap`, that is in front of the first object below it that stays. */
+    _moveRow(els, gap) {
+        if (this._readOnly || gap < 0) return;
+        const moving = new Set(els);
+        let below = null;
+        for (let index = gap; index < this._rows.length && !below; index++) {
+            below = this._rows[index].els.find(el => !moving.has(el)) || null;
+        }
+        if (this.app.layerManager.placeInFrontOf(els, below)) this.app._autosave?.();
+        this.update();
+    }
+
+    /** Mouse and pen drag the whole row, touch drags the grip (a swipe on the row scrolls the list). */
+    _bindDrag() {
+        const list = this._list;
+        list.addEventListener('pointerdown', event => {
+            this._suppressClick = false;
+            const node = event.target.closest('.layer-item');
+            if (!node || event.button || this._readOnly || event.target.closest('button, input')) return;
+            if (event.pointerType === 'touch' && !event.target.closest('.layer-grip')) return;
+            const row = this._row(node.dataset.key);
+            const selected = this.app.selectionManager.selectedElements;
+            const els = row.els.every(el => selected.includes(el)) ? selected.slice() : row.els;
+            this._drag = { id: event.pointerId, x: event.clientX, y: event.clientY, els, gap: null };
+        });
+        list.addEventListener('pointermove', event => {
+            const drag = this._drag;
+            if (!drag || drag.id !== event.pointerId) return;
+            if (drag.gap === null) {
+                if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < DRAG_START_PX) return;
+                list.setPointerCapture(event.pointerId);
+                list.classList.add('dragging');
+                this._body.append(this._dropLine);
+                this._dropLine.hidden = false;
+            }
+            const box = list.getBoundingClientRect();
+            if (event.clientY < box.top + AUTOSCROLL_EDGE_PX) list.scrollTop -= 12;
+            else if (event.clientY > box.bottom - AUTOSCROLL_EDGE_PX) list.scrollTop += 12;
+            const y = event.clientY - box.top + list.scrollTop;
+            drag.gap = Math.max(0, Math.min(this._rows.length, Math.round(y / this._rowHeight)));
+            this._dropLine.style.transform = `translateY(${drag.gap * this._rowHeight}px)`;
+        });
+        const end = commit => event => {
+            const drag = this._drag;
+            if (!drag || drag.id !== event.pointerId) return;
+            this._drag = null;
+            list.classList.remove('dragging');
+            this._dropLine.hidden = true;
+            if (drag.gap === null) return;
+            this._suppressClick = true;     // the click that follows a drag is not a selection
+            if (commit) this._moveRow(drag.els, drag.gap);
+        };
+        list.addEventListener('pointerup', end(true));
+        list.addEventListener('pointercancel', end(false));
     }
 
     _cancelEditsForLock(element) {

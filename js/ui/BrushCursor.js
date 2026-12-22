@@ -8,7 +8,7 @@
  */
 const BRUSH_TOOLS = ['pen', 'eraser'];
 const MIN_DIAMETER = 4;
-const OPEN_DIALOG_SELECTOR = '.modal-overlay, .markdown-dialog-overlay, #settings-modal.open, dialog[open]';
+const OPEN_DIALOG_SELECTOR = '.modal-overlay, #settings-modal.open, dialog[open]';
 
 export class BrushCursor {
     constructor(app) {

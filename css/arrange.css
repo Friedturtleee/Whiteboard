@@ -1,0 +1,13 @@
+/* Align / distribute buttons (js/app/Arrange.js): one row per axis, spacing in the last column. */
+#arrange-section { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+#arrange-section[hidden] { display: none; }
+#arrange-section button {
+    display: flex; align-items: center; justify-content: center;
+    min-height: 32px; padding: 0; border-radius: var(--radius-control);
+}
+#arrange-section .material-symbols-outlined { font-size: 20px; }
+#arrange-section button:disabled { opacity: 0.4; cursor: default; }
+@media (pointer: coarse) {
+    #arrange-section button { min-height: 44px; }
+    #arrange-section .material-symbols-outlined { font-size: 24px; }
+}

@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
-    "test": "node --test ../tests/*.test.js"
+    "test": "node --test ../tests/*.test.js",
+    "test:cloud": "node e2e.mjs"
   },
   "keywords": [],
   "author": "",

@@ -1,7 +1,7 @@
 /**
- * TreeElement — tree visualization container element.
- * Supports: Binary Tree, BST, AVL, Red-Black Tree.
- * Can be created from text input or value list.
+ * TreeElement — a tree built from a list of values: BST, AVL, red-black, or binary in level order.
+ * Trees written as edges or parents are GraphElements now; the edge modes here only serve saved boards
+ * (the editor converts such a tree when it is changed, see js/app/StructureEditor.js).
  */
 import { i18n } from '../ui/I18n.js';
 import { Element } from '../core/Element.js';
@@ -30,7 +30,7 @@ export class TreeElement extends Element {
         this.inputMode = 'auto';
         this.label = 'Tree';
         this.hasWeights = false;
-        // Vertex numbering starts at 0 (the dialog's "0-based" checkbox, or a
+        // Vertex numbering starts at 0 (set in the editor, or a
         // 0 detected by the contest-format parser). Persisted in serialize().
         this.zeroBased = false;
         this._nodeValueOverrides = {};
@@ -43,7 +43,7 @@ export class TreeElement extends Element {
     /**
      * Build tree from text input.
      * @param {string} text
-     * @param {string} mode - 'auto' | 'rooted' | 'parent' | 'edge' | 'values'
+     * @param {string} mode - 'auto' | 'rooted' | 'parent' | 'edge' | 'values' | 'level'
      * @returns {string|null} error message if validation fails, null on success
      */
     buildFromText(text, mode = 'auto', forceZeroBased = false) {
@@ -51,7 +51,7 @@ export class TreeElement extends Element {
         if (input.length > MAX_TREE_INPUT_LENGTH) {
             return '樹資料不得超過 1 MB。';
         }
-        if (!['auto', 'rooted', 'parent', 'edge', 'values'].includes(mode)) {
+        if (!['auto', 'rooted', 'parent', 'edge', 'values', 'level'].includes(mode)) {
             return '未知的樹輸入格式。';
         }
         let result;
@@ -92,9 +92,10 @@ export class TreeElement extends Element {
         } else if (mode === 'edge') {
             const lines = input.trim().split('\n').map(l => l.trim()).filter(l => l);
             result = TreeParser.parseEdgeFormat(lines);
+        } else if (mode === 'level') {
+            result = TreeParser.buildLevelOrder(TreeParser.splitValues(input));
         } else {
-            // values mode
-            const values = input.trim().split(/[\s,\n]+/).filter(v => v);
+            const values = TreeParser.splitValues(input);
             if (values.length > MAX_TREE_NODES) {
                 return '節點數不可超過 ' + MAX_TREE_NODES + '。';
             }
@@ -135,6 +136,7 @@ export class TreeElement extends Element {
         TreeLayout.layout(this.root, {
             nodeRadius: this.nodeRadius,
             hasWeights: this.hasWeights,
+            showSides: this.inputMode === 'level',
             nodeSpacingX: this.nodeRadius * 2.5,
             levelSpacingY: this.nodeRadius * 3.5,
             startX: 0,
@@ -681,7 +683,7 @@ export class TreeElement extends Element {
             : 18;
         this.inputText = data.inputText || '';
         this.inputMode = data.inputMode || 'auto';
-        if (!['auto', 'rooted', 'parent', 'edge', 'values'].includes(this.inputMode)) {
+        if (!['auto', 'rooted', 'parent', 'edge', 'values', 'level'].includes(this.inputMode)) {
             throw new TypeError('Saved tree input mode is invalid.');
         }
         if (data.zeroBased !== undefined && typeof data.zeroBased !== 'boolean') {

@@ -2,7 +2,6 @@
  * Matrix / Stack / Queue cell selection, keyboard navigation, clipboard and batch edits.
  * Installed onto App.prototype (see installAppModules in ./index.js).
  */
-import { splitDataTokens } from '../core/DataTokens.js?v=2';
 import { MATRIX_CLIPBOARD_TYPE, encodeMatrixClipboard, planMatrixPaste } from '../core/MatrixClipboard.js';
 import { MAX_DATA_STRUCTURE_INPUT_LENGTH } from './constants.js';
 
@@ -95,46 +94,28 @@ export class MatrixCellsModule {
         this._refreshUI();
     }
 
-    _editSelectedMatrixCells(el) {
-        if (!el || el.type !== 'matrix' || el.locked || this.cloudBoards?.isReadOnly ||
-            !el.selectedCells || el.selectedCells.size < 2) return;
-
-        const cells = [...el.selectedCells]
-            .map(key => String(key).split(',').map(Number))
-            .filter(([row, col]) => Number.isInteger(row) && Number.isInteger(col) &&
-                row >= 0 && row < el.rows && col >= 0 && col < el.cols && el.data[row]?.[col] !== undefined)
-            .sort(([rowA, colA], [rowB, colB]) => rowA - rowB || colA - colB);
-        if (cells.length < 2) return;
-
-        this.textInputDialog.show({
-            element: el,
-            title: `編輯選取的 ${cells.length} 格`,
-            placeholder: `單一值填滿所有選取格；或輸入 ${cells.length} 個值。\n例：1 2 3`,
-            onConfirm: text => {
-                if (text.length > MAX_DATA_STRUCTURE_INPUT_LENGTH) {
-                    return '輸入資料不得超過 1 MB。';
-                }
-                const values = splitDataTokens(text, { multiline: true });
-                if (values.length !== 1 && values.length !== cells.length) {
-                    return `輸入 1 個值套用全部，或輸入 ${cells.length} 個值。`;
-                }
-
-                return this._applyMatrixCellValues(el, cells, values);
-            }
-        });
-    }
-
     _applyMatrixCellValues(el, cells, values) {
         const oldData = el.data.map(row => [...row]);
-        const newData = oldData.map(row => [...row]);
+        // Cells beyond the edge (a larger pasted block) make the matrix grow.
+        const rowCount = Math.max(oldData.length, ...cells.map(([row]) => row + 1));
+        const colCount = Math.max(el.cols, ...cells.map(([, col]) => col + 1));
+        const newData = Array.from({ length: rowCount }, (_, row) =>
+            Array.from({ length: colCount }, (_, col) => oldData[row]?.[col] ?? ''));
         cells.forEach(([row, col], index) => {
             newData[row][col] = values.length === 1 ? values[0] : values[index];
         });
-        if (cells.every(([row, col]) => oldData[row][col] === newData[row][col])) return null;
+        if (cells.every(([row, col]) => oldData[row]?.[col] === newData[row][col])) return null;
         const newText = el.getTextFromData(newData);
         if (newText.length > MAX_DATA_STRUCTURE_INPUT_LENGTH) return '輸入資料不得超過 1 MB。已保留原值。';
         const apply = data => {
-            el.data = data.map(row => [...row]); el.updateTextFromData(); this.renderer.markDirty();
+            el.data = data.map(row => [...row]);
+            if (el.rows !== data.length || el.cols !== data[0].length) {
+                el.rows = data.length; el.cols = data[0].length;
+                el.selectedCells = new Set();
+                el._updateSize();
+                this._updateConnectedLines([el.id]);
+            }
+            el.updateTextFromData(); this.renderer.markDirty();
         };
         apply(newData);
         this.history.push({

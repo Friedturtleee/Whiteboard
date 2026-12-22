@@ -36,7 +36,7 @@ payload / 檔案 / 剪貼簿
   - 若瀏覽器拒絕寫入剪貼簿（例如非 HTTPS），且之後沒有在頁面內再複製其他東西，則維持舊行為：白板物件優先。
   - 矩陣儲存格的複製／貼上不受影響（`_bindMatrixClipboard` 先處理）。
 - **拖放**：把圖片、`.json`、`.txt`／`.in`／`.csv`／`.tsv`／`.md`、`.svg` 檔或文字拖到畫布，會放在放開的位置。網頁上的遠端圖片不會被下載（請先下載或複製圖片）。
-- **匯入對話框**：上方工具列「匯入」按鈕（`#btn-import`，由程式插入在「匯入 JSON」旁）。可選類型（自動偵測／圖論／樹／矩陣…），貼上文字、選檔或把檔案拖進對話框；對話框中貼上圖片會直接匯入。
+- **匯入對話框**：上方「檔案」選單的「貼上或匯入資料…」（`#btn-import`）。可選類型（自動偵測／圖論／樹／矩陣…），貼上文字、選檔或把檔案拖進對話框；對話框中貼上圖片會直接匯入。
 - **匯入為：…**：自動偵測遇到多種可能（例如 `5 4` 加 4 行邊可能是圖或樹）時，結果 toast 會列出其他類型；點擊會以該類型重新匯入並取代剛剛匯入的物件（仍是一次 undo）。只在該次匯入仍是最新一步時可切換。
 - 「匯入 JSON」按鈕仍是「取代整個白板」；新的匯入預設是「合併」。
 
@@ -44,8 +44,8 @@ payload / 檔案 / 剪貼簿
 
 | 類型 | 辨識的輸入 |
 | --- | --- |
-| 圖論 `graph` | `N M` + M 行 `u v [w]`；`N` + N 行鄰接列表（`deg v1 … vdeg`）；無標頭的 `u v [w]` 列（自動推算 N、M）；0 起始編號自動判斷。 |
-| 樹 `tree` | `N` + N−1 行邊；`N` + 一行 N−1 個父節點（Codeforces `p2 … pN`）；`N` + 一行 N 個父節點（根為 0／-1）；每行一個父節點；`N N−1` 標頭；無標頭邊列表。 |
+| 圖論 `graph` | `N M` + M 行 `u v [w]`；`N` + N 行鄰接列表（`deg v1 … vdeg`）或 `a: b c`；無標頭的 `u v [w]`；`a -> b`、`a -- b`、`a->b: 5`；節點可用名稱（含空白時加雙引號）；0 起始編號與有向自動判斷。 |
+| 樹 `tree` | `N` + N−1 行邊；`N` + 一行 N−1 個父節點（Codeforces `p2 … pN`）；`N` + 一行 N 個父節點（根為 0／-1）；每行一個父節點；`N N−1` 標頭；無標頭邊列表。單行數值建成 BST。 |
 | 矩陣 `matrix` | 空白／逗號／Tab 分隔的多行；`R C` 標頭會去掉；`#..#` 字元網格（可有 `H W` 標頭）一格一字元；`N` + 一行 N 個值、或單行數值 → 1×N。 |
 | 堆疊／佇列 | 只作為替代選項（一維數值清單），或以 `hint`／`as` 指定。 |
 | Markdown | 含標題、程式碼區塊、`$$`、表格、清單等 Markdown 記號。 |
@@ -53,6 +53,8 @@ payload / 檔案 / 剪貼簿
 | 文字 | 其他一般文字 → 文字方塊。 |
 
 「`N M` 且 M = N−1」同時可能是圖與樹：預設為圖，樹作為「匯入為」選項。
+
+圖與樹共用 `js/graph/StructureInput.js` 解析，也都建立 `graph` 元素：匯入為「圖論」時以一般圖排版，匯入為「樹」時 `layout` 為 `'tree'`（有根）。只有數值列表會建立 `tree` 元素（BST／AVL／紅黑樹／層序二元樹）。
 
 ## `window.CPWhiteboard`
 
@@ -77,10 +79,10 @@ window.CPWhiteboard.canImport()        // 唯讀雲端白板為 false
 // 指定類型（kind 即為 importer id；也可用 { kind: 'text', text, hint: 'graph' }）
 { kind: 'graph', text: '4 3\n1 2\n2 3 7\n3 4', options: { directed: true, zeroBased: false, mode: 'edge-list' } }
 { kind: 'graph', data: { n: 4, edges: [[1, 2], [2, 3, 7], { u: 3, v: 4 }], directed: false } }
-{ kind: 'tree', text: '5\n1 1 2 2', options: { treeType: 'tree' } }   // treeType: tree|binary|bst|avl|rb|euler
+{ kind: 'tree', text: '5\n1 1 2 2', options: { root: 1 } }            // treeType: 'euler' 會加上進出時間
 { kind: 'tree', data: { parents: [0, 1, 1, 2] } }
 { kind: 'tree', data: { n: 3, edges: [[1, 2], [1, 3]] } }
-{ kind: 'tree', data: [5, 2, 8, 1], options: { treeType: 'bst' } }       // 數值列表建 BST/AVL/紅黑樹
+{ kind: 'tree', data: [5, 2, 8, 1], options: { treeType: 'bst' } }       // 數值列表：treeType 為 bst|avl|rb|binary（層序）
 { kind: 'matrix', text: '2 3\n1 2 3\n4 5 6' }
 { kind: 'matrix', data: [[1, 2], [3, null]] }                            // null → 空格
 { kind: 'array', data: [3, 1, 4, 1, 5] }                                 // 1×N 矩陣
@@ -109,7 +111,7 @@ window.CPWhiteboard.canImport()        // 唯讀雲端白板為 false
 | `keepPosition` | `true` 時不移動（保留 JSON 中的座標）。 |
 | `select` | 預設 `true`，匯入後選取。 |
 | `fit` | 預設 `true`，物件大於畫面時自動縮放到全部可見。 |
-| `directed`、`zeroBased`、`mode`、`treeType` | 傳給圖／樹 importer。 |
+| `directed`、`zeroBased`、`root`、`mode`、`treeType` | 傳給圖／樹 importer；`mode` 為 `edge-list`、`adj-list`、`edge`、`parent`、`rooted` 或 `values`，省略時自動偵測。 |
 | `mode: 'replace'` | 白板 JSON 取代整個白板（需使用者確認、清除 undo 歷史）。 |
 
 只接受布林、有限數值與 256 字以內的字串；其他值會被忽略。

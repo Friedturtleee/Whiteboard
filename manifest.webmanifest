@@ -1,0 +1,11 @@
+{
+    "name": "CP WhiteBoard",
+    "short_name": "WhiteBoard",
+    "description": "Competitive programming whiteboard",
+    "start_url": "./",
+    "scope": "./",
+    "display": "standalone",
+    "background_color": "#1e1e1e",
+    "theme_color": "#1e1e1e",
+    "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

@@ -7,10 +7,43 @@ import { CameraViewModule } from './CameraView.js';
 import { MatrixCellsModule } from './MatrixCells.js';
 import { InlineEditingModule } from './InlineEditing.js';
 import { ElementDialogsModule } from './ElementDialogs.js';
+import { MarkdownEditorModule } from './MarkdownEditor.js';
+import { DataEditorModule } from './DataEditor.js';
+import { StructureEditorModule } from './StructureEditor.js';
+import { CopyAsInputModule } from './CopyAsInput.js';
+import { ExampleBoardModule } from './ExampleBoard.js';
+import { LocalBoardsModule } from './LocalBoards.js';
+import { BackupModule } from './Backup.js';
+import { GraphMarksModule } from './GraphMarks.js';
+import { ArrangeModule } from './Arrange.js';
+import { ImageExportModule } from './ImageExport.js';
+import { MatrixMarksModule } from './MatrixMarks.js';
+import { LineConnectionsModule } from './LineConnections.js';
+import { SequenceKeysModule } from './SequenceKeys.js';
 import { SettingsModule } from './Settings.js';
 import { AutosaveModule } from './Autosave.js';
 
-export const APP_MODULES = [CameraViewModule, MatrixCellsModule, InlineEditingModule, ElementDialogsModule, SettingsModule, AutosaveModule];
+export const APP_MODULES = [
+    CameraViewModule,
+    MatrixCellsModule,
+    InlineEditingModule,
+    ElementDialogsModule,
+    MarkdownEditorModule,
+    DataEditorModule,
+    StructureEditorModule,
+    CopyAsInputModule,
+    ExampleBoardModule,
+    LocalBoardsModule,
+    BackupModule,
+    GraphMarksModule,
+    ArrangeModule,
+    ImageExportModule,
+    MatrixMarksModule,
+    LineConnectionsModule,
+    SequenceKeysModule,
+    SettingsModule,
+    AutosaveModule
+];
 
 export function installAppModules(AppClass, modules = APP_MODULES) {
     for (const Module of modules) {

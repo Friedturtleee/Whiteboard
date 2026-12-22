@@ -1,6 +1,6 @@
 /**
- * ToolSettings — per-tool option definitions (size / stroke / opacity) shown in the property panel
- * while a drawing tool is active, plus loading of the extra settings keys they use.
+ * ToolSettings — per-tool option definitions (size / stroke / opacity) shown in the options panel beside
+ * the toolbar (ToolOptions.js) while a drawing tool is active.
  *
  * Values live in `app.settings`, are validated by `App._loadSettings()` and persisted with
  * `App._saveSettings()` (localStorage `wb_settings`).
@@ -28,7 +28,7 @@ const SHAPE_STROKE = {
 
 /**
  * Tool → option config. `size` describes the size control; `opacity` adds the opacity slider;
- * `color: false` hides the colour grid.
+ * `color: false` hides the colours. Tools without an entry only offer the colour.
  */
 export const TOOL_OPTIONS = Object.freeze({
     pen: {
@@ -53,11 +53,8 @@ export const TOOL_OPTIONS = Object.freeze({
     arrow: { color: true, opacity: false, size: SHAPE_STROKE }
 });
 
-/** Panel title per tool (Traditional Chinese; I18n translates at runtime). */
-export const TOOL_TITLES = Object.freeze({
-    pen: '畫筆', eraser: '橡皮擦', rectangle: '矩形', circle: '圓形', line: '線段', arrow: '箭頭',
-    text: '文字', markdown: 'Markdown', matrix: '矩陣', stack: '堆疊', queue: '佇列', tree: '樹', graph: '圖論'
-});
+/** What to do on the board with a tool that places an object instead of drawing one. */
+export const PLACEMENT_HINT = '點一下白板放置';
 
 export function clampSetting(key, value) {
     const range = TOOL_SETTING_RANGES[key];

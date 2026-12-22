@@ -4,6 +4,7 @@
  */
 
 import { DEFAULT_ZOOM, CAMERA_ANIMATION_MS, ZOOM_STEP_FACTOR, WHEEL_ZOOM_K, WHEEL_ZOOM_MAX_DELTA_PX, WHEEL_LINE_PX, WHEEL_PAGE_PX } from './constants.js';
+import { getOpenSidePanel } from '../ui/SidePanel.js';
 
 export class CameraViewModule {
     // ═════════════════════════════════════════════════════
@@ -36,6 +37,17 @@ export class CameraViewModule {
             const a = camera.worldToScreen(minX, minY), b = camera.worldToScreen(maxX, maxY);
             if (a.x >= viewport.x && a.y >= viewport.y &&
                 b.x <= viewport.x + viewport.width && b.y <= viewport.y + viewport.height) return false;
+            // Partly visible and small enough: pan the shortest way. Anything further away is centred.
+            const pan = (from, to, start, size) => from < start ? start - from : Math.min(0, start + size - to);
+            const offScreen = b.x < viewport.x || a.x > viewport.x + viewport.width || b.y < viewport.y || a.y > viewport.y + viewport.height;
+            if (!offScreen && b.x - a.x <= viewport.width && b.y - a.y <= viewport.height) {
+                this._animateCamera({
+                    zoom: camera.zoom,
+                    x: camera.x - pan(a.x, b.x, viewport.x, viewport.width) / camera.zoom,
+                    y: camera.y - pan(a.y, b.y, viewport.y, viewport.height) / camera.zoom
+                }, { animate });
+                return true;
+            }
         }
         const from = { x: camera.x, y: camera.y, zoom: camera.zoom };
         const maxZoom = camera.maxZoom;
@@ -111,16 +123,39 @@ export class CameraViewModule {
         this._cameraAnimationTarget = this._cameraAnimation ? zoom : null;
     }
 
+    /** Free canvas area between the visible floating chrome, in canvas pixels. */
     _getCanvasWorkArea() {
         const canvas = this.canvas.getBoundingClientRect();
-        const toolbar = document.getElementById('toolbar').getBoundingClientRect();
-        const panels = document.getElementById('right-panels').getBoundingClientRect();
-        const topbar = document.getElementById('top-bar').getBoundingClientRect();
-        const zoombar = document.getElementById('zoom-bar').getBoundingClientRect();
-        const left = Math.max(24, toolbar.right - canvas.left + 20);
-        const top = Math.max(24, topbar.bottom - canvas.top + 20);
-        const right = Math.min(canvas.width - 24, panels.left - canvas.left - 20);
-        const bottom = Math.min(canvas.height - 24, zoombar.top - canvas.top - 20);
+        const rectOf = target => {
+            const element = typeof target === 'string' ? document.getElementById(target) : target;
+            const rect = element?.getBoundingClientRect();
+            return rect?.width && rect.height ? rect : null;
+        };
+        const area = { left: canvas.left, top: canvas.top, right: canvas.right, bottom: canvas.bottom };
+        const middle = (canvas.top + canvas.bottom) / 2;
+        // A column on the side takes width; a bar or sheet across the window takes height.
+        const avoid = target => {
+            const rect = rectOf(target);
+            if (!rect) return;
+            const across = rect.width > canvas.width * 0.7 || ['top-bar', 'zoom-bar', 'algorithm-player'].includes(target);
+            if (across) {
+                if ((rect.top + rect.bottom) / 2 < middle) area.top = Math.max(area.top, rect.bottom);
+                else area.bottom = Math.min(area.bottom, rect.top);
+            } else if (rect.left < canvas.left + canvas.width / 2) area.left = Math.max(area.left, rect.right);
+            else area.right = Math.min(area.right, rect.left);
+        };
+        const sidePanel = getOpenSidePanel()?.root;
+        for (const target of ['toolbar', 'tool-options', 'top-bar', 'zoom-bar', 'algorithm-player']) avoid(target);
+        if (sidePanel) avoid(sidePanel);
+        else {
+            avoid('property-panel');
+            // Collapsed, the layer list is a small button in the corner that is not worth avoiding.
+            if (this.layerPanel?.isOpen && canvas.width > 640) avoid('layer-panel');
+        }
+        const left = Math.max(24, area.left - canvas.left + 20);
+        const top = Math.max(24, area.top - canvas.top + 20);
+        const right = Math.min(canvas.width - 24, area.right - canvas.left - 20);
+        const bottom = Math.min(canvas.height - 24, area.bottom - canvas.top - 20);
         return { x: left, y: top, width: Math.max(24, right - left), height: Math.max(24, bottom - top) };
     }
 

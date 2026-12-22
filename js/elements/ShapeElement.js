@@ -129,22 +129,16 @@ export class ShapeElement extends Element {
             );
             return distanceSquared < tolSquared;
         }
+        // The outline is drawn half outside the bounds; grabbing it a little beside must still work.
+        const b = this.getBounds();
+        if (!(b.w > 0 && b.h > 0)) return false;
+        const { x, y } = this.toLocalPoint(wx, wy);
+        const tol = (Number(this.strokeWidth) || 0) / 2 + 4 / (camera?.zoom || 1);
         if (this.shapeType === 'circle' || this.shapeType === 'ellipse') {
-            const b = this.getBounds();
-            let lx = wx, ly = wy;
-            if (this.rotation) {
-                const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
-                const cos = Math.cos(-this.rotation), sin = Math.sin(-this.rotation);
-                const dx = wx - cx, dy = wy - cy;
-                lx = cx + dx * cos - dy * sin;
-                ly = cy + dx * sin + dy * cos;
-            }
-            const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
-            const rx = b.w / 2, ry = b.h / 2;
-            if (rx === 0 || ry === 0) return false;
-            return ((lx - cx) / rx) ** 2 + ((ly - cy) / ry) ** 2 <= 1;
+            const rx = b.w / 2 + tol, ry = b.h / 2 + tol;
+            return ((x - b.x - b.w / 2) / rx) ** 2 + ((y - b.y - b.h / 2) / ry) ** 2 <= 1;
         }
-        return super.containsPoint(wx, wy, camera);
+        return x >= b.x - tol && x <= b.x + b.w + tol && y >= b.y - tol && y <= b.y + b.h + tol;
     }
 
     getConnectionPorts() {

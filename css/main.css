@@ -25,7 +25,7 @@ html, body {
 }
 
 /* Text fields must stay selectable even though the board chrome is not (Safari needs the prefix). */
-input, textarea, select, [contenteditable="true"], .markdown-preview-content, .dialog-error {
+input, textarea, select, [contenteditable="true"], .dialog-error {
     -webkit-user-select: text;
     user-select: text;
 }
@@ -44,6 +44,8 @@ input, textarea, select, [contenteditable="true"], .markdown-preview-content, .d
     user-select: none;
     -webkit-touch-callout: none;
 }
+/* The board fills the window: a focus ring would be a frame around the whole screen. */
+#main-canvas:focus-visible { outline: none; }
 
 #main-canvas.panning {
     cursor: grab;
@@ -94,6 +96,16 @@ input, textarea, select, [contenteditable="true"], .markdown-preview-content, .d
     border-radius: 0;
 }
 #text-edit-overlay.text-element-editor::-webkit-scrollbar { display: none; }
+
+/* An icon is always a 1em box. Without the icon font (offline, blocked) its ligature name would otherwise
+   spill over the neighbours as stray words. */
+.material-symbols-outlined {
+    flex: none;
+    width: 1em;
+    height: 1em;
+    overflow: hidden;
+    line-height: 1;
+}
 
 /* ===== Scrollbar ===== */
 ::-webkit-scrollbar {
@@ -237,7 +249,7 @@ button:focus-visible, [role="button"]:focus-visible, summary:focus-visible {
     align-items: center;
     justify-content: center;
     z-index: 99999;
-    transition: opacity 0.4s ease;
+    transition: opacity 0.2s ease;
 }
 #loading-screen.fade-out {
     opacity: 0;
@@ -396,4 +408,18 @@ body.brush-cursor-on #main-canvas { cursor: none !important; }
     margin: -1px 0 0 -1px;
     border-radius: 50%;
     background: var(--text-primary);
+}
+
+/* Renaming a graph node or setting an edge weight on the board */
+#text-edit-overlay.graph-inline-input {
+    padding: 0 6px;
+    color: var(--text-primary);
+    background: var(--bg-panel);
+    border: 1px solid var(--focus-ring);
+    border-radius: 6px;
+    font: 14px/30px Consolas, monospace;
+    text-align: center;
+    resize: none;
+    overflow: hidden;
+    white-space: pre;
 }

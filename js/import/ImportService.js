@@ -7,6 +7,7 @@
  */
 import { ELEMENT_TYPES } from '../core/Serializer.js?v=2';
 import { Serializer } from '../core/Serializer.js?v=2';
+import { freeSpot } from '../core/FreeSpot.js';
 import { validateWhiteboardElement } from '../core/WhiteboardElementValidation.js?v=2';
 import { IMPORT_LIMITS, importError, normalizeImportInput, normalizeHint, sanitizeOptions } from './ImportInput.js';
 
@@ -18,6 +19,7 @@ const ALTERNATIVE_MIN_CONFIDENCE = 0.1;
 const MAX_CLOUD_ELEMENT_CHARS = 3_900_000;
 const MAX_ALTERNATIVES = 4;
 
+const isJson = text => { try { JSON.parse(text); return true; } catch { return false; } };
 const isElementInstance = value => Boolean(value) && typeof value === 'object' &&
     typeof value.serialize === 'function' && typeof value.draw === 'function';
 
@@ -172,6 +174,8 @@ export class ImportService {
         const list = [input];
         if (input.kind === 'text') {
             const trimmed = input.text.trim();
+            // A board copied only in part would otherwise be read as an edge list of its words.
+            if (/^\{[^]*"elements"\s*:\s*\[/.test(trimmed) && !isJson(trimmed)) throw importError('JSON 檔案格式錯誤。');
             if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
                 try {
                     list.unshift({ ...input, kind: 'json', json: JSON.parse(trimmed), text: undefined });
@@ -335,10 +339,26 @@ export class ImportService {
         }
         const target = opts.at || this.viewportCenter();
         const all = boundsOf(elements);
-        const dx = Math.round(target.x - (all.x + all.w / 2));
-        const dy = Math.round(target.y - (all.y + all.h / 2));
+        let dx = Math.round(target.x - (all.x + all.w / 2));
+        let dy = Math.round(target.y - (all.y + all.h / 2));
+        if (!opts.at) {
+            const spot = this._freeSpot({ ...all, x: all.x + dx, y: all.y + dy });
+            dx += Math.round(spot.dx);
+            dy += Math.round(spot.dy);
+        }
         for (const el of elements) moveElement(el, dx, dy);
         return elements;
+    }
+
+    /** Pasting twice, or onto a busy board, must not pile objects up in the middle of the screen. */
+    _freeSpot(box) {
+        const size = this._viewportWorldSize();
+        if (!size || !(size.width > 0)) return { dx: 0, dy: 0 };
+        const centre = this.viewportCenter();
+        const view = { x: centre.x - size.width / 2, y: centre.y - size.height / 2, w: size.width, h: size.height };
+        const taken = this.app.elements.filter(el => !el.hidden).map(el => boundsOf([el]))
+            .filter(b => b.x < view.x + view.w && b.x + b.w > view.x && b.y < view.y + view.h && b.y + b.h > view.y);
+        return freeSpot(box, taken, view);
     }
 
     _commit(elements, opts) {
@@ -363,9 +383,16 @@ export class ImportService {
         const view = this._viewportWorldSize();
         if (!view) return;
         const b = boundsOf(elements);
+        const centre = this.viewportCenter();
         if (b.w > view.width * 0.95 || b.h > view.height * 0.95) {
             try { this.app._fitView?.(elements); } catch { /* optional */ }
+            return;
         }
+        // Placed beside other objects, it can stick out of the view: move the view just far enough.
+        const { camera } = this.app;
+        const excess = (from, size, middle, length) => Math.min(0, from - middle + length / 2) || Math.max(0, from + size - middle - length / 2);
+        const dx = excess(b.x, b.w, centre.x, view.width * 0.95), dy = excess(b.y, b.h, centre.y, view.height * 0.95);
+        if ((dx || dy) && camera?.pan) camera.pan(-dx * camera.zoom, -dy * camera.zoom);
     }
 
     async _replaceBoard(board, parsed) {

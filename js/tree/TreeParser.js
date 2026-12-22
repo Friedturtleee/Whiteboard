@@ -638,6 +638,40 @@ export class TreeParser {
     }
 
     /**
+     * Build a binary tree from a level-order list, as LeetCode writes it: "3 9 20 null null 15 7".
+     * null, # and - are missing children. Values may be any text.
+     */
+    static buildLevelOrder(tokens) {
+        if (tokens.length > MAX_TREE_NODES * 2) return { error: '節點數上限為 ' + MAX_TREE_NODES + '。' };
+        const isGap = token => /^(null|none|nil|#|-)$/i.test(token);
+        if (!tokens.length || isGap(tokens[0])) return { error: '第一個值是根節點，不可為空。' };
+        const createNode = value => ({ value, children: [], parent: null, x: 0, y: 0, meta: {} });
+        const root = createNode(tokens[0]);
+        const queue = [root];
+        let next = 1;
+        for (let head = 0; next < tokens.length; head++) {
+            const node = queue[head];
+            if (!node) return { error: '空節點不能再有子節點。' };
+            for (let side = 0; side < 2 && next < tokens.length; side++) {
+                const token = tokens[next++];
+                if (isGap(token)) continue;
+                if (!node.children.length) node.children.push(null, null);
+                const child = createNode(token);
+                child.parent = node;
+                node.children[side] = child;
+                queue.push(child);
+            }
+        }
+        if (queue.length > MAX_TREE_NODES) return { error: '節點數上限為 ' + MAX_TREE_NODES + '。' };
+        return { root, nodes: null };
+    }
+
+    /** Split "5, 2 [8 1]" into its values. */
+    static splitValues(text) {
+        return String(text).split(/[\s,;\[\]]+/).filter(Boolean);
+    }
+
+    /**
      * Build an AVL tree from a list of values.
      */
     static buildAVL(values) {

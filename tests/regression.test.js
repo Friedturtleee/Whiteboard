@@ -21,7 +21,7 @@ import { Camera } from '../js/canvas/Camera.js';
 import { Grid } from '../js/canvas/Grid.js';
 import { ShapeElement } from '../js/elements/ShapeElement.js';
 import { GraphElement } from '../js/graph/GraphElement.js';
-import { GraphParser } from '../js/graph/GraphParser.js';
+import { parseStructure } from '../js/graph/StructureInput.js';
 import { GraphLayout } from '../js/graph/GraphLayout.js';
 import { GraphRenderer, EDGE_LABEL_FONT } from '../js/graph/GraphRenderer.js';
 import { TreeElement } from '../js/tree/TreeElement.js';
@@ -67,7 +67,7 @@ function fakeI18nElement(className = '', childNodes = []) {
     return element;
 }
 
-test('English is the default UI language and Traditional Chinese is selectable', () => {
+test('interface text translates both ways between Traditional Chinese and English', () => {
     assert.equal(translateText('設定'), 'Settings');
     assert.equal(translateText('載入更多白板'), 'Load more boards');
     assert.equal(translateText('Owner', 'zh-TW'), '擁有者');
@@ -86,24 +86,20 @@ test('English is the default UI language and Traditional Chinese is selectable',
     assert.equal(translateText('Tree data format is invalid.', 'zh-TW'), '樹資料格式無效。');
     assert.equal(translateText('切換白板前，請先匯出或清除舊帳號的復原草稿。', 'en'), 'Before switching boards, export or clear the previous account\'s recovery draft.');
     assert.equal(translateText('Before switching boards, export or clear the previous account\'s recovery draft.', 'zh-TW'), '切換白板前，請先匯出或清除舊帳號的復原草稿。');
-    assert.equal(translateText('編輯矩陣'), 'Edit matrix');
+    assert.equal(translateText('矩陣'), 'Matrix');
     assert.equal(translateText('繁體中文'), 'Traditional Chinese');
     assert.equal(translateText('必要模組載入失敗'), 'A required module failed to load');
     assert.equal(translateText('Traditional Chinese', 'zh-TW'), '繁體中文');
     assert.equal(translateText('A required module failed to load', 'zh-TW'), '必要模組載入失敗');
-    assert.equal(translateText('編輯堆疊'), 'Edit stack');
-    assert.equal(translateText('編輯佇列'), 'Edit queue');
+    assert.equal(translateText('第 3 行：每行一條邊，權重寫在最後。'), 'Line 3: Write one edge per line, with the weight last.');
     assert.equal(translateText('編輯文字'), 'Edit text');
     assert.equal(translateText('文字編輯器'), 'Text editor');
     assert.equal(translateText('編輯儲存格內容'), 'Edit cell content');
-    assert.equal(translateText('Markdown 編輯器'), 'Markdown editor');
+    assert.equal(translateText('待辦清單'), 'Task list');
     assert.equal(translateText('Markdown 原始碼'), 'Markdown source');
-    assert.equal(translateText('編輯矩陣內容'), 'Edit matrix content');
-    assert.equal(translateText('編輯堆疊內容'), 'Edit stack content');
-    assert.equal(translateText('編輯佇列內容'), 'Edit queue content');
-    assert.equal(translateText('輸入矩陣資料；單一字元會填滿全部格子。'), 'Enter matrix data. One character fills every cell.');
-    assert.equal(translateText('Enter matrix data. One character fills every cell.', 'zh-TW'), '輸入矩陣資料；單一字元會填滿全部格子。');
-    assert.equal(translateText('數值以空格或換行分隔。'), 'Separate values with spaces or new lines.');
+    assert.equal(translateText('矩陣內容'), 'Matrix content');
+    assert.equal(translateText('堆疊內容'), 'Stack content');
+    assert.equal(translateText('佇列內容'), 'Queue content');
     assert.equal(translateText('編輯選取的 3 格'), 'Edit 3 selected cells');
     assert.equal(translateText('單一值填滿所有選取格；或輸入 3 個值。'), 'One value fills all selected cells; enter 3 values to set them individually.');
     assert.equal(translateText('輸入 1 個值套用全部，或輸入 3 個值。'), 'Enter one value for all selected cells or enter 3 values.');
@@ -112,9 +108,8 @@ test('English is the default UI language and Traditional Chinese is selectable',
     assert.equal(translateText('Edit 3 selected cells', 'zh-TW'), '編輯選取的 3 格');
     assert.equal(translateText('編輯選取的 3 格內容', 'en'), 'Edit values in 3 selected cells');
     assert.equal(translateText('Edit values in 3 selected cells', 'zh-TW'), '編輯選取的 3 格內容');
-    assert.equal(translateText('Edit queue content', 'zh-TW'), '編輯佇列內容');
+    assert.equal(translateText('Queue content', 'zh-TW'), '佇列內容');
     assert.equal(translateText('Edit cell content', 'zh-TW'), '編輯儲存格內容');
-    assert.equal(translateText('N M 後接 M 行邊：u v [w]', 'en'), 'N M followed by M edges: u v [w]');
     assert.equal(translateText('第 1 行權重須為有限數值。', 'en'), 'Weight on line 1 must be a finite number.');
     assert.equal(translateText('Weight on line 1 must be a finite number.', 'zh-TW'), '第 1 行權重須為有限數值。');
     assert.equal(translateText('標頭宣告 1 條邊，實際有 0 行。', 'en'), 'Header declares 1 edge, but 0 rows were found.');
@@ -129,7 +124,6 @@ test('English is the default UI language and Traditional Chinese is selectable',
     assert.equal(translateText('For N=2, provide 1 edge.', 'zh-TW'), 'N=2 時，需提供 1 條邊。');
     assert.equal(translateText('Tree edge data limit: 20000 rows.', 'zh-TW'), '樹邊資料上限為 20000 行。');
     assert.equal(translateText('Node IDs on line 3 must be positive integers.', 'zh-TW'), '第 3 行節點編號須為正整數。');
-    assert.equal(translateText('N 後接 N−1 行：u v [w]', 'en'), 'N followed by N−1 edges: u v [w]');
     assert.equal(translateText('第 2 行格式錯誤，應為 u v [w]。', 'en'), 'Invalid format on line 2. Expected u v [w].');
     assert.equal(translateText('第 2 行格式錯誤，應為 父節點 子節點 [w]。', 'en'), 'Invalid format on line 2. Expected parent child [w].');
     assert.equal(translateText('有 2 個節點無法連通。', 'en'), '2 nodes are disconnected.');
@@ -142,9 +136,8 @@ test('English is the default UI language and Traditional Chinese is selectable',
     assert.equal(translateText('Line 3: neighbor count must be a non-negative integer.', 'zh-TW'), '第 3 行：鄰居數 須為非負整數。');
     assert.equal(translateText('未知的圖輸入格式：edge-list', 'en'), 'Unknown graph input format: edge-list');
     assert.equal(translateText('Cloud service returned 503', 'zh-TW'), '雲端服務回應 503');
-    assert.equal(translateText('Markdown is too large to render. Shorten it to show the canvas preview.', 'zh-TW'), 'Markdown 資料過大，無法產生畫布預覽；請縮短內容。');
+    assert.equal(translateText('This Markdown is too long to show. Shorten it or split it up.', 'zh-TW'), 'Markdown 內容過長，無法顯示，請縮短或拆成多個。');
     assert.equal(translateText('確定清除「草稿」的未同步草稿？此操作無法復原。', 'en'), 'Clear unsynced draft “草稿”? This cannot be undone.');
-    assert.equal(translateText('N 後接 N−1 行：u v [w]\n例：\n4\n1 2', 'en'), 'N followed by N−1 edges: u v [w]\nExample:\n4\n1 2');
 });
 
 test('translation dictionary has no conflicting reverse labels', () => {
@@ -312,14 +305,10 @@ test('dynamic color-picker labels translate without changing their values', () =
         assert.equal(translateText('顏色 ' + color, 'en'), 'Color ' + color);
         assert.equal(translateText('Color ' + color, 'zh-TW'), '顏色 ' + color);
     }
-    for (const channel of ['R', 'G', 'B']) {
-        assert.equal(translateText(channel + ' 色彩分量', 'en'), channel + ' color component');
-        assert.equal(translateText(channel + ' color component', 'zh-TW'), channel + ' 色彩分量');
-    }
 });
 
 test('static user-facing messages have bilingual translations', () => {
-    const files = ['../js/app.js', '../js/network/CloudBoards.js', '../js/network/Collaboration.js'];
+    const files = ['../js/app.js', '../js/network/CloudBoards.js'];
     const callPattern = /(?:new\s+Error|alert|confirm|prompt|_toast)\s*\(\s*(['"`])((?:\\[\s\S]|(?!\1)[^\\])*)\1/gs;
     const decodeString = value => value.replace(/\\([nrt\\'"`])/g, (_, character) => ({
         n: '\n', r: '\r', t: '\t', '\\': '\\', "'": "'", '"': '"', '`': '`'
@@ -350,18 +339,11 @@ test('cloud and collaboration prompts translate in both languages', () => {
         ['確定刪除白板「Demo」？', 'Delete board “Demo”?'],
         ['雲端服務回應 503；新白板的清理尚未完成：雲端服務回應 500', 'Cloud service returned 503; cleanup of the new board is still pending: Cloud service returned 500'],
         ['未同步草稿：', 'Unsynced draft:'],
-        ['分享選項：1 建立唯讀連結；2 邀請／更新成員；3 管理連結；4 管理成員。', 'Sharing: 1) Create read-only link; 2) Invite/update member; 3) Manage links; 4) Manage members.'],
-        ['連結有效天數（1–90）：', 'Link expiry in days (1–90):'],
-        ['唯讀分享連結：', 'Read-only share link:'],
-        ['輸入已註冊且驗證的帳號電子郵件：', 'Enter a verified account email:'],
-        ['權限（editor 或 viewer）：', 'Role (editor or viewer):'],
-        ['權限須為 editor 或 viewer。', 'Choose editor or viewer.'],
-        ['成員權限已新增或更新。對方須完成註冊與電子郵件驗證。', 'Member invited or updated. They must register and verify their email.'],
-        ['分享連結已撤銷。', 'Share link revoked.'],
+        ['唯讀分享連結', 'Read-only share link'],
+        ['7 天後到期', 'Expires in 7 days'],
+        ['無法開啟上次的雲端白板：請先登入帳號。', 'Could not open your last cloud board: ' + translateText('請先登入帳號。', 'en')],
         ['目前沒有有效的分享連結。', 'No active share links.'],
         ['目前沒有受邀成員。', 'No invited members.'],
-        ['成員已移除。', 'Member removed.'],
-        ['成員權限已更新。', 'Member role updated.'],
         ['帳號已切換。未同步修改已存為舊帳號的本機草稿。', 'Account changed. Unsynced edits are saved locally under the previous account.'],
         ['白板過大，無法保存在本機。已設為唯讀，請匯出 JSON。', 'This board is too large to save locally. It is read-only; export a JSON backup.'],
         ['貼上資料不得超過 1 MB。', 'Pasted data must not exceed 1 MB.'],
@@ -388,10 +370,10 @@ test('cloud and collaboration prompts translate in both languages', () => {
 
 test('graph and tree validation errors translate in both languages', () => {
     const errors = [
-        [GraphParser.parse('2 1\nx 2').error, 'Node IDs on line 2 must be safe integers.'],
-        [GraphParser.parse('2\n9007199254740992 1 2\n0', false, false, 'adj-list').error, 'Line 2: neighbor count is out of range.'],
-        [GraphParser.parse('\n9007199254740992\n0', false, false, 'adj-list').error, 'Line 2: N is out of range.'],
-        [GraphParser.parse('\n2\nx\n0', false, false, 'adj-list').error, 'Line 3: neighbor count must be a non-negative integer.'],
+        [parseStructure('2 1\nx 2', { format: 'edge-list' }).error, 'Node IDs on line 2 must be between 1 and 2.'],
+        [parseStructure('2\n9007199254740992 1 2\n0', { format: 'adjacency' }).error, 'Line 2: neighbor count is out of range.'],
+        [parseStructure('\n9007199254740992\n0', { format: 'adjacency' }).error, 'Line 2: N is out of range.'],
+        [parseStructure('\n2\nx\n0', { format: 'adjacency' }).error, 'Line 3: neighbor count must be a non-negative integer.'],
         [TreeParser.parseContestFormat(['2', 'x 2']).error, 'Node IDs on line 2 must be non-negative integers.'],
         [TreeParser.parseContestFormat(['2', '1 1']).error, 'Self-edges are not allowed on line 2.'],
         [TreeParser.autoDetectAndParse('0\n3\n2\n3').error, '3 nodes are unreachable from the root.']
@@ -458,8 +440,8 @@ test('textarea labels translate while user-entered content remains unchanged', (
     globalThis.document = { createTreeWalker: () => ({ nextNode: () => null }) };
     globalThis.NodeFilter = { SHOW_TEXT: 4 };
     const attributes = new Map([
-        ['aria-label', '編輯矩陣內容'],
-        ['placeholder', '請輸入資料…']
+        ['aria-label', '矩陣內容'],
+        ['placeholder', '範例']
     ]);
     const textarea = {
         nodeType: 1,
@@ -484,15 +466,15 @@ test('textarea labels translate while user-entered content remains unchanged', (
         i18n.apply(textarea);
         i18n.applyAttributes(editable);
         i18n.applyText(textNode);
-        assert.equal(attributes.get('aria-label'), 'Edit matrix content');
-        assert.equal(attributes.get('placeholder'), 'Enter data…');
+        assert.equal(attributes.get('aria-label'), 'Matrix content');
+        assert.equal(attributes.get('placeholder'), 'Examples');
         assert.equal(editableAttributes.get('aria-label'), '使用者內容');
         assert.equal(textNode.data, '使用者輸入');
         assert.equal(textarea.value, 'user-entered matrix data');
         i18n.locale = 'zh-TW';
         i18n.apply(textarea);
-        assert.equal(attributes.get('aria-label'), '編輯矩陣內容');
-        assert.equal(attributes.get('placeholder'), '請輸入資料…');
+        assert.equal(attributes.get('aria-label'), '矩陣內容');
+        assert.equal(attributes.get('placeholder'), '範例');
         assert.equal(textNode.data, '使用者輸入');
         assert.equal(textarea.value, 'user-entered matrix data');
     } finally {
@@ -504,12 +486,12 @@ test('textarea labels translate while user-entered content remains unchanged', (
     }
 });
 
-test('Markdown preview labels translate while authored markup remains unchanged', () => {
+test('authored Markdown is never translated while it is laid out', () => {
     const previousLocale = i18n.locale;
     const previousDocument = globalThis.document;
     const previousNodeFilter = globalThis.NodeFilter;
     const previewAttributes = new Map([
-        ['aria-label', 'Markdown 預覽'],
+        ['aria-label', '編輯'],
         ['title', '編輯文字']
     ]);
     const imageAttributes = new Map([
@@ -519,16 +501,16 @@ test('Markdown preview labels translate while authored markup remains unchanged'
     const previewText = { data: '使用者撰寫的內容', parentElement: null };
     const preview = {
         nodeType: 1,
-        className: 'markdown-preview-content',
+        className: 'md-render-container',
         matches: () => false,
-        closest(selector) { return selector.includes('.markdown-preview-content') ? this : null; },
+        closest(selector) { return selector.includes('.md-render-container') ? this : null; },
         getAttribute(name) { return previewAttributes.get(name) ?? null; },
         setAttribute(name, value) { previewAttributes.set(name, value); },
         querySelectorAll: () => [image]
     };
     const image = {
         matches: () => false,
-        closest(selector) { return selector.includes('.markdown-preview-content') ? preview : null; },
+        closest(selector) { return selector.includes('.md-render-container') ? preview : null; },
         getAttribute(name) { return imageAttributes.get(name) ?? null; },
         setAttribute(name, value) { imageAttributes.set(name, value); }
     };
@@ -544,7 +526,7 @@ test('Markdown preview labels translate while authored markup remains unchanged'
     try {
         i18n.locale = 'en';
         i18n.apply(preview);
-        assert.equal(previewAttributes.get('aria-label'), 'Markdown preview');
+        assert.equal(previewAttributes.get('aria-label'), '編輯');
         assert.equal(previewAttributes.get('title'), '編輯文字');
         assert.equal(imageAttributes.get('alt'), '編輯文字');
         assert.equal(imageAttributes.get('title'), '編輯文字');
@@ -552,7 +534,7 @@ test('Markdown preview labels translate while authored markup remains unchanged'
 
         i18n.locale = 'zh-TW';
         i18n.apply(preview);
-        assert.equal(previewAttributes.get('aria-label'), 'Markdown 預覽');
+        assert.equal(previewAttributes.get('aria-label'), '編輯');
         assert.equal(previewAttributes.get('title'), '編輯文字');
         assert.equal(imageAttributes.get('alt'), '編輯文字');
         assert.equal(imageAttributes.get('title'), '編輯文字');
@@ -1039,15 +1021,15 @@ test('invalid oversized sequence input does not replace existing data', () => {
 
 test('undirected adjacency rows collapse reciprocal references but retain parallel edges', () => {
     const input = ['3', '2 2 2', '2 1 1', '0'].join('\n');
-    const result = GraphParser.parse(input, false, false, 'adj-list');
+    const result = parseStructure(input, { format: 'adjacency', directed: false });
     assert.equal(result.error, undefined);
     assert.equal(result.edges.length, 2);
-    assert.ok(result.edges.every(edge => !edge.directed));
+    assert.equal(result.directed, false);
 });
 
 test('directed adjacency rows preserve reciprocal arcs and self-loops', () => {
     const input = ['2', '2 1 2', '1 1'].join('\n');
-    const result = GraphParser.parse(input, true, false, 'adj-list');
+    const result = parseStructure(input, { format: 'adjacency', directed: true });
     assert.equal(result.error, undefined);
     assert.deepEqual(result.edges.map(({ u, v }) => [u, v]), [
         ['1', '1'], ['1', '2'], ['2', '1']
@@ -1056,23 +1038,23 @@ test('directed adjacency rows preserve reciprocal arcs and self-loops', () => {
 
 test('adjacency parser rejects edge counts above its supported work limit', () => {
     const input = ['1', '100001'].join('\n');
-    assert.match(GraphParser.parse(input, false, false, 'adj-list').error, /100,000/);
-    assert.match(GraphParser.parse('x'.repeat(1000001)).error, /1 MB/);
+    assert.match(parseStructure(input, { format: 'adjacency' }).error, /100,000/);
+    assert.match(parseStructure('x'.repeat(1000001)).error, /1 MB/);
 });
 
 test('contest graph input stores optional weights on edges', () => {
-    assert.match(GraphParser.parse('2 1\n1 2 nope').error, /有限數值/);
-    const graph = GraphParser.parse('4 4\n1 2 5\n3 2 6\n2 4 -3\n4 1 0');
+    assert.equal(parseStructure('2 1\n1 2 nope').edges[0].w, 'nope');     // e.g. automaton transitions
+    const graph = parseStructure('4 4\n1 2 5\n3 2 6\n2 4 -3\n4 1 0');
     assert.equal(graph.error, undefined);
     assert.deepEqual(graph.edges.map(edge => edge.w), ['5', '6', '-3', '0']);
-    assert.ok([...graph.nodes.values()].every(node => node.nodeWeight === null));
+    assert.equal(graph.weighted, true);
 });
 
-test('contest graph input supports zero-based node IDs when selected', () => {
+test('contest graph input detects zero-based node IDs', () => {
     const input = '4 3\n0 1\n1 2 8\n2 3';
-    assert.match(GraphParser.parse(input).error, /介於/);
+    assert.match(parseStructure(input, { zeroBased: false }).error, /介於/);
     const graph = new GraphElement();
-    assert.equal(graph.buildFromText(input, false, true), null);
+    assert.equal(graph.buildFromText(input), null);
     assert.deepEqual([...graph.nodes.keys()], ['0', '1', '2', '3']);
     assert.equal(graph.edges[1].w, '8');
     assert.equal(graph.zeroBased, true);
@@ -1195,7 +1177,7 @@ test('invalid graph edits leave the previous graph intact', () => {
     assert.equal(graph.buildFromText('2 1\n1 2'), null);
     const previousNodes = [...graph.nodes.keys()];
     const previousText = graph.inputText;
-    assert.match(graph.buildFromText('2 1\n1 3'), /介於/);
+    assert.match(graph.buildFromText('2 1\n1 3', { format: 'edge-list' }), /介於/);
     assert.deepEqual([...graph.nodes.keys()], previousNodes);
     assert.equal(graph.inputText, previousText);
 });
@@ -1408,7 +1390,7 @@ test('collision repair keeps a larger dense graph force-laid out without overlap
     assert.ok(new Set([...nodes.values()].map(node => Math.round(node.x * 1e6))).size > 110);
 });
 
-test('graph preview relayout uses the requested frame size rather than its previous auto expansion', () => {
+test('graph relayout wraps the drawing tightly, and a rebuild of the same graph keeps a manual size', () => {
     const graph = new GraphElement();
     const crowdedInput = ['50 49', ...Array.from(
         { length: 49 }, (_, index) => `${index + 1} ${index + 2}`
@@ -1417,17 +1399,16 @@ test('graph preview relayout uses the requested frame size rather than its previ
     assert.equal(graph.buildFromText(crowdedInput), null);
     assert.ok(graph.width > 400 || graph.height > 350);
     assert.equal(graph.buildFromText('2 1\n1 2'), null);
-    assert.equal(graph.width, 400);
-    assert.equal(graph.height, 350);
+    assert.ok(graph.width < 250 && graph.height < 250);
 
     graph.onResizeStart();
     graph.onResize(600, 500);
-    assert.equal(graph.buildFromText('2 1\n1 2'), null);
+    assert.equal(graph.buildFromText('2 1\n1 2 9'), null);
     assert.equal(graph.width, 600);
     assert.equal(graph.height, 500);
 });
 
-test('graph base frame size survives JSON restore and controls later relayouts', () => {
+test('a resized graph keeps its size through JSON restore and weight edits', () => {
     const graph = new GraphElement();
     assert.equal(graph.buildFromText('2 1\n1 2'), null);
     graph.onResizeStart();
@@ -1441,7 +1422,7 @@ test('graph base frame size survives JSON restore and controls later relayouts',
     };
     Serializer.loadJSONData(app, { elements: [graph.serialize()] });
     const restored = app.elements[0];
-    assert.equal(restored.buildFromText('2 1\n1 2'), null);
+    assert.equal(restored.buildFromText('2 1\n1 2 5'), null);
     assert.equal(restored.width, 620);
     assert.equal(restored.height, 480);
 });
@@ -1465,8 +1446,8 @@ test('graph resize undo and redo restore the relayout base size', () => {
     assert.equal(graph.buildFromText(input), null);
     history.undo();
     assert.equal(graph.buildFromText(input), null);
-    assert.equal(graph.width, 400);
-    assert.equal(graph.height, 350);
+    assert.equal(graph.width, fromBounds.w);
+    assert.equal(graph.height, fromBounds.h);
     history.redo();
     assert.equal(graph.buildFromText(input), null);
     assert.equal(graph.width, 620);
@@ -1571,7 +1552,7 @@ test('graph selection bounds avoid scanning nodes and edges on hover', () => {
     try {
         GraphRenderer.hitTestNode = () => { throw new Error('unexpected node scan'); };
         GraphRenderer.hitTestEdge = () => { throw new Error('unexpected edge scan'); };
-        assert.equal(graph.containsPoint(40, 40), true);
+        assert.equal(graph.containsPoint(graph.x + 2, graph.y + 2), true);
     } finally {
         GraphRenderer.hitTestNode = originalNodeHitTest;
         GraphRenderer.hitTestEdge = originalEdgeHitTest;

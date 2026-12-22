@@ -1,0 +1,117 @@
+/* Markdown: notes on the canvas (js/elements/MarkdownLayout.js) and their editor (js/app/MarkdownEditor.js) */
+
+/* ── Note content ──────────────────────────────────────
+   Laid out off-screen, then painted on the canvas. MarkdownLayout reads text, colours, borders, radius,
+   opacity and underlines; shadows, gradients, transforms and pseudo-elements are not painted.
+   `color` is the element's colour, set by MarkdownLayout. Use opacity for softer variants of it. */
+.md-render-container {
+    position: fixed; left: -99999px; top: 0;
+    display: flow-root; box-sizing: border-box; padding: 6px 8px;
+    pointer-events: none;
+    font-family: Inter, 'Zen Maru Gothic', -apple-system, 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
+    font-weight: 400;
+    line-height: 1.6;
+    text-align: left;
+    letter-spacing: normal;
+    text-rendering: geometricPrecision;
+    overflow-wrap: anywhere;
+    line-break: strict;
+}
+.md-render-container > :first-child { margin-top: 0; }
+.md-render-container > :last-child { margin-bottom: 0; }
+.md-render-container h1, .md-render-container h2, .md-render-container h3,
+.md-render-container h4, .md-render-container h5, .md-render-container h6 { margin: 1.1em 0 0.45em; font-weight: 700; line-height: 1.3; }
+.md-render-container h1 { font-size: 1.7em; }
+.md-render-container h2 { font-size: 1.35em; }
+.md-render-container h3 { font-size: 1.15em; }
+.md-render-container h4, .md-render-container h5, .md-render-container h6 { font-size: 1em; }
+.md-render-container h5, .md-render-container h6 { opacity: 0.8; }
+.md-render-container p { margin: 0 0 0.7em; }
+.md-render-container strong { font-weight: 700; }
+.md-render-container del { opacity: 0.6; }
+.md-render-container a { color: #8ab8e6; text-decoration: underline; }
+.md-render-container hr { height: 0; margin: 1.1em 0; border: 0; border-top: 1px solid #4a4a4a; }
+
+.md-render-container ul, .md-render-container ol { margin: 0 0 0.7em; padding-left: 1.7em; list-style: none; }
+.md-render-container li { position: relative; margin: 0.15em 0; }
+.md-render-container li > ul, .md-render-container li > ol { margin: 0.15em 0; }
+.md-render-container li > p { margin-bottom: 0.35em; }
+.md-marker { position: absolute; right: 100%; margin-right: 0.5em; white-space: nowrap; opacity: 0.7; }
+.md-task-item input {
+    appearance: none; position: absolute; left: -1.6em; top: 0.27em;
+    width: 1.06em; height: 1.06em; margin: 0; font-size: 1em;
+}
+
+.md-render-container blockquote { margin: 0 0 0.7em; padding: 0.1em 0 0.1em 0.9em; border-left: 3px solid #5a5a5a; }
+.md-render-container blockquote > * { opacity: 0.82; }
+.md-render-container blockquote > :last-child { margin-bottom: 0; }
+
+.md-render-container table {
+    border-collapse: separate; border-spacing: 0; max-width: 100%; margin: 0 0 0.8em;
+    border: 1px solid #4a4a4a; border-radius: 6px;
+}
+.md-render-container th, .md-render-container td { padding: 0.35em 0.8em; text-align: left; vertical-align: top; overflow-wrap: break-word; }
+.md-render-container th { font-weight: 700; background: rgba(255, 255, 255, 0.05); }
+.md-render-container td { border-top: 1px solid #4a4a4a; }
+.md-render-container th + th, .md-render-container td + td { border-left: 1px solid #4a4a4a; }
+.md-render-container [align="center"] { text-align: center; }
+.md-render-container [align="right"] { text-align: right; }
+
+.md-render-container code {
+    padding: 0.12em 0.35em; border-radius: 4px;
+    font-family: 'JetBrains Mono', 'Fira Code', Consolas, 'Zen Maru Gothic', 'Noto Sans TC', monospace;
+    font-size: 0.88em; color: #e6b8a2; background: rgba(255, 255, 255, 0.08);
+}
+.md-render-container pre {
+    position: relative; margin: 0 0 0.8em; padding: 0.75em 0.95em;
+    border: 1px solid #383838; border-radius: 6px; background: #171717;
+    white-space: pre-wrap; line-height: 1.5;
+}
+/* .hljs is repeated to win over the padding and background of the highlight.js theme */
+.md-render-container pre code.hljs.hljs { display: block; padding: 0; overflow: visible; color: #d4d4d4; background: none; }
+.md-code-language { float: right; margin: -0.1em 0 0 1em; font-size: 0.75em; color: #959595; }
+
+.md-render-container .hljs-comment, .md-render-container .hljs-quote { color: #7f8a7a; font-style: italic; }
+.md-render-container .hljs-keyword, .md-render-container .hljs-literal, .md-render-container .hljs-selector-tag { color: #c792ea; }
+.md-render-container .hljs-string, .md-render-container .hljs-regexp, .md-render-container .hljs-char { color: #b5d49a; }
+.md-render-container .hljs-number, .md-render-container .hljs-symbol { color: #f2a272; }
+.md-render-container .hljs-title, .md-render-container .hljs-section { color: #82b1ff; }
+.md-render-container .hljs-type, .md-render-container .hljs-built_in, .md-render-container .hljs-class { color: #f0cb7d; }
+.md-render-container .hljs-meta, .md-render-container .hljs-operator { color: #7fcfe6; }
+.md-render-container .hljs-attr, .md-render-container .hljs-variable, .md-render-container .hljs-template-variable { color: #ec9a93; }
+
+.md-katex-display { display: block; margin: 0.7em 0; text-align: center; }
+.md-render-container .katex { font-size: 1.12em; }
+.md-render-container .katex-display { margin: 0; }
+.md-image { display: inline-block; max-width: 100%; vertical-align: middle; }
+.md-image-missing { padding: 0.1em 0.5em; border: 1px solid #4a4a4a; border-radius: 4px; color: #b3b3b3; }
+
+/* ── Editor panel ────────────────────────────────────── */
+.markdown-tools { display: flex; flex-wrap: wrap; align-items: center; margin: 0 -4px; }
+.markdown-tools button {
+    display: grid; place-items: center; width: 28px; height: 32px; padding: 0;
+    color: var(--text-secondary); background: transparent; border: 0; border-radius: 6px; cursor: pointer;
+}
+.markdown-tools button:hover { color: var(--text-primary); background: var(--bg-hover); }
+.markdown-tools .material-symbols-outlined { font-size: 20px; }
+.markdown-tools select {
+    width: 64px; height: 28px; padding: 0 4px; margin-left: 2px;
+    color: var(--text-secondary); background: var(--bg-surface);
+    border: 1px solid var(--border-color); border-radius: 6px; font: inherit; font-size: 12px;
+}
+.markdown-templates { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; color: var(--text-secondary); }
+.markdown-templates[hidden] { display: none; }
+.markdown-source {
+    flex: 1; min-height: 120px; width: 100%; padding: 10px 12px; box-sizing: border-box; resize: none;
+    color: var(--text-primary); background: var(--bg-primary);
+    border: 1px solid var(--border-color); border-radius: 8px;
+    font-family: 'JetBrains Mono', 'Fira Code', Consolas, 'Zen Maru Gothic', monospace;
+    font-size: 14px; line-height: 1.6; tab-size: 4;
+}
+.markdown-source::placeholder { color: var(--text-muted); }
+.markdown-source:focus-visible { outline: none; border-color: var(--focus-ring); }
+
+@media (pointer: coarse) {
+    .markdown-tools button { width: 40px; height: 40px; }
+    .markdown-tools select { width: 110px; height: 40px; }
+}

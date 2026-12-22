@@ -26,6 +26,7 @@ const TAU = Math.PI * 2;
  * @param {Object} options
  *   edgeLength, minDistance, siblingSpacing, aspectRatio,
  *   arcs: Array<[from, to]> directed arcs (for DAG / arborescence detection)
+ *   freeTrees: draw trees as an ordinary graph instead of top-down
  * @returns {{ xs: Float64Array, ys: Float64Array, kinds: string[] }}
  */
 export function computeAutoLayout(count, firstIndexes, secondIndexes, options = {}) {
@@ -107,11 +108,48 @@ export function computeAutoLayout(count, firstIndexes, secondIndexes, options = 
     return { xs, ys, kinds };
 }
 
+/**
+ * Rooted, top-down drawing: every component hangs below its root (breadth-first, so it also gives a
+ * readable layered view of a graph with cycles). `neighbors[v]` lists indices in child order;
+ * `roots` are tried first, then the lowest free index. Returns positions and, per node, its children.
+ */
+export function computeRootedLayout(neighbors, roots, { spacing, levelGap, clearance, aspectRatio = 4 / 3 }) {
+    const count = neighbors.length;
+    const xs = new Float64Array(count), ys = new Float64Array(count);
+    const localOf = new Int32Array(count).fill(-1);
+    const childrenOf = Array.from({ length: count }, () => []);
+    const placed = [], rootOrder = [];
+    for (const root of [...roots, ...neighbors.keys()]) {
+        if (localOf[root] >= 0) continue;
+        rootOrder.push(root);
+        const members = [root], children = [[]], depth = [0];
+        localOf[root] = 0;
+        for (let head = 0; head < members.length; head++) {
+            for (const next of neighbors[members[head]]) {
+                if (localOf[next] >= 0) continue;
+                localOf[next] = members.length;
+                children[head].push(members.length);
+                childrenOf[members[head]].push(next);
+                members.push(next);
+                children.push([]);
+                depth.push(depth[head] + 1);
+            }
+        }
+        const order = members.map((_, index) => index);
+        const localX = tidyTreeX(children, order, depth, spacing);
+        const levels = treeLevelOffsets(children, order, localX, depth, levelGap, clearance);
+        const localY = Float64Array.from(depth, level => levels[level]);
+        placed.push({ members, xs: localX, ys: localY, ...measure(localX, localY) });
+    }
+    packComponents(placed, xs, ys, spacing * 1.2, aspectRatio, 0);
+    return { xs, ys, childrenOf, rootOrder };
+}
+
 /* ───────────────────────── component dispatch ───────────────────────── */
 
 function layoutComponent(members, ctx) {
     const n = members.length;
-    const { graph, L } = ctx;
+    const { graph } = ctx;
     const lx = new Float64Array(n), ly = new Float64Array(n);
     if (n === 1) return { xs: lx, ys: ly, kind: 'single' };
 
@@ -133,7 +171,7 @@ function layoutComponent(members, ctx) {
 
     if (edgeCount === n - 1) {
         if (maxDegree <= 2) return pathLayout(comp, ctx);
-        const tree = treeLayout(comp, ctx);
+        const tree = ctx.options.freeTrees ? null : treeLayout(comp, ctx);
         if (tree) return tree;
         return stressLayout(comp, ctx);
     }
@@ -972,7 +1010,7 @@ function measure(xs, ys) {
 
 /* ───────────────────────── component packing ───────────────────────── */
 
-function packComponents(placed, xs, ys, L, aspectRatio) {
+function packComponents(placed, xs, ys, L, aspectRatio, align = 0.5) {
     const gap = L * 0.85;
     const items = placed.map((item, index) => ({ ...item, index }))
         .sort((a, b) => b.members.length - a.members.length || a.members[0] - b.members[0]);
@@ -1002,7 +1040,7 @@ function packComponents(placed, xs, ys, L, aspectRatio) {
     for (const r of rows) {
         const rowShift = (fullWidth - r.width) / 2;
         for (const item of r.items) {
-            const dy = item.top + (r.height - item.height) / 2 - item.minY;
+            const dy = item.top + (r.height - item.height) * align - item.minY;
             const dx = item.left + rowShift - item.minX;
             item.members.forEach((g, i) => {
                 xs[g] = item.xs[i] + dx;

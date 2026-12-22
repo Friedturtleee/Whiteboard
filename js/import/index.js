@@ -10,8 +10,7 @@
 import { ImportRegistry } from './ImportRegistry.js';
 import { ImportService } from './ImportService.js';
 import { boardImporter } from './importers/boardImporter.js';
-import { graphImporter } from './importers/graphImporter.js';
-import { treeImporter } from './importers/treeImporter.js';
+import { graphImporter, treeImporter } from './importers/structureImporter.js';
 import { matrixImporter, stackImporter, queueImporter } from './importers/matrixImporter.js';
 import { imageImporter, svgImporter, markdownImporter, textImporter, htmlImporter } from './importers/contentImporters.js';
 import { readFileAsText, readFileAsDataURL, prepareRasterImage } from './mediaUtils.js';

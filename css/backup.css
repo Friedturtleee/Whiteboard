@@ -1,0 +1,13 @@
+/* 備份與還原 (js/app/Backup.js) */
+.backup-dialog { width: 520px; }
+.backup-note { margin: 0 0 6px; font-size: 13px; line-height: 1.6; color: var(--text-secondary); }
+.backup-section { display: flex; align-items: center; gap: 8px; padding: 14px 0; border-top: 1px solid var(--border-color); }
+.backup-info { flex: 1; min-width: 0; }
+.backup-info h4 { margin: 0 0 4px; font-size: 14px; font-weight: 500; color: var(--text-primary); }
+.backup-info p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--text-secondary); overflow-wrap: anywhere; }
+.backup-section button { flex: none; }
+.backup-status[data-state="on"] span { color: var(--success); }
+.backup-status[data-state="paused"] span, .backup-status[data-state="failed"] span { color: var(--danger); }
+.boards-menu .flyout-label small[data-state="paused"], .boards-menu .flyout-label small[data-state="failed"] { color: var(--danger); }
+#btn-boards[data-backup="paused"] .board-name::after, #btn-boards[data-backup="failed"] .board-name::after { content: ' •'; color: var(--danger); }
+@media (max-width: 480px) { .backup-section { flex-wrap: wrap; } .backup-info { flex-basis: 100%; } }

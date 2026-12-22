@@ -38,7 +38,7 @@ export class HitTest {
             px = local.x; py = local.y;
         }
         const zoom = camera?.zoom > 0 ? camera.zoom : 1;
-        const pad = (24 + 2 * Math.max(0, Number(el.strokeWidth) || 0)) / zoom;
+        const pad = 24 / zoom + 2 * Math.max(0, Number(el.strokeWidth) || 0) * Math.max(1, 1 / zoom);
         return px < Math.min(b.x, b.x + b.w) - pad || px > Math.max(b.x, b.x + b.w) + pad ||
             py < Math.min(b.y, b.y + b.h) - pad || py > Math.max(b.y, b.y + b.h) + pad;
     }
@@ -87,6 +87,7 @@ export class HitTest {
             { x: bounds.x, y: bounds.y + bounds.h / 2, cursor: 'w-resize', idx: 7 },
         ];
         for (const h of handles) {
+            if (el.autoHeight && (h.idx === 4 || h.idx === 6)) continue;   // the height follows the content
             if (Math.abs(lx - h.x) < tol && Math.abs(ly - h.y) < tol) {
                 return { type: 'resize', index: h.idx, cursor: h.cursor };
             }

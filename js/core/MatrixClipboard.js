@@ -50,20 +50,17 @@ export function planMatrixPaste(element, selectedCells, text, structured = '') {
     if (cells.length === 1 && valueCount > 1) {
         const [startRow, startCol] = cells[0];
         if (entries) {
-            if (entries.some(([row, col]) => startRow + row >= element.rows || startCol + col >= element.cols)) {
-                return { error: '貼上範圍超出矩陣，已保留原值。' };
-            }
             cells = entries.map(([row, col]) => [startRow + row, startCol + col]);
         } else {
             if (rows.some(row => row.length !== rows[0].length)) {
                 return { error: '每列資料數量不同，請先選取要貼上的格子。' };
             }
-            if (startRow + rows.length > element.rows || startCol + rows[0].length > element.cols) {
-                return { error: '貼上範圍超出矩陣，已保留原值。' };
-            }
             cells = rows.flatMap((row, r) => row.map((_, c) => [startRow + r, startCol + c]));
         }
-        if (cells.some(([row, col]) => row >= element.rows || col >= element.cols)) {
+        // Like a spreadsheet, a block larger than what is left of the matrix makes the matrix grow.
+        const rowCount = Math.max(element.rows, ...cells.map(([row]) => row + 1));
+        const colCount = Math.max(element.cols, ...cells.map(([, col]) => col + 1));
+        if (rowCount > 200 || colCount > 200 || rowCount * colCount > 10000) {
             return { error: '貼上範圍超出矩陣，已保留原值。' };
         }
     }

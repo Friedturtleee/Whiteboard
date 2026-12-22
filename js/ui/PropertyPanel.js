@@ -1,164 +1,86 @@
-import { ColorPicker, PALETTE_COLORS } from './ColorPicker.js';
-import { TOOL_OPTIONS, TOOL_TITLES, TOOL_SETTING_DEFAULTS, clampSetting } from './ToolSettings.js';
+import { ColorPalette } from './ColorPalette.js';
+import { i18n } from './I18n.js';
 
 /**
- * PropertyPanel — right-side panel for editing element properties.
+ * PropertyPanel — right-hand panel for the selected objects. It is hidden while nothing is selected;
+ * the options of a drawing tool live beside the toolbar (ToolOptions.js).
  */
 const EMPTY_CELL = '\u3000';
 const isBlankCell = value => value == null || String(value).trim() === '' || value === EMPTY_CELL;
 const fmt = n => n.toLocaleString('en-US');
 const editableSelection = selectionManager => selectionManager.selectedElements.filter(el => !el.locked);
 
+/** Which elements a control applies to. A row is shown when at least one selected element uses it. */
+const usesColor = el => !['image', 'mermaid'].includes(el.type);
+const usesStroke = el => el.shapeType !== undefined || el.type === 'pen' || el.type === 'graph';
+const usesDash = el => el.shapeType !== undefined && el.drawStyle !== undefined;
+const usesFontSize = el => el.type === 'text' || el.type === 'markdown';
+const isLine = el => el.shapeType === 'line' || el.shapeType === 'arrow';
+const GEOMETRY_KEY = 'wb_geometry_open';
+
 export class PropertyPanel {
     constructor(app) {
         this.app = app;
         this._panel = document.getElementById('property-panel');
-        this._colorGrid = document.getElementById('color-grid');
+        this._title = document.getElementById('property-panel-title');
         this._hint = document.getElementById('prop-range-hint');
         this._invalidFields = new Map();   // input -> message while its value is out of range
         this._bindInputs();
-        this._buildColorGrid();
+        this._bindColor();
+        this._bindGeometryToggle();
         this._bindSelectionActions();
-        this._bindToolOptions();
     }
 
-    /** Shared preset palette (see ColorPicker.js) + the custom "+" swatch. */
-    static COLORS = PALETTE_COLORS;
-
-    /** Tools that do not create anything; the colour-only panel is hidden for them. */
-    static NON_DRAWING_TOOLS = ['select', 'pan'];
-
-    /**
-     * Tool mode (css `#property-panel.color-only`): a drawing tool is active and nothing is selected,
-     * so only the colour grid and that tool's options (size / stroke / opacity) are shown.
-     */
-    _setColorOnly(on, tool = null) {
-        this._panel.classList.toggle('color-only', on);
-        const options = on ? TOOL_OPTIONS[tool] : null;
-        this._panel.classList.toggle('no-color', Boolean(options && options.color === false));
-        const title = document.getElementById('property-panel-title');
-        const text = on ? (TOOL_TITLES[tool] || '色彩') : '屬性';
-        // Only write on change: the I18n observer translates the new text node in place.
-        if (title && title.dataset.source !== text) {
-            title.dataset.source = text;
-            title.textContent = text;
-        }
-        this._renderToolOptions(on ? tool : null);
-    }
-
-    _setting(key) {
-        return this.app.settings?.[key] ?? TOOL_SETTING_DEFAULTS[key];
-    }
-
-    /** Store a tool setting, persist it and keep the settings modal and brush preview in sync. */
-    _storeSetting(key, value) {
-        if (!this.app.settings) return;
-        this.app.settings[key] = clampSetting(key, value);
-        this.app._saveSettings?.();
-        this.app._syncSettingsUI?.();
-        this.app.brushCursor?.refresh();
-    }
-
-    _bindToolOptions() {
-        const $ = id => document.getElementById(id);
-        this._toolSizeRow = $('tool-size-row');
-        this._toolSizeLabel = $('tool-size-label');
-        this._toolSizeVal = $('tool-size-val');
-        this._toolSizePresets = $('tool-size-presets');
-        this._toolSizeRange = $('tool-size-range');
-        this._toolOpacityRow = $('tool-opacity-row');
-        this._toolOpacityRange = $('tool-opacity-range');
-        this._toolOpacityVal = $('tool-opacity-val');
-        this._toolSizeConfig = null;
-
-        this._toolSizeRange?.addEventListener('input', () => {
-            const config = this._toolSizeConfig;
-            if (!config) return;
-            this._storeSetting(config.key, Number(this._toolSizeRange.value));
-            this._syncToolSize();
+    /** Position, size and rotation are rarely needed as numbers: folded away until opened once. */
+    _bindGeometryToggle() {
+        const toggle = document.getElementById('toggle-geometry');
+        const fields = document.getElementById('geometry-fields');
+        if (!toggle || !fields) return;
+        const setOpen = open => {
+            fields.hidden = !open;
+            toggle.setAttribute('aria-expanded', String(open));
+        };
+        let open = false;
+        try { open = localStorage.getItem(GEOMETRY_KEY) === '1'; } catch { /* private mode */ }
+        setOpen(open);
+        toggle.addEventListener('click', () => {
+            setOpen(fields.hidden);
+            try { localStorage.setItem(GEOMETRY_KEY, fields.hidden ? '0' : '1'); } catch { /* private mode */ }
         });
-        this._toolOpacityRange?.addEventListener('input', () => {
-            this._storeSetting('defaultPenOpacity', Number(this._toolOpacityRange.value) / 100);
-            this._syncToolOpacity();
-        });
-        // The settings modal edits the same values; mirror them while the tool panel is open.
-        for (const id of ['settings-pen-size', 'settings-stroke-width']) {
-            // App's own listener may run after this one, so read the stored value on the next frame.
-            $(id)?.addEventListener('input', () => requestAnimationFrame(() => this._syncToolSize()));
-        }
     }
 
-    /** Show the option rows for `tool` (or hide them all for null). Never rebuilds unless the tool kind changes. */
-    _renderToolOptions(tool) {
-        const options = tool ? TOOL_OPTIONS[tool] : null;
-        const section = document.getElementById('tool-options-section');
-        if (section) section.hidden = !options;
-        if (this._toolOpacityRow) this._toolOpacityRow.hidden = !options?.opacity;
-        if (this._toolSizeRow) this._toolSizeRow.hidden = !options?.size;
-        const config = options?.size || null;
-        if (config && config !== this._toolSizeConfig) this._buildSizePresets(config);
-        this._toolSizeConfig = config;
-        if (config) this._syncToolSize();
-        if (options?.opacity) this._syncToolOpacity();
-    }
-
-    _buildSizePresets(config) {
-        if (this._toolSizeLabel) this._toolSizeLabel.textContent = config.label;
-        if (this._toolSizeRange) {
-            this._toolSizeRange.hidden = !config.slider;
-            this._toolSizeRange.min = config.min;
-            this._toolSizeRange.max = config.max;
-        }
-        const group = this._toolSizePresets;
-        if (!group) return;
-        group.setAttribute('aria-label', config.group);
-        group.dataset.preview = config.preview;
-        const steps = Math.max(1, config.presets.length - 1);
-        group.replaceChildren(...config.presets.map((size, index) => {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'size-preset';
-            btn.dataset.size = String(size);
-            btn.setAttribute('aria-pressed', 'false');
-            btn.setAttribute('aria-label', `${config.label} ${size}`);
-            btn.title = `${config.label} ${size}`;
-            const mark = document.createElement('span');
-            mark.className = 'size-preset-mark';
-            mark.setAttribute('aria-hidden', 'true');
-            if (config.preview === 'line') mark.style.height = `${size}px`;
-            else {
-                // Dots / rings grow with the preset but stay inside the 28px button.
-                const d = config.preview === 'ring'
-                    ? Math.round(6 + 14 * index / steps)
-                    : Math.min(18, size + 1);
-                mark.style.width = mark.style.height = `${d}px`;
+    /** Picking a colour recolours the selection (one undo step) and is kept for the next object. */
+    _bindColor() {
+        let before = null;   // [{ el, old }] while the custom colour popover previews
+        const paint = (entries, colorOf) => {
+            for (const entry of entries) entry.el.color = colorOf(entry);
+            this.app.renderer.markDirty();
+        };
+        const repaint = entries => {
+            // Markdown is drawn from an image, so it has to render again to show the colour.
+            for (const { el } of entries) if (el.type === 'markdown') el._render?.();
+        };
+        const targets = () => before ??
+            editableSelection(this.app.selectionManager).filter(usesColor).map(el => ({ el, old: el.color }));
+        this._palette = new ColorPalette(document.getElementById('color-grid'), {
+            onPreview: hex => { before = targets(); paint(before, () => hex); },
+            onCancel: () => { if (before) paint(before, entry => entry.old); before = null; this.update(); },
+            onCommit: hex => {
+                const changes = targets().filter(({ el, old }) => !el.locked && old !== hex);
+                before = null;
+                this.app.currentColor = hex;
+                if (changes.length) {
+                    const apply = colorOf => { paint(changes, colorOf); repaint(changes); };
+                    apply(() => hex);
+                    this.app.history.push({
+                        description: 'Change color',
+                        undo: () => apply(entry => entry.old),
+                        redo: () => apply(() => hex)
+                    });
+                }
+                this.app.layerPanel?.update();
             }
-            btn.appendChild(mark);
-            btn.addEventListener('click', () => {
-                this._storeSetting(config.key, size);
-                this._syncToolSize();
-            });
-            return btn;
-        }));
-    }
-
-    _syncToolSize() {
-        const config = this._toolSizeConfig;
-        if (!config) return;
-        const value = this._setting(config.key);
-        if (this._toolSizeRange && Number(this._toolSizeRange.value) !== value) this._toolSizeRange.value = value;
-        if (this._toolSizeVal && this._toolSizeVal.textContent !== String(value)) this._toolSizeVal.textContent = String(value);
-        this._toolSizePresets?.querySelectorAll('.size-preset').forEach(btn => {
-            const active = Number(btn.dataset.size) === value;
-            btn.classList.toggle('active', active);
-            btn.setAttribute('aria-pressed', String(active));
         });
-    }
-
-    _syncToolOpacity() {
-        const percent = Math.round(this._setting('defaultPenOpacity') * 100);
-        if (this._toolOpacityRange && Number(this._toolOpacityRange.value) !== percent) this._toolOpacityRange.value = percent;
-        if (this._toolOpacityVal) this._toolOpacityVal.textContent = `${percent}%`;
     }
 
     /** Show / clear the valid-range helper text for a numeric field. */
@@ -178,83 +100,6 @@ export class PropertyPanel {
         if (row) row.hidden = !visible;
     }
 
-    _buildColorGrid() {
-        if (!this._colorGrid) return;
-        this._colorGrid.innerHTML = '';
-        for (const color of PALETTE_COLORS) {
-            const swatch = document.createElement('button');
-            swatch.type = 'button';
-            swatch.setAttribute('aria-label', `顏色 ${color}`);
-            swatch.setAttribute('aria-pressed', 'false');
-            swatch.className = 'color-swatch';
-            swatch.style.background = color;
-            swatch.dataset.color = color;
-            swatch.addEventListener('click', () => {
-                this.app.currentColor = color;
-                const sel = this.app.selectionManager;
-                const oldVals = editableSelection(sel)
-                    .filter(e => e.color !== color)
-                    .map(e => ({ el: e, old: e.color }));
-                sel.setProperty('color', color);
-                
-                if (oldVals.length > 0) {
-                    this.app.history.push({
-                        description: 'Change color',
-                        undo: () => { oldVals.forEach(c => c.el.color = c.old); this.app.renderer.markDirty(); },
-                        redo: () => { oldVals.forEach(c => c.el.color = color); this.app.renderer.markDirty(); }
-                    });
-                }
-                this._updateColorSelection(color);
-                this.app.renderer.markDirty();
-            });
-            this._colorGrid.appendChild(swatch);
-        }
-        // Custom "+" swatch that opens dark popup
-        const customBtn = document.createElement('button');
-        customBtn.type = 'button';
-        customBtn.setAttribute('aria-label', '自訂顏色');
-        customBtn.setAttribute('aria-pressed', 'false');
-        customBtn.className = 'color-swatch color-swatch-custom';
-        customBtn.textContent = '+';
-        customBtn.title = '自訂顏色';
-        customBtn.dataset.color = '#ffffff';
-        customBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            ColorPicker._openCustomPopup(customBtn, (c) => {
-                this.app.currentColor = c;
-                customBtn.style.background = c;
-                customBtn.style.color = ColorPicker._contrastColor(c);
-                customBtn.dataset.color = c;
-                this._updateColorSelection(c);
-                const sel = this.app.selectionManager;
-                const oldVals = editableSelection(sel)
-                    .filter(e => e.color !== c)
-                    .map(e => ({ el: e, old: e.color }));
-                sel.setProperty('color', c);
-
-                if (oldVals.length > 0) {
-                    this.app.history.push({
-                        description: 'Change custom color',
-                        undo: () => { oldVals.forEach(v => v.el.color = v.old); this.app.renderer.markDirty(); },
-                        redo: () => { oldVals.forEach(v => v.el.color = c); this.app.renderer.markDirty(); }
-                    });
-                }
-                this.app.renderer.markDirty();
-            });
-        });
-        this._colorGrid.appendChild(customBtn);
-    }
-
-    _updateColorSelection(activeColor) {
-        this._colorGrid.querySelectorAll('.color-swatch').forEach(s => {
-            s.classList.toggle('selected', s.dataset.color === activeColor);
-            s.setAttribute('aria-pressed', String(s.dataset.color === activeColor));
-        });
-        // Size previews and the brush cursor use the colour the next stroke will get.
-        this._toolSizePresets?.style.setProperty('--preset-color', this.app.currentColor || '');
-        this.app.brushCursor?.refresh();
-    }
-
     _bindSelectionActions() {
         const getElement = () => {
             const selected = editableSelection(this.app.selectionManager);
@@ -262,11 +107,7 @@ export class PropertyPanel {
         };
         document.getElementById('edit-element-data')?.addEventListener('click', () => {
             const el = getElement();
-            if (!el) return;
-            if (el.type === 'tree') this.app._showTreeDialog(el);
-            else if (el.type === 'graph') this.app._showGraphDialog(el);
-            else if (el.type === 'markdown') this.app._showMarkdownDialog(el);
-            else if (['matrix', 'stack', 'queue'].includes(el.type)) this.app._showDataStructureDialog(el);
+            if (el) this.app._editElementData(el);
         });
         document.getElementById('edit-selected-cells')?.addEventListener('click', () => {
             const el = getElement();
@@ -301,9 +142,9 @@ export class PropertyPanel {
         cells.hidden = !editable || el.type !== 'matrix';
         if (cells.hidden) return;
         const count = el.selectedCells?.size || 0;
-        document.getElementById('selected-cells-status').textContent = count ? `已選取 ${count} 格` : '尚未選取儲存格';
-        document.getElementById('edit-selected-cells').disabled = count === 0;
-        document.getElementById('clear-selected-cells').disabled = count === 0;
+        document.getElementById('selected-cells-status').textContent = count ? `已選取 ${count} 格` : '在矩陣上拖曳可選取儲存格';
+        document.getElementById('selected-cells-buttons').hidden = count === 0;
+        this.app._updateMatrixMarkControls?.();
     }
 
     _bindInputs() {
@@ -633,7 +474,7 @@ export class PropertyPanel {
                 if (oldFontSizeVals) return;
                 const sel = this.app.selectionManager;
                 oldFontSizeVals = editableSelection(sel)
-                    .filter(e => e.fontSize !== undefined)
+                    .filter(usesFontSize)
                     .map(e => ({ el: e, old: e.fontSize }));
             };
             fontSizeInput.addEventListener('pointerdown', startFontSizeEdit);
@@ -646,7 +487,7 @@ export class PropertyPanel {
                     ? oldFontSizeVals.map(item => item.el).filter(item => !item.locked)
                     : editableSelection(this.app.selectionManager);
                 for (const el of selected) {
-                    if (el.fontSize !== undefined) {
+                    if (usesFontSize(el)) {
                         el.fontSize = val;
                         if (el.type === 'text') el.autoSize(this.app.renderer.ctx);
                         if (el.type === 'markdown') el._render();
@@ -755,7 +596,7 @@ export class PropertyPanel {
                 const sel = this.app.selectionManager;
                 // Determine new state based on first element
                 let newState = true;
-                const selected = editableSelection(sel);
+                const selected = editableSelection(sel).filter(el => el[propName] !== undefined);
                 if (selected.length > 0) {
                     newState = !selected[0][propName];
                 }
@@ -803,27 +644,21 @@ export class PropertyPanel {
         const sel = this.app.selectionManager;
         const selected = editableSelection(sel);
         this._updateSelectionActions(selected);
+        this.app._updateArrange?.();
         if (selectionOnly) return;
         // Field values are rewritten below, so any stale "out of range" state no longer applies.
         for (const input of this._invalidFields.keys()) input.setAttribute('aria-invalid', 'false');
         this._invalidFields.clear();
         if (this._hint) this._hint.hidden = true;
-        if (selected.length === 0) {
-            // With a drawing tool active the colour picker stays visible (colour-only mode) so the
-            // colour of the next shape can be chosen before drawing. Select / pan hide the panel.
-            const tool = this.app.toolbar?.currentTool;
-            const drawing = Boolean(tool) && !PropertyPanel.NON_DRAWING_TOOLS.includes(tool);
-            this._setColorOnly(drawing, tool);
-            this._panel.classList.toggle('visible', drawing);
-            if (drawing) this._updateColorSelection(this.app.currentColor);
-            this.app.brushCursor?.refresh();
-            return;
-        }
-        this._setColorOnly(false);
+        this.app.toolOptions?.update();
         this.app.brushCursor?.refresh();
-        this._panel.classList.add('visible');
+        this._panel.classList.toggle('visible', selected.length > 0);
+        if (selected.length === 0) return;
 
         const el = selected[0];
+        const title = selected.length === 1
+            ? this.app.layerPanel?.nameOf(el) ?? '' : i18n.t(`已選取 ${selected.length} 個物件`);
+        if (this._title && this._title.textContent !== title) this._title.textContent = title;
 
         const setVal = (id, val) => {
             const inp = document.getElementById(id);
@@ -837,10 +672,14 @@ export class PropertyPanel {
         setVal('prop-rot', Math.round((el.rotation * 180) / Math.PI));
         setVal('prop-opacity', Math.round(el.opacity * 100));
         setVal('prop-saturation', Math.round(el.saturation * 100));
+        // Saturation only stays for older boards that already use it; picking a colour does the same job.
+        this._showRow('saturation-row', selected.some(item => item.saturation < 1));
         // Pen strokes go up to the pen tool's maximum size; other elements keep the 1–10 range.
         const strokeInput = document.getElementById('prop-stroke-width');
         if (strokeInput) strokeInput.max = selected.some(item => item.type === 'pen') ? 40 : 10;
-        setVal('prop-stroke-width', el.strokeWidth);
+        const stroked = selected.find(usesStroke);
+        this._showRow('stroke-width-row', Boolean(stroked));
+        setVal('prop-stroke-width', (stroked || el).strokeWidth);
 
         // Update display spans
         const opVal = document.getElementById('prop-opacity-val');
@@ -848,47 +687,36 @@ export class PropertyPanel {
         const satVal = document.getElementById('prop-saturation-val');
         if (satVal) satVal.textContent = Math.round(el.saturation * 100) + '%';
         const swVal = document.getElementById('prop-stroke-width-val');
-        if (swVal) swVal.textContent = el.strokeWidth;
+        if (swVal) swVal.textContent = (stroked || el).strokeWidth;
 
-        // Draw style row: show only for shape elements
-        const drawStyleRow = document.getElementById('draw-style-row');
+        // Fill / dash: a line cannot be filled, so it only offers solid and dashed.
+        const styled = selected.find(usesDash);
         const drawStyleSelect = document.getElementById('prop-draw-style');
-        if (drawStyleRow && drawStyleSelect) {
-            drawStyleRow.hidden = el.drawStyle === undefined;
-            if (el.drawStyle !== undefined) drawStyleSelect.value = el.drawStyle;
+        this._showRow('draw-style-row', Boolean(styled));
+        if (styled && drawStyleSelect) {
+            const onlyLines = selected.filter(usesDash).every(isLine);
+            const [outline, solid] = drawStyleSelect.options;
+            const outlineText = onlyLines ? '實線' : '空心';
+            if (outline.dataset.source !== outlineText) outline.textContent = outline.dataset.source = outlineText;
+            solid.hidden = solid.disabled = onlyLines;
+            drawStyleSelect.value = styled.drawStyle;
         }
 
-        // Cell size row: show only for matrix elements
-        const cellSizeRow = document.getElementById('cell-size-row');
-        const cellSizeInput = document.getElementById('prop-cell-size');
-        const cellSizeValSpan = document.getElementById('prop-cell-size-val');
-        if (cellSizeRow) {
-            cellSizeRow.hidden = el.cellSize === undefined;
-            if (el.cellSize !== undefined) {
-                if (cellSizeInput) cellSizeInput.value = el.cellSize;
-                if (cellSizeValSpan) cellSizeValSpan.textContent = el.cellSize;
-            }
-        }
+        const syncRange = (rowId, inputId, prop, uses) => {
+            const owner = selected.find(uses);
+            this._showRow(rowId, Boolean(owner));
+            if (!owner) return;
+            setVal(inputId, owner[prop]);
+            const value = document.getElementById(`${inputId}-val`);
+            if (value) value.textContent = owner[prop];
+        };
+        syncRange('cell-size-row', 'prop-cell-size', 'cellSize', item => item.cellSize !== undefined);
+        syncRange('font-size-row', 'prop-font-size', 'fontSize', usesFontSize);
 
-        // Font size row: show for text and markdown
-        const fontSizeRow = document.getElementById('font-size-row');
-        const fontSizeInput = document.getElementById('prop-font-size');
-        const fontSizeValSpan = document.getElementById('prop-font-size-val');
-        if (fontSizeRow) {
-            fontSizeRow.hidden = el.fontSize === undefined;
-            if (el.fontSize !== undefined) {
-                if (fontSizeInput) fontSizeInput.value = el.fontSize;
-                if (fontSizeValSpan) fontSizeValSpan.textContent = el.fontSize;
-            }
-        }
-
-        this._updateColorSelection(el.color);
-
-        // Stroke width row: hide for text elements
-        const strokeWidthRow = document.getElementById('stroke-width-row');
-        if (strokeWidthRow) {
-            strokeWidthRow.hidden = el.type === 'text';
-        }
+        // One current colour, or none marked when the selected objects differ.
+        const colored = selected.filter(usesColor);
+        document.getElementById('color-section').hidden = colored.length === 0;
+        this._palette.setCurrent(colored.every(item => item.color === colored[0].color) ? colored[0]?.color : null);
 
         // Font family & text styles: show only for text elements
         const fontFamilyRow = document.getElementById('font-family-row');
@@ -896,19 +724,19 @@ export class PropertyPanel {
         const textStylesRow = document.getElementById('text-styles-row');
         
         if (fontFamilyRow && textStylesRow) {
-            fontFamilyRow.hidden = el.type !== 'text';
-            textStylesRow.hidden = el.type !== 'text';
-            if (el.type === 'text') {
+            const text = selected.find(item => item.type === 'text');
+            fontFamilyRow.hidden = textStylesRow.hidden = !text;
+            if (text) {
                 if (fontSelect) {
                     const opts = Array.from(fontSelect.options).map(o => o.value);
-                    fontSelect.value = opts.includes(el.fontFamily) ? el.fontFamily : opts[0];
+                    fontSelect.value = opts.includes(text.fontFamily) ? text.fontFamily : opts[0];
                 }
                 // Update button states
                 const setBtn = (id, prop) => {
                     const btn = document.getElementById(id);
                     if (!btn) return;
-                    btn.classList.toggle('active', !!el[prop]);
-                    btn.setAttribute('aria-pressed', String(!!el[prop]));
+                    btn.classList.toggle('active', !!text[prop]);
+                    btn.setAttribute('aria-pressed', String(!!text[prop]));
                 };
                 setBtn('prop-bold', 'isBold');
                 setBtn('prop-italic', 'isItalic');

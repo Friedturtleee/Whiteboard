@@ -1,0 +1,25 @@
+/* Matrix part of the property panel: algorithm button and cell marks (js/app/MatrixMarks.js); looks like #graph-actions. */
+#matrix-selection-actions { display: grid; gap: 8px; margin-top: 8px; }
+#matrix-selection-actions[hidden], #matrix-marks-head[hidden], #matrix-marks[hidden], #play-matrix-algorithm[hidden] { display: none; }
+#matrix-selection-actions .selection-action-buttons, #selected-cells-status { margin: 0; }
+#play-matrix-algorithm { min-height: 32px; font-size: 13px; border-radius: var(--radius-control); display: flex; align-items: center; justify-content: center; gap: 6px; }
+#play-matrix-algorithm .material-symbols-outlined { font-size: 18px; }
+#clear-matrix-marks {
+    flex: none; padding: 4px 6px; margin-inline-end: -6px; border: 0; border-radius: 6px; background: none;
+    color: var(--text-secondary); font: inherit; font-size: 12px; cursor: pointer;
+}
+#matrix-marks-label[hidden] + #clear-matrix-marks { margin-inline: -6px auto; }
+#clear-matrix-marks:hover { background: var(--bg-hover); color: var(--text-primary); }
+#matrix-marks { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+#matrix-marks .color-swatch { width: 100%; max-width: var(--swatch-size); height: auto; aspect-ratio: 1; }
+/* The card of the steps, on a matrix */
+#algorithm-player { grid-template-columns: minmax(0, 1fr); }
+.algo-list.is-tall { min-height: 52px; }
+.algo-start span { text-transform: none; letter-spacing: 0; }
+.algo-start span, .algo-cell, .algo-counter { white-space: nowrap; }
+.algo-head select { min-width: 0; flex: 0 1 auto; }
+.algo-cell { max-width: 10em; overflow: hidden; text-overflow: ellipsis; font-size: 13px; text-transform: none; letter-spacing: 0; padding: 4px 8px; border-radius: 6px; background: var(--bg-tertiary); color: var(--text-primary); font-variant-numeric: tabular-nums; }
+#play-matrix-algorithm span:last-child { text-wrap: balance; }
+@media (pointer: coarse) {
+    #clear-matrix-marks, #play-matrix-algorithm { min-height: 40px; }
+}

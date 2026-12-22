@@ -1,8 +1,8 @@
 # 白板帳號、分享與多人協作實作規劃
 
-> 狀態：主要程式流程已接線（Clerk 前端登入、D1/Worker 白板 API、owner/member ACL、唯讀分享、一次性 WebSocket ticket、Yjs 同步與個人 undo）。尚未配置正式環境、部署或做雙客戶端整合驗證；目前不要視為可對外上線版本。
+> 狀態：程式已完成並在本機以真正的 Worker（`wrangler dev`）和兩個瀏覽器驗證過：另存雲端、跨裝置開啟、即時同步、個人復原、成員與唯讀連結權限、斷線與伺服器重啟後恢復。尚未部署到正式的 Cloudflare 與 Clerk 帳號；部署步驟見 `server/DEPLOYMENT.md`。
 >
-> 給下一位 agent：先讀 [`main.md`](main.md)、本文件及下方列出的程式，再依「階段與驗收」逐段實作；不要直接把舊協作入口打開。每階段都要保留免登入的本機模式。
+> 本文件保留設計理由與權限規則。「現況／進度」章節已移除，目前行為以程式與 `server/e2e.mjs` 為準。
 
 ## 1. 目標與第一版界線
 
@@ -14,23 +14,7 @@
 - 第一版**不做**匿名編輯連結、團隊／組織、公開搜尋、留言、檔案附件、完整版本歷史或保證離線編輯。這些不應拖延權限正確性。
 - 保留現有 JSON／PNG 匯出；雲端保存不應是唯一的資料取回方式。
 
-## 2. 已確認的專案現況與風險
-
-| 位置 | 現況／實作前提 |
-| --- | --- |
-| `js/app.js` | Canvas app、`app.elements`、操作和 undo/redo 主要都在這裡。雲端差異同步目前掛在 `_autosave()` 呼叫，仍需盤點直接修改元素但沒觸發 autosave 的路徑。 |
-| `js/core/History.js` | 本機模式使用 Command Pattern；雲端模式的 undo/redo 轉給每個 Y.Doc 的 UndoManager。 |
-| `js/core/Serializer.js` / `js/core/WhiteboardElementValidation.js` | 元素 type map、JSON 匯入／Worker 共用的純資料 schema 驗證與匯出入口；拒收不完整或超限的遠端元素。 |
-| `js/network/Collaboration.js` | 未被前端啟用的舊雛形：以整個元素 JSON 字串更新 Y.Map；呼叫不存在的 `app.getTypeMap()` 時接收更新會直接跳過；`roomName` 使用亦不一致。不能只加 import 就發布。 |
-| `js/network/CloudBoards.js` | 帳號載入、白板清單、另存、成員與連結管理、雲端／本機切換；需要 `js/cloud-config.js` 設定。 |
-| `js/network/BoardCollaboration.js` | 雲端啟用後才動態載入 Yjs；物件欄位與長文字分別同步為 `Y.Map/Y.Text`，固定索引陣列以單一 CRDT 欄位原子更新，避免並行編輯矩陣或陣列時發生插入位移。 |
-| `server/src/auth.mjs` / `server/src/api.mjs` | Clerk Bearer token、authorized parties、boards/members/share links/tickets API。ACL 由 owner/member/share-link 決定；ticket 為雜湊儲存、30 秒有效並單次兌換。 |
-| `server/src/index.js` | API CORS、D1 授權、每板 Durable Object/Yjs/SQLite；唯讀連線拒絕更新，每個 socket 訊息和定期 alarm 重新檢查 ACL。SQLite compaction 使用 `transactionSync()`。 |
-| `server/migrations/0001_boards.sql` / `server/wrangler.toml` | D1 schema 已加入；Wrangler 的真實 D1 binding ID 尚需部署者設定。DO namespace 使用 SQLite backend。Worker 與前端靜態資產分開部署。 |
-
-上表是依目前檔案做的**程式碼檢視**，不是已完成的線上安全稽核。開工時重新檢查 `git status`；目前工作樹可能已有他人的未提交修改，勿重置或覆蓋。
-
-## 3. 建議架構與資料流
+## 2. 架構與資料流
 
 ```text
 本機模式：Canvas/App → 統一白板操作層 → 本機儲存／JSON 匯出
@@ -38,7 +22,7 @@
 雲端模式：Canvas/App → 統一白板操作層 → Y.Doc ↔ Worker ↔ 每板 Durable Object/SQLite
                                       │          │
                                       │          └→ D1：白板索引、成員、分享連結
-                                      └→ 暫時 awareness：游標／在線狀態
+                                      └→ 暫時 presence：游標／在線狀態（只轉送，不儲存）
 
 Clerk：確認登入身分；Worker：針對每個 boardId 決定是否可讀、可寫、可管理。
 ```
@@ -86,7 +70,7 @@ Worker 在握手與**每則寫入訊息**都要區分 editor/viewer；唯讀連�
 
 Durable Object 的更新壓縮、快照和故障復原必須先測過。現有 `sql.exec('BEGIN TRANSACTION')` 不符合[Cloudflare SQLite storage API](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/)；改用 `ctx.storage.transactionSync()` 等支援的方式，測試 100 次以上更新後壓縮、DO 重建、斷線重連仍保留內容。不能在未確認落盤時廣播成功或悄悄丟棄寫入。
 
-## 4. 使用者流程與 UI
+## 3. 使用者流程與 UI
 
 1. **本機**：首次進站直接使用；頂部顯示「本機白板」。本機資料仍保存在目前 localStorage 鍵，直到使用者主動另存雲端；不自動把私有內容上傳。
 2. **登入／另存雲端**：登入後可進「我的白板」。第一次另存時建立**新板**並複製目前內容，不自動合併、不清除本機原稿；成功後才切換雲端板。
@@ -96,47 +80,7 @@ Durable Object 的更新壓縮、快照和故障復原必須先測過。現有 `
 
 目前全站只有一個 autosave key。雲端模式不可繼續把多塊板寫到同一鍵；若要做本機快取，至少按 account ID + board ID 分隔，並定義登出／撤權時的清除政策。不要讓雲端板蓋掉匿名本機白板。
 
-## 5. 實作階段與可交付條件
-
-### P0：整理操作入口與回歸基線
-
-- 盤點各元素的 create/edit/delete、文字輸入、拖曳、層級、矩陣、圖／樹、匯入、undo/redo 路徑；先建立統一操作層和可測試的元素編碼／解碼界面。
-- 保持 local-only，不加入 Clerk 畫面或網路請求。既有 `npm test`、`npm run test:browser` 通過；補「每類元素經操作層後匯出／匯入與 undo」測試。
-- **完成判準**：所有預定同步的修改都能從同一入口觀察到；沒有需要定時全板覆蓋的漏網操作。
-
-### P1：帳號、板索引、雲端單人保存
-
-- 加入 Clerk 登入／登出和我的白板；建立 D1 遷移與 Worker REST API；補 owner-only ACL。帳號流程的前端 SDK 應固定版本，避免沿用舊 `Collaboration.js` 的動態注入方式。
-- 完成「本機板另存新雲端板」與跨裝置讀取；保留本機原稿與 JSON 匯出。修正 DO SQLite 交易／壓縮，做資料持久化測試。
-- **完成判準**：A 看不到 B 的私人板；重新整理、DO 重建後資料相同；失敗時本機內容不遺失。
-
-### P2：成員與分享權限
-
-- 加入 editor/viewer 邀請與管理 UI；完成每個 API/WS 的 ACL、短效 ticket、唯讀連結、撤銷／到期。可以先讓編輯者以單人雲端模式操作，再開多游標 UI。
-- **完成判準**：匿名猜測 board ID、無權限登入者、被移除者均不能讀寫；唯讀者偽造 WebSocket 寫入也被拒；撤權後既有連線失效。
-
-### P3：即時協作與個人 undo
-
-- 接上 Yjs 的細粒度元素映射、雙向更新、斷線重連、awareness；加入個人 undo。先測文字／形狀，再測矩陣／圖／樹／Markdown/Mermaid／筆畫。
-- **完成判準**：兩位 editor 在不同／相同元素上交錯編輯，最終一致；遠端更新不回音；A 的 undo 不撤銷 B 的操作；viewer 只看不寫。
-
-### P4：發布前硬化
-
-- 限流與資源上限、權杖過期、ACL 變更、資料刪除、錯誤／重連 UI、可觀測性及備份演練；Cloudflare 前端與 Worker 各自部署驗證。
-- **完成判準**：上述測試在本地與預備環境通過；明確記錄環境變數／D1 遷移／回滾步驟；確認生產環境沒有意外開放的預設房間。
-
-每個階段完成後更新本文件的狀態、實際 API／schema 偏差和剩餘風險。除非使用者另外要求，**不要在完成某階段時自行 push 或部署**。
-
-## 6. 目前程式進度與尚未完成的工作
-
-- **P0 部分完成**：保留匿名本機白板；`_autosave()` 觸發元素差異同步，沒有以定時整板覆蓋取代 CRDT。仍需在瀏覽器逐項核對 `app.js`、PropertyPanel、樹／圖／矩陣回呼及 undo 是否都會觸發同步。
-- **P1 程式流程已接線、尚未配置**：新增 Clerk 前端登入、白板 CRUD、D1 schema、雲端清單與本機另存流程。切換白板前會等目前板同步確認，並在確認後才申請短效連線票證；無效元素或同步失敗會阻止切換。帳號身分改變時會離開前一帳號雲端板；若最後修改未確認，優先存入該帳號隔離快取，重新登入後可從未同步草稿清單下載 JSON。遇到 localStorage 容量不足時，只在目前分頁保留唯讀復原畫面、防止跨帳號另存並要求立即匯出 JSON。登出會清除一般快取，但先警告並保留未同步草稿。部署者需建立 Clerk/D1/Worker 設定並完成跨帳號驗證；預設設定留空，不會連線。
-- **P2 權限程式已接線、尚未整合驗證**：owner/editor/viewer、可撤銷／到期的唯讀分享、一次性 WebSocket ticket、連線撤權；owner 可用 Clerk 已驗證 email 加入既有帳號。此流程不寄邀請信，也不會自動建立尚未註冊的帳號。
-- **P3 基本同步程式已接線**：元素物件／文字欄位使用 Yjs shared types；固定索引陣列以原子欄位處理，避免並行編輯破壞維度，但同一陣列的同時修改採確定性勝出，可能遺失另一方該欄位的更新。切板同步會檢查序列化／schema 驗證結果，最長等待伺服器 ACK 12 秒；逾時保留原畫布，不假稱已儲存。undo/redo 追蹤本機交易；游標／在線成員 UI 尚未完成，兩客戶端衝突尚未驗證。
-- **P4 尚未完成**：真實 D1 ID 與 secrets、Cloudflare 部署、REST API 全域限流、備份／保留政策，以及預備環境驗證。Worker 已有每板 50 條 WebSocket 同時連線上限、每連線訊息／頻寬限制、元素／文件大小上限、共用元素 schema 驗證（含 Tree 來源解析與覆寫路徑檢查）及 SQLite 壓縮；仍需 Chrome 兩帳號正向與越權測試、部署安全審查。
-- 本次新增 CloudBoards 復原草稿、帳號清單競態、分享 URL 清理及待同步 undo/redo 回歸案例；`npm test` 56 項通過，`npm run test:browser` 通過。瀏覽器案例涵蓋圖層鎖定中止文字／樹節點編輯與拖曳、鍵盤焦點保護、pointer capture 取消及 Mermaid 重載保留尺寸；前端 JS 語法與 `git diff --check` 通過。雲端尚未配置，因此沒有驗證雙帳號、Worker/D1 或正式環境權限流程；設定環境前仍需跑上述負向測試。
-
-## 7. 測試矩陣（至少）
+## 4. 測試矩陣（至少）
 
 | 情境 | 期待 |
 | --- | --- |
@@ -150,14 +94,16 @@ Durable Object 的更新壓縮、快照和故障復原必須先測過。現有 `
 | 本機板另存雲端、切換兩板、匯出 JSON 再匯入 | 原本機稿保留；板間內容與 localStorage 不串版。 |
 | 切換 Clerk 帳號／外部登出時仍開著雲端板 | 離開舊帳號的雲端板；已確認內容安全切回本機，未確認修改留在舊帳號專屬快取並提示。 |
 
-## 8. 下一位 agent 的起手順序
+## 同步協定的注意事項
 
-1. `git status --short` 確認既有修改；讀 `Docs/main.md`、`README.md`、`js/app.js`、`js/core/{History,Serializer}.js`、`js/network/Collaboration.js`、`server/src/{index.js,auth.mjs}` 和測試。勿假設本文寫後程式未變。
-2. 先從 P0 開始，新增／調整測試，再改操作入口；**不要**先露出分享按鈕或開啟 WebSocket。
-3. 每階段跑 `npm test`、`npm run test:browser`、`git diff --check`；Worker/D1 增加獨立整合測試與權限負向測試。
-4. 遇到需產品決策的情況，優先維持本文件第一版界線：本機免登入、指定帳號編輯、匿名連結唯讀、未保證離線編輯；超出時先向使用者確認。
+- 伺服器只在「這次更新的內容全部存好」之後回覆一則 ACK；前端以 ACK 數判斷「雲端已同步」。改動任一側都要同時改另一側與 `server/e2e.mjs`。
+- 同一連線的訊息必須依序處理。更新若依賴伺服器沒有的內容，伺服器以 1012 關閉連線，讓前端重連並補送。
+- `4001`：權限變更或更新被拒（前端停止重連）；`1003`：資料無效；`1012` 與其他：自動重連。
+- 前端看不懂的元素（例如較新版本建立的）只會略過顯示，不可當成使用者刪除而同步出去（`unrenderableIds`）。
+- 權限變更會主動通知房間（`/_invalidate`）；另外每則訊息最多使用 15 秒內的權限結果，閒置連線每 5 分鐘重查。
+- Durable Object 單列有大小上限，內容一律分段寫入 `update_chunks`。
 
-## 9. 參考資料
+## 5. 參考資料
 
 - [Clerk request authentication](https://clerk.com/docs/reference/backend/authenticate-request)
 - [Yjs shared types](https://docs.yjs.dev/getting-started/working-with-shared-types)／[Yjs UndoManager](https://docs.yjs.dev/api/undo-manager)

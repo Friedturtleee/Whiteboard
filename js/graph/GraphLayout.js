@@ -11,6 +11,7 @@
  *    then enforces node clearance and visible edge lengths. Deterministic.
  *    Pass `directed: true` so DAGs / arborescences are drawn top-down, and
  *    `algorithm: 'force'` to get the legacy spring simulation instead.
+ *    `freeTrees: true` draws trees as ordinary graphs, not top-down.
  *  - iterations = 0 or preservePositions (resize, JSON restore): positions
  *    are kept and only repaired (collisions, node-on-edge, bounds).
  */
@@ -231,7 +232,7 @@ export class GraphLayout {
                 width: requestedWidth, height: requestedHeight,
                 aspectRatio: Number.isFinite(options.aspectRatio) && options.aspectRatio > 0
                     ? options.aspectRatio : requestedWidth / requestedHeight,
-                directed: options.directed === true
+                directed: options.directed === true, freeTrees: options.freeTrees === true
             });
         }
 
@@ -410,7 +411,7 @@ export class GraphLayout {
             (arcs ||= []).push([from, to]);
         }
         const { xs, ys } = computeAutoLayout(count, attractionFirstIndexes, attractionSecondIndexes, {
-            edgeLength, minDistance, siblingSpacing, aspectRatio: opts.aspectRatio, arcs
+            edgeLength, minDistance, siblingSpacing, aspectRatio: opts.aspectRatio, arcs, freeTrees: opts.freeTrees
         });
         for (let index = 0; index < count; index++) {
             const node = nodesArr[index];

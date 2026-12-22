@@ -1,4 +1,7 @@
 import { elementsInPaintOrder } from '../core/ElementOrder.js';
+import { SceneCache, elementWeight } from './SceneCache.js';
+
+const GUIDE_COLOR = '#ff6fb1';      // unlike the blue selection frame and the palette's usual ink
 
 /**
  * Renderer — draws on demand: a requestAnimationFrame is only scheduled while
@@ -17,6 +20,8 @@ export class Renderer {
         this._dprQuery = null;
         this._dprListener = null;
         this._loop = this._loop.bind(this);
+        this._scene = new SceneCache(this);
+        this._markedView = this._paintedView = '';   // the view at the last markDirty() / frame
     }
 
     start() {
@@ -34,7 +39,11 @@ export class Renderer {
         this._unwatchDevicePixelRatio();
     }
 
+    /** Whether something other than the view changed is seen from the view being the same as last time. */
     markDirty() {
+        const view = this._viewKey();
+        if (view === this._markedView) this._scene.noteContentChange();
+        this._markedView = view;
         this.needsRedraw = true;
         if (this._running && this._rafId === null) this._schedule();
     }
@@ -44,11 +53,35 @@ export class Renderer {
         this._rafId = requestAnimationFrame(this._loop);
     }
 
+    /** A frame for work in progress (SceneCache), without anything having changed. */
+    requestFrame() {
+        if (this._running && this._rafId === null) this._schedule();
+    }
+
+    _viewKey() {
+        const { x, y, zoom } = this.camera;
+        return `${x}|${y}|${zoom}`;
+    }
+
+    viewState() {
+        return {
+            camera: this.camera, width: this.canvas.width, height: this.canvas.height,
+            dpr: (typeof window !== 'undefined' && window.devicePixelRatio) || 1
+        };
+    }
+
+    get isLive() { return Boolean((this._liveSet || this._transformLiveSet())?.size); }
+
     _loop() {
         this._rafId = null;
-        if (!this._running || !this.needsRedraw) return;
+        if (!this._running) return;
+        if (!this.needsRedraw && !this._scene.isPreviewing) {
+            this._scene.continueInBackground();
+            return;
+        }
         this.needsRedraw = false;
         this._render();
+        this.onFrame?.();                       // overlays that follow the camera (collaborators' cursors)
     }
 
     // ── Device pixel ratio ───────────────────────────────────────────────
@@ -147,6 +180,12 @@ export class Renderer {
         this.markDirty();
     }
 
+    /** Repaint the cached background, e.g. when a collaborator edits it during a local gesture. */
+    invalidateLiveCache() {
+        this._liveCache = null;
+        this._scene.noteContentChange();
+    }
+
     _setCameraTransform(ctx, dpr) {
         const { camera } = this;
         ctx.setTransform(
@@ -193,7 +232,11 @@ export class Renderer {
         }
 
         this._liveCache = null;
-        this._paintScene(ctx, w, h, dpr, null);
+        const view = this._viewKey(), moved = view !== this._paintedView;
+        this._paintedView = view;
+        if (this._scene.isHeavy) this._paintBackground(ctx, w, h, dpr);
+        if (!this._scene.render(ctx, moved)) this._scene.paintedDirectly(this._paintScene(ctx, w, h, dpr, null));
+        this._setCameraTransform(ctx, dpr);
         this._drawSelectionOverlay(ctx, dpr);
     }
 
@@ -201,15 +244,15 @@ export class Renderer {
     _transformLiveSet() {
         const t = this.app?.transform;
         if (!t || !t.mode) return null;
+        const withConnectors = elements => this.app._withConnectors?.(elements) || elements;
         if (t.mode === 'drag' && Array.isArray(t.startPositions) && t.startPositions.length) {
-            return new Set(t.startPositions.map(position => position.el));
+            return withConnectors(new Set(t.startPositions.map(position => position.el)));
         }
-        if ((t.mode === 'resize' || t.mode === 'rotate') && t.targetElement) return new Set([t.targetElement]);
+        if ((t.mode === 'resize' || t.mode === 'rotate') && t.targetElement) return withConnectors(new Set([t.targetElement]));
         return null;
     }
 
-    /** Background, grid and every visible element (minus `exclude`), in paint order. */
-    _paintScene(ctx, w, h, dpr, exclude) {
+    _paintBackground(ctx, w, h, dpr) {
         const { camera, grid, app } = this;
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.fillStyle = '#1e1e1e';
@@ -219,17 +262,23 @@ export class Renderer {
         if (!app.settings || app.settings.showGrid !== false) {
             grid.draw(ctx, camera, w / dpr, h / dpr);
         }
+    }
 
+    /** Background, grid and every visible element (minus `exclude`), in paint order. Returns their total weight. */
+    _paintScene(ctx, w, h, dpr, exclude) {
+        this._paintBackground(ctx, w, h, dpr);
+        let weight = 0;
         const view = this._getVisibleWorldRect(w, h, dpr);
-        for (const el of elementsInPaintOrder(app.elements)) {
+        for (const el of elementsInPaintOrder(this.app.elements)) {
             if (el.hidden || exclude?.has(el)) continue;
             if (this._isOutsideView(el, view)) continue;
             this._drawElement(ctx, el);
+            weight += elementWeight(el);
         }
+        return weight;
     }
 
-    _drawElement(ctx, el) {
-        const { camera } = this;
+    _drawElement(ctx, el, camera = this.camera) {
         ctx.save();
         try {
             el.draw(ctx, camera);
@@ -264,6 +313,8 @@ export class Renderer {
             ctx.restore();
         }
 
+        if (app.transform.guides?.length) this._drawGuides(ctx, app.transform.guides, dpr);
+
         // Draw rubber-band rectangle
         if (sel.rubberBand) {
             const rb = sel.rubberBand;
@@ -291,6 +342,37 @@ export class Renderer {
         if (app.transform.mode === 'endpoint') {
             this._drawConnectionPortHints(ctx);
         }
+    }
+
+    /** Alignment guides of the current drag: thin lines, and |—| marks for equal gaps (see core/Snapping.js). */
+    _drawGuides(ctx, guides, dpr) {
+        const { camera } = this;
+        const overshoot = 6, tick = 4;
+        // In whole screen pixels: a hairline between two pixels would come out faint and blurred.
+        const pixel = (value, origin) => Math.round((value - origin) * camera.zoom) + 0.5;
+        ctx.save();
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.strokeStyle = GUIDE_COLOR;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (const { kind, axis, at, from, to } of guides) {
+            const line = kind === 'line';
+            // An alignment line runs across its axis, a gap along it.
+            const horizontal = (axis === 'x') !== line;
+            const along = horizontal ? camera.x : camera.y, across = horizontal ? camera.y : camera.x;
+            const segment = (a1, c1, a2, c2) => {
+                ctx.moveTo(horizontal ? a1 : c1, horizontal ? c1 : a1);
+                ctx.lineTo(horizontal ? a2 : c2, horizontal ? c2 : a2);
+            };
+            const start = pixel(from, along), end = pixel(to, along), side = pixel(at, across);
+            if (line) segment(start - overshoot, side, end + overshoot, side);
+            else {
+                segment(start, side, end, side);
+                for (const edge of [start, end]) segment(edge, side - tick, edge, side + tick);
+            }
+        }
+        ctx.stroke();
+        ctx.restore();
     }
 
     /** One dashed box around a multi-selection (no handles: they are not operable). */
@@ -381,7 +463,8 @@ export class Renderer {
             [bounds.x + bounds.w / 2, bounds.y + bounds.h],
             [bounds.x, bounds.y + bounds.h / 2],
         ];
-        for (const [px, py] of [...corners, ...midpoints]) {
+        const sides = el.autoHeight ? midpoints.filter((_, index) => index % 2) : midpoints;
+        for (const [px, py] of [...corners, ...sides]) {
             ctx.fillRect(px - hs, py - hs, hs * 2, hs * 2);
             ctx.strokeRect(px - hs, py - hs, hs * 2, hs * 2);
         }

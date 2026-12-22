@@ -6,27 +6,34 @@
     <meta name="referrer" content="no-referrer">
     <title>CP WhiteBoard — Competitive Programming Whiteboard</title>
     <script src="js/cloud-config.js"></script>
+    <link rel="modulepreload" href="js/app.js?v=9">
     <link rel="icon" type="image/svg+xml" href="costume1.svg">
-    <link rel="stylesheet" href="css/colors.css">
-    <link rel="stylesheet" href="css/main.css?v=2">
-    <link rel="stylesheet" href="css/toolbar.css">
-    <link rel="stylesheet" href="css/panels.css">
+    <link rel="manifest" href="manifest.webmanifest">
+    <meta name="theme-color" content="#1e1e1e">
+    <link rel="stylesheet" href="css/colors.css?v=2">
+    <link rel="stylesheet" href="css/main.css?v=3">
+    <link rel="stylesheet" href="css/toolbar.css?v=2">
+    <link rel="stylesheet" href="css/panels.css?v=2">
+    <link rel="stylesheet" href="css/side-panel.css">
+    <link rel="stylesheet" href="css/data-editor.css">
+    <link rel="stylesheet" href="css/command-palette.css">
+    <link rel="stylesheet" href="css/backup.css">
+    <link rel="stylesheet" href="css/arrange.css">
+    <link rel="stylesheet" href="css/matrix-marks.css">
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200">
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500&family=Roboto:wght@300;400&family=Fira+Code:wght@300;400&family=JetBrains+Mono:wght@300;400&family=Space+Mono&display=swap">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;700&family=Roboto:wght@300;400&family=Fira+Code:wght@300;400&family=JetBrains+Mono:wght@300;400&family=Space+Mono&display=swap">
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@300;400;500;700&display=swap">
-    <link rel="stylesheet" href="css/markdown-dialog.css">
+    <link rel="stylesheet" href="css/markdown.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.47/dist/katex.min.css"
           integrity="sha384-nH0MfJ44wi1dd7w6jinlyBgljjS8EJAh2JBoRad8a3VDw2K69vfaaqm4WnR+gXtA" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.2/styles/atom-one-dark.min.css"
           integrity="sha384-oaMLBGEzBOJx3UHwac0cVndtX5fxGQIfnAeFZ35RTgqPcYlbprH9o9PUV/F8Le07" crossorigin="anonymous">
-    <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"
+    <script defer src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"
             integrity="sha384-/TQbtLCAerC3jgaim+N78RZSDYV7ryeoBCVqTuzRrFec2akfBkHS7ACQ3PQhvMVi" crossorigin="anonymous"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.2/highlight.min.js"
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.2/highlight.min.js"
             integrity="sha384-pZ4gLQJIEk/VKnGk59xUSQK8Ne/erZQR9cpnPXPLB9iN1tXsVkRVfHYGdFYrSkv1" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.47/dist/katex.min.js"
+    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.47/dist/katex.min.js"
             integrity="sha384-CwjPRVHTvLiMBFjEoij+QZViMV5rhTOIp7CJzl24JEqpRDA1sJFHVXXLURktbYYp" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"
-            integrity="sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H" crossorigin="anonymous"></script>
 </head>
 <body>
     <!-- Loading Screen -->
@@ -44,17 +51,27 @@
     <!-- Empty-board welcome (shown only while the board is empty and Select is active) -->
     <div id="empty-hint" hidden>
         <h2 class="empty-hint-title">從這裡開始</h2>
-        <p class="empty-hint-text">選擇左側工具繪圖，或直接建立競程資料結構。</p>
+        <p class="empty-hint-text">選一個工具開始畫，或直接建立：</p>
         <div class="empty-hint-actions">
-            <button type="button" class="empty-hint-btn" data-create="tree">建立樹</button>
-            <button type="button" class="empty-hint-btn" data-create="graph">建立圖</button>
-            <button type="button" class="empty-hint-btn" data-create="matrix">建立矩陣</button>
+            <button type="button" class="empty-hint-btn" data-create="graph">圖 / 樹</button>
+            <button type="button" class="empty-hint-btn" data-create="matrix">矩陣</button>
+            <button type="button" class="empty-hint-btn" id="btn-example">看範例</button>
         </div>
-        <p class="empty-hint-sub">按 ? 查看快捷鍵。雙擊物件可編輯內容。</p>
+        <p class="empty-hint-sub">雙擊物件可編輯內容，按 ? 查看快捷鍵。</p>
     </div>
 
     <!-- Top Bar (actions) -->
     <div id="top-bar">
+        <button type="button" class="top-bar-btn top-bar-menu-btn" id="btn-boards" aria-haspopup="menu" aria-expanded="false" aria-controls="boards-menu">
+            <span class="top-bar-label board-name" data-no-i18n>1</span>
+            <span class="material-symbols-outlined">expand_more</span>
+        </button>
+        <span class="top-bar-sep" role="separator" aria-orientation="vertical"></span>
+        <button type="button" class="top-bar-btn top-bar-menu-btn" id="btn-file" aria-haspopup="menu" aria-expanded="false" aria-controls="file-menu">
+            <span class="top-bar-label">檔案</span>
+            <span class="material-symbols-outlined">expand_more</span>
+        </button>
+        <span class="top-bar-sep" role="separator" aria-orientation="vertical"></span>
         <button type="button" class="top-bar-btn" id="btn-undo" aria-label="復原" data-tooltip="復原 (Ctrl+Z)">
             <span class="material-symbols-outlined">undo</span>
         </button>
@@ -62,15 +79,6 @@
             <span class="material-symbols-outlined">redo</span>
         </button>
         <span class="top-bar-sep" role="separator" aria-orientation="vertical"></span>
-        <button type="button" class="top-bar-btn" id="btn-export-json" aria-label="匯出 JSON" data-tooltip="匯出 JSON (Ctrl+S)">
-            <span class="material-symbols-outlined">download</span>
-        </button>
-        <button type="button" class="top-bar-btn" id="btn-import-json" aria-label="匯入 JSON" data-tooltip="匯入 JSON">
-            <span class="material-symbols-outlined">upload</span>
-        </button>
-        <button type="button" class="top-bar-btn" id="btn-export-png" aria-label="匯出 PNG" data-tooltip="匯出 PNG">
-            <span class="material-symbols-outlined">image</span>
-        </button>
         <button type="button" class="top-bar-btn" id="btn-cloud-boards" data-tooltip="帳號與雲端白板" aria-label="帳號與雲端白板">
             <span class="material-symbols-outlined">cloud</span>
         </button>
@@ -82,27 +90,56 @@
             <span class="material-symbols-outlined">help</span>
         </button>
     </div>
+    <div class="flyout boards-menu" id="boards-menu" role="menu" aria-label="我的白板" hidden></div>
+    <div class="flyout file-menu" id="file-menu" role="menu" aria-label="檔案" hidden>
+        <button type="button" role="menuitem" class="flyout-item" id="btn-import" aria-label="匯入" aria-haspopup="dialog">
+            <span class="material-symbols-outlined">content_paste_go</span>
+            <span class="flyout-label">貼上或匯入資料…<small>圖、樹、矩陣、圖片</small></span>
+        </button>
+        <button type="button" role="menuitem" class="flyout-item" id="btn-import-json" aria-label="匯入 JSON">
+            <span class="material-symbols-outlined">folder_open</span>
+            <span class="flyout-label">匯入 JSON…<small>取代目前白板</small></span>
+        </button>
+        <div class="flyout-separator" role="separator"></div>
+        <button type="button" role="menuitem" class="flyout-item" id="btn-export-json" aria-label="匯出 JSON">
+            <span class="material-symbols-outlined">download</span>
+            <span class="flyout-label">匯出 JSON</span>
+            <kbd>Ctrl+S</kbd>
+        </button>
+        <button type="button" role="menuitem" class="flyout-item" id="btn-export-png" aria-label="匯出 PNG">
+            <span class="material-symbols-outlined">image</span>
+            <span class="flyout-label">匯出 PNG</span>
+        </button>
+        <button type="button" role="menuitem" class="flyout-item" id="btn-copy-image" aria-label="複製白板為圖片">
+            <span class="material-symbols-outlined">photo_library</span>
+            <span class="flyout-label">複製白板為圖片</span>
+        </button>
+        <div class="flyout-separator" role="separator"></div>
+        <button type="button" role="menuitem" class="flyout-item" id="btn-search">
+            <span class="material-symbols-outlined">search</span>
+            <span class="flyout-label">搜尋…</span>
+            <kbd data-no-i18n>Ctrl+K</kbd>
+        </button>
+    </div>
 
     <!-- Left Toolbar -->
-    <div id="toolbar" role="toolbar" aria-label="繪圖工具（可捲動）" aria-orientation="vertical">
-        <button type="button" class="toolbar-btn active" data-tool="select" aria-label="選取" data-tooltip="選取 (V，Esc 返回選取)">
-            <span class="material-symbols-outlined">near_me</span>
+    <div id="toolbar" role="toolbar" aria-label="繪圖工具" aria-orientation="vertical">
+        <button type="button" class="toolbar-btn active" data-tool="select" aria-label="選取" data-tooltip="選取 (V)">
+            <span class="material-symbols-outlined">arrow_selector_tool</span>
         </button>
-        <button type="button" class="toolbar-btn" data-tool="pan" aria-label="平移" data-tooltip="平移 (H)">
+        <button type="button" class="toolbar-btn" data-tool="pan" aria-label="平移" data-tooltip="平移 (H)，或按住 Space">
             <span class="material-symbols-outlined">pan_tool</span>
         </button>
-        <div class="toolbar-separator"></div>
-        <button type="button" class="toolbar-btn" data-tool="rectangle" aria-label="矩形" data-tooltip="矩形 (R)">
+        <div class="toolbar-separator" role="separator"></div>
+        <button type="button" class="toolbar-btn" data-tool="pen" aria-label="畫筆" data-tooltip="畫筆 (P)">
+            <span class="material-symbols-outlined">draw</span>
+        </button>
+        <button type="button" class="toolbar-btn" data-tool="eraser" aria-label="橡皮擦" data-tooltip="橡皮擦 (E)：擦除筆跡">
+            <span class="material-symbols-outlined">ink_eraser</span>
+        </button>
+        <div class="toolbar-separator" role="separator"></div>
+        <button type="button" class="toolbar-btn" data-tool="rectangle" aria-label="矩形" data-tooltip="矩形 (R)，再按一次換圖形" data-group="shapes" aria-haspopup="menu" aria-expanded="false" aria-controls="shapes-flyout">
             <span class="material-symbols-outlined">rectangle</span>
-        </button>
-        <button type="button" class="toolbar-btn" data-tool="circle" aria-label="圓形" data-tooltip="圓形 (C)">
-            <span class="material-symbols-outlined">circle</span>
-        </button>
-        <button type="button" class="toolbar-btn" data-tool="line" aria-label="線段" data-tooltip="線段 (L)">
-            <span class="material-symbols-outlined">show_chart</span>
-        </button>
-        <button type="button" class="toolbar-btn" data-tool="arrow" aria-label="箭頭" data-tooltip="箭頭 (A)">
-            <span class="material-symbols-outlined">trending_flat</span>
         </button>
         <button type="button" class="toolbar-btn" data-tool="text" aria-label="文字" data-tooltip="文字 (T)">
             <span class="material-symbols-outlined">title</span>
@@ -110,40 +147,81 @@
         <button type="button" class="toolbar-btn" data-tool="markdown" aria-label="Markdown" data-tooltip="Markdown (M)">
             <span class="material-symbols-outlined">markdown</span>
         </button>
-        <button type="button" class="toolbar-btn" data-tool="pen" aria-label="畫筆" data-tooltip="畫筆 (P)">
-            <span class="material-symbols-outlined">draw</span>
-        </button>
-        <button type="button" class="toolbar-btn" data-tool="eraser" aria-label="橡皮擦" data-tooltip="橡皮擦 (E)：擦除筆跡">
-            <span class="material-symbols-outlined">ink_eraser</span>
-        </button>
-        <div class="toolbar-separator"></div>
-        <button type="button" class="toolbar-btn" data-tool="matrix" aria-label="矩陣" data-tooltip="矩陣 (1)">
+        <div class="toolbar-separator" role="separator"></div>
+        <button type="button" class="toolbar-btn" data-tool="matrix" aria-label="矩陣" data-tooltip="矩陣 (1)，再按一次換結構" data-group="data" aria-haspopup="menu" aria-expanded="false" aria-controls="data-flyout">
             <span class="material-symbols-outlined">grid_on</span>
         </button>
-        <button type="button" class="toolbar-btn" data-tool="stack" aria-label="堆疊" data-tooltip="堆疊 (2)">
-            <span class="material-symbols-outlined">layers</span>
-        </button>
-        <button type="button" class="toolbar-btn" data-tool="queue" aria-label="佇列" data-tooltip="佇列 (3)">
-            <span class="material-symbols-outlined">queue</span>
-        </button>
-        <div class="toolbar-separator"></div>
-        <button type="button" class="toolbar-btn" data-tool="tree" aria-label="樹" data-tooltip="樹 (4)">
-            <span class="material-symbols-outlined">account_tree</span>
-        </button>
-        <button type="button" class="toolbar-btn" data-tool="graph" aria-label="圖論" data-tooltip="圖論 (5)">
+        <button type="button" class="toolbar-btn" data-tool="graph" aria-label="圖 / 樹" data-tooltip="圖 / 樹 (4)">
             <span class="material-symbols-outlined">hub</span>
         </button>
-        <div class="toolbar-separator"></div>
-        <button type="button" class="toolbar-btn toolbar-lock-btn" id="tool-lock" aria-label="鎖定工具" aria-pressed="false" data-tooltip="鎖定工具：繪製後保持目前工具 (Q)">
-            <span class="material-symbols-outlined">lock_open</span>
+    </div>
+    <div class="flyout" id="shapes-flyout" role="menu" aria-label="圖形" hidden>
+        <button type="button" role="menuitemradio" aria-checked="false" class="flyout-item" data-tool="rectangle" aria-label="矩形">
+            <span class="material-symbols-outlined">rectangle</span>
+            <span class="flyout-label">矩形</span>
+            <kbd>R</kbd>
         </button>
+        <button type="button" role="menuitemradio" aria-checked="false" class="flyout-item" data-tool="circle" aria-label="圓形">
+            <span class="material-symbols-outlined">circle</span>
+            <span class="flyout-label">圓形</span>
+            <kbd>C</kbd>
+        </button>
+        <button type="button" role="menuitemradio" aria-checked="false" class="flyout-item" data-tool="line" aria-label="線段">
+            <span class="material-symbols-outlined">pen_size_2</span>
+            <span class="flyout-label">線段</span>
+            <kbd>L</kbd>
+        </button>
+        <button type="button" role="menuitemradio" aria-checked="false" class="flyout-item" data-tool="arrow" aria-label="箭頭">
+            <span class="material-symbols-outlined">north_east</span>
+            <span class="flyout-label">箭頭</span>
+            <kbd>A</kbd>
+        </button>
+    </div>
+    <div class="flyout" id="data-flyout" role="menu" aria-label="資料結構" hidden>
+        <button type="button" role="menuitemradio" aria-checked="false" class="flyout-item" data-tool="matrix" aria-label="矩陣">
+            <span class="material-symbols-outlined">grid_on</span>
+            <span class="flyout-label">矩陣</span>
+            <kbd>1</kbd>
+        </button>
+        <button type="button" role="menuitemradio" aria-checked="false" class="flyout-item" data-tool="stack" aria-label="堆疊">
+            <span class="material-symbols-outlined">table_rows</span>
+            <span class="flyout-label">堆疊</span>
+            <kbd>2</kbd>
+        </button>
+        <button type="button" role="menuitemradio" aria-checked="false" class="flyout-item" data-tool="queue" aria-label="佇列">
+            <span class="material-symbols-outlined">view_week</span>
+            <span class="flyout-label">佇列</span>
+            <kbd>3</kbd>
+        </button>
+    </div>
+
+    <!-- Options of the active drawing tool, beside the toolbar (js/ui/ToolOptions.js) -->
+    <div id="tool-options" role="group" aria-label="工具選項" hidden>
+        <div class="tool-option" id="tool-color-row">
+            <div id="tool-palette" role="group" aria-label="色彩"></div>
+        </div>
+        <div class="tool-option" id="tool-size-row" hidden>
+            <div class="tool-option-head">
+                <label for="tool-size-range" id="tool-size-label">粗細</label>
+                <span class="range-value" id="tool-size-val">2</span>
+            </div>
+            <div class="size-presets" id="tool-size-presets" role="group" aria-label="畫筆粗細預設"></div>
+            <input type="range" id="tool-size-range" min="1" max="40" step="1" value="2">
+        </div>
+        <div class="tool-option" id="tool-opacity-row" hidden>
+            <div class="tool-option-head">
+                <label for="tool-opacity-range">不透明度</label>
+                <span class="range-value" id="tool-opacity-val">100%</span>
+            </div>
+            <input type="range" id="tool-opacity-range" min="10" max="100" step="5" value="100">
+        </div>
     </div>
 
     <!-- Property Panel (right) -->
     <aside id="right-panels" aria-label="物件屬性與圖層">
     <div id="property-panel">
         <div class="property-panel-header">
-            <span id="property-panel-title">屬性</span>
+            <h2 id="property-panel-title" data-no-i18n></h2>
             <button id="toggle-properties" type="button" aria-label="收合屬性" aria-expanded="true" aria-controls="property-panel-content">
                 <span class="material-symbols-outlined" aria-hidden="true">expand_less</span>
             </button>
@@ -151,17 +229,97 @@
         <div id="property-panel-content">
         <div class="panel-section selection-actions" id="selection-actions" hidden>
             <button id="edit-element-data" type="button">編輯資料</button>
+            <div id="graph-actions" hidden>
+                <button id="play-algorithm" type="button"><span class="material-symbols-outlined" aria-hidden="true">play_circle</span><span>逐步示範演算法</span></button>
+                <div class="graph-marks-head"><span>標記節點與邊</span><button id="clear-graph-marks" type="button" hidden>清除標記</button></div>
+                <div id="graph-marks" role="group" aria-label="標記顏色"></div>
+                <p id="graph-mark-hint" hidden>點節點或邊來標記，再點一次取消。</p>
+            </div>
             <div id="matrix-selection-actions" hidden>
+                <button id="play-matrix-algorithm" type="button"><span class="material-symbols-outlined" aria-hidden="true">play_circle</span><span>逐步示範演算法</span></button>
                 <p id="selected-cells-status" role="status"></p>
-                <div class="selection-action-buttons">
+                <div class="selection-action-buttons" id="selected-cells-buttons">
                     <button id="edit-selected-cells" type="button">編輯選取格</button>
                     <button id="clear-selected-cells" type="button">清空選取格</button>
                 </div>
-                <p class="selection-help">拖曳框選 · Ctrl / ⌘ 多選<br>方向鍵／Tab 移動 · Shift 範圍<br>Enter／F2 編輯 · Ctrl / ⌘ C、X、V 複製／剪下／貼上格子</p>
+                <div class="graph-marks-head" id="matrix-marks-head" hidden><span id="matrix-marks-label">標記選取格</span><button id="clear-matrix-marks" type="button" hidden>清除標記</button></div>
+                <div id="matrix-marks" role="group" aria-label="標記顏色" hidden></div>
+            </div>
+        </div>
+        <div class="panel-section" id="arrange-section" role="group" aria-label="對齊與均分" hidden>
+            <button type="button" data-align="left" title="靠左對齊" aria-label="靠左對齊"><span class="material-symbols-outlined" aria-hidden="true">align_horizontal_left</span></button>
+            <button type="button" data-align="centre" title="水平置中" aria-label="水平置中"><span class="material-symbols-outlined" aria-hidden="true">align_horizontal_center</span></button>
+            <button type="button" data-align="right" title="靠右對齊" aria-label="靠右對齊"><span class="material-symbols-outlined" aria-hidden="true">align_horizontal_right</span></button>
+            <button type="button" data-distribute="x" title="水平均分間距" aria-label="水平均分間距"><span class="material-symbols-outlined" aria-hidden="true">horizontal_distribute</span></button>
+            <button type="button" data-align="top" title="靠上對齊" aria-label="靠上對齊"><span class="material-symbols-outlined" aria-hidden="true">align_vertical_top</span></button>
+            <button type="button" data-align="middle" title="垂直置中" aria-label="垂直置中"><span class="material-symbols-outlined" aria-hidden="true">align_vertical_center</span></button>
+            <button type="button" data-align="bottom" title="靠下對齊" aria-label="靠下對齊"><span class="material-symbols-outlined" aria-hidden="true">align_vertical_bottom</span></button>
+            <button type="button" data-distribute="y" title="垂直均分間距" aria-label="垂直均分間距"><span class="material-symbols-outlined" aria-hidden="true">vertical_distribute</span></button>
+        </div>
+        <div class="panel-section" id="color-section">
+            <div id="color-grid" role="group" aria-label="色彩"></div>
+        </div>
+        <div class="panel-section">
+            <div class="panel-row" id="draw-style-row" hidden>
+                <label for="prop-draw-style">線條</label>
+                <select id="prop-draw-style">
+                    <option value="stroke">空心</option>
+                    <option value="fill">實心</option>
+                    <option value="dashed">虛線</option>
+                </select>
+            </div>
+            <div class="panel-row" id="stroke-width-row">
+                <label for="prop-stroke-width">線寬</label>
+                <input type="range" id="prop-stroke-width" min="1" max="10" value="2">
+                <span class="range-value" id="prop-stroke-width-val">2</span>
+            </div>
+            <div class="panel-row" id="font-size-row" hidden>
+                <label for="prop-font-size">字號</label>
+                <input type="range" id="prop-font-size" min="10" max="60" value="15">
+                <span class="range-value" id="prop-font-size-val">15</span>
+            </div>
+            <div class="panel-row" id="font-family-row" hidden>
+                <label for="prop-font-family">字體</label>
+                <select id="prop-font-family">
+                    <option value="Zen Maru Gothic, sans-serif">Zen Maru Gothic</option>
+                    <option value="Inter, sans-serif">Inter</option>
+                    <option value="Roboto, sans-serif">Roboto</option>
+                    <option value="JetBrains Mono, monospace">JetBrains Mono</option>
+                    <option value="Fira Code, monospace">Fira Code</option>
+                    <option value="Space Mono, monospace">Space Mono</option>
+                    <option value="Consolas, monospace">Consolas</option>
+                </select>
+            </div>
+            <div class="panel-row" id="text-styles-row" hidden>
+                <label for="prop-bold">樣式</label>
+                <div class="text-style-group" role="group" aria-label="文字樣式">
+                    <button id="prop-bold" type="button" class="text-style-btn" title="粗體 (切換)" aria-pressed="false">粗體</button>
+                    <button id="prop-underline" type="button" class="text-style-btn" title="底線 (切換)" aria-pressed="false">底線</button>
+                    <button id="prop-italic" type="button" class="text-style-btn" title="斜體 (切換)" aria-pressed="false">斜體</button>
+                </div>
+            </div>
+            <div class="panel-row" id="cell-size-row" hidden>
+                <label for="prop-cell-size">格大小</label>
+                <input type="range" id="prop-cell-size" min="24" max="80" value="42">
+                <span class="range-value" id="prop-cell-size-val">42</span>
+            </div>
+            <div class="panel-row">
+                <label for="prop-opacity">不透明度</label>
+                <input type="range" id="prop-opacity" min="0" max="100" value="100">
+                <span class="range-value" id="prop-opacity-val">100%</span>
+            </div>
+            <div class="panel-row" id="saturation-row" hidden>
+                <label for="prop-saturation">飽和度</label>
+                <input type="range" id="prop-saturation" min="0" max="100" value="100">
+                <span class="range-value" id="prop-saturation-val">100%</span>
             </div>
         </div>
         <div class="panel-section">
-            <div class="panel-section-title">位置 & 大小</div>
+            <button type="button" class="panel-section-toggle" id="toggle-geometry" aria-expanded="false" aria-controls="geometry-fields">
+                <span>位置與大小</span>
+                <span class="material-symbols-outlined" aria-hidden="true">chevron_right</span>
+            </button>
+            <div id="geometry-fields" hidden>
             <div class="panel-row">
                 <div class="num-field">
                     <span class="num-label">X</span>
@@ -210,98 +368,19 @@
                 </div>
             </div>
             <p class="num-field-hint" id="prop-range-hint" role="alert" hidden></p>
-            <div class="panel-row" id="cell-size-row" hidden>
-                <label for="prop-cell-size">格大小</label>
-                <input type="range" id="prop-cell-size" min="24" max="80" value="42">
-                <span class="range-value" id="prop-cell-size-val">42</span>
-            </div>
-        </div>
-        <div class="panel-section" id="color-section">
-            <div class="panel-section-title">色彩</div>
-            <div class="color-grid" id="color-grid"></div>
-        </div>
-        <div class="panel-section" id="tool-options-section" hidden>
-            <div class="tool-option" id="tool-size-row" hidden>
-                <div class="tool-option-head">
-                    <label for="tool-size-range" id="tool-size-label">粗細</label>
-                    <span class="range-value" id="tool-size-val">2</span>
-                </div>
-                <div class="size-presets" id="tool-size-presets" role="group" aria-label="畫筆粗細預設"></div>
-                <input type="range" id="tool-size-range" min="1" max="40" step="1" value="2">
-            </div>
-            <div class="tool-option" id="tool-opacity-row" hidden>
-                <div class="tool-option-head">
-                    <label for="tool-opacity-range">透明度</label>
-                    <span class="range-value" id="tool-opacity-val">100%</span>
-                </div>
-                <input type="range" id="tool-opacity-range" min="10" max="100" step="5" value="100">
-            </div>
-        </div>
-        <div class="panel-section">
-            <div class="panel-section-title">樣式</div>
-            <div class="panel-row" id="draw-style-row" hidden>
-                <label for="prop-draw-style">填充</label>
-                <select id="prop-draw-style">
-                    <option value="stroke">空心</option>
-                    <option value="fill">實心</option>
-                    <option value="dashed">虛線</option>
-                </select>
-            </div>
-            <div class="panel-row">
-                <label for="prop-opacity">透明度</label>
-                <input type="range" id="prop-opacity" min="0" max="100" value="100">
-                <span class="range-value" id="prop-opacity-val">100%</span>
-            </div>
-            <div class="panel-row">
-                <label for="prop-saturation">飽和度</label>
-                <input type="range" id="prop-saturation" min="0" max="100" value="100">
-                <span class="range-value" id="prop-saturation-val">100%</span>
-            </div>
-            <div class="panel-row" id="stroke-width-row">
-                <label for="prop-stroke-width">線寬</label>
-                <input type="range" id="prop-stroke-width" min="1" max="10" value="2">
-                <span class="range-value" id="prop-stroke-width-val">2</span>
-            </div>
-            <div class="panel-row" id="font-size-row" hidden>
-                <label for="prop-font-size">字號</label>
-                <input type="range" id="prop-font-size" min="10" max="60" value="15">
-                <span class="range-value" id="prop-font-size-val">15</span>
-            </div>
-            <div class="panel-row" id="font-family-row" hidden>
-                <label for="prop-font-family">字體</label>
-                <select id="prop-font-family">
-                    <option value="Zen Maru Gothic, sans-serif">Zen Maru Gothic</option>
-                    <option value="Inter, sans-serif">Inter</option>
-                    <option value="Roboto, sans-serif">Roboto</option>
-                    <option value="JetBrains Mono, monospace">JetBrains Mono</option>
-                    <option value="Fira Code, monospace">Fira Code</option>
-                    <option value="Space Mono, monospace">Space Mono</option>
-                    <option value="Consolas, monospace">Consolas</option>
-                </select>
-            </div>
-            <div class="panel-row" id="text-styles-row" hidden>
-                <label for="prop-bold">樣式</label>
-                <div class="text-style-group" role="group" aria-label="文字樣式">
-                    <button id="prop-bold" type="button" class="text-style-btn" title="粗體 (切換)" aria-pressed="false">粗體</button>
-                    <button id="prop-underline" type="button" class="text-style-btn" title="底線 (切換)" aria-pressed="false">底線</button>
-                    <button id="prop-italic" type="button" class="text-style-btn" title="斜體 (切換)" aria-pressed="false">斜體</button>
-                </div>
             </div>
         </div>
         </div>
     </div>
 
     <!-- Layer Panel (bottom-right) -->
-    <div id="layer-panel" style="display:none"><!-- shown/hidden by LayerPanel.update() -->
+    <div id="layer-panel" class="collapsed" hidden>
         <div class="layer-panel-header">
-            <span>圖層</span>
-            <div class="layer-panel-tools">
-                <button type="button" id="layer-up" title="上移所選圖層" aria-label="上移"><span class="material-symbols-outlined">keyboard_arrow_up</span></button>
-                <button type="button" id="layer-down" title="下移所選圖層" aria-label="下移"><span class="material-symbols-outlined">keyboard_arrow_down</span></button>
-                <button id="toggle-layers" type="button" aria-label="收合圖層" aria-expanded="true" aria-controls="layer-list"><span class="material-symbols-outlined" aria-hidden="true">expand_more</span></button>
-            </div>
+            <h2>圖層</h2>
+            <span id="layer-count" class="layer-count" data-no-i18n></span>
+            <button id="toggle-layers" type="button" aria-label="展開圖層" aria-expanded="false" aria-controls="layer-list"><span class="material-symbols-outlined" aria-hidden="true">expand_less</span></button>
         </div>
-        <div class="layer-list" id="layer-list"></div>
+        <div class="layer-list" id="layer-list" role="treegrid" aria-label="圖層" aria-multiselectable="true"></div>
     </div>
     </aside>
 
@@ -328,6 +407,10 @@
                 <label class="settings-row">
                     <span>顯示格線</span>
                     <input type="checkbox" id="settings-show-grid" checked>
+                </label>
+                <label class="settings-row">
+                    <span>對齊輔助線</span>
+                    <input type="checkbox" id="settings-snap-guides" checked>
                 </label>
                 <div class="settings-row">
                     <span>格線間距</span>
@@ -375,8 +458,14 @@
 
     <!-- Right-click Context Menu -->
     <div id="context-menu" role="menu" aria-label="物件操作">
+        <button type="button" role="menuitem" class="ctx-item" id="ctx-edit-data"><span class="material-symbols-outlined">edit_note</span><span class="ctx-label">編輯資料</span></button>
+        <button type="button" role="menuitem" class="ctx-item" id="ctx-graph-play" style="display:none;"><span class="material-symbols-outlined">play_circle</span><span class="ctx-label">逐步示範演算法</span></button>
+        <button type="button" role="menuitem" class="ctx-item" id="ctx-graph-root" style="display:none;"><span class="material-symbols-outlined">account_tree</span><span class="ctx-label">設為根</span></button>
+        <button type="button" role="menuitem" class="ctx-item" id="ctx-graph-relayout" style="display:none;"><span class="material-symbols-outlined">refresh</span><span class="ctx-label">重新排版</span></button>
         <button type="button" role="menuitem" class="ctx-item" id="ctx-rename"><span class="material-symbols-outlined">edit</span><span class="ctx-label">重新命名</span></button>
         <button type="button" role="menuitem" class="ctx-item" id="ctx-duplicate"><span class="material-symbols-outlined">content_copy</span><span class="ctx-label">複製</span></button>
+        <button type="button" role="menuitem" class="ctx-item" id="ctx-copy-input" style="display:none;"><span class="material-symbols-outlined">input</span><span class="ctx-label">複製成輸入資料</span></button>
+        <button type="button" role="menuitem" class="ctx-item" id="ctx-copy-image"><span class="material-symbols-outlined">photo_library</span><span class="ctx-label">複製成圖片</span></button>
         <button type="button" role="menuitem" class="ctx-item" id="ctx-matrix-prefix" style="display:none;"><span class="material-symbols-outlined">functions</span><span class="ctx-label">轉換為前綴和</span></button>
         <button type="button" role="menuitem" class="ctx-item" id="ctx-matrix-diff" style="display:none;"><span class="material-symbols-outlined">difference</span><span class="ctx-label">轉換為差分</span></button>
         <div class="ctx-separator"></div>
@@ -657,12 +746,9 @@
         function tryDismiss() {
             if (!appReady || !fontsReady) return;
             setProgress(100, 'Ready');
-            setTimeout(() => {
-                if (screen) {
-                    screen.classList.add('fade-out');
-                    setTimeout(() => screen.remove(), 450);
-                }
-            }, 200);
+            // The board can be used from this moment on; the fading screen lets clicks through.
+            screen?.classList.add('fade-out');
+            setTimeout(() => screen?.remove(), 250);
         }
 
         // Step 1: Wait for Fonts
@@ -672,7 +758,7 @@
             fontsReady = true;
             setProgress(60, 'Font loading timed out. Continuing…');
             tryDismiss();
-        }, 3000);
+        }, 1500);
 
         document.fonts.ready.then(() => {
             clearTimeout(fontTimeout);
@@ -686,15 +772,24 @@
             tryDismiss();
         });
 
+        // Offline copy (sw.js). Not during local development, where it would only be in the way.
+        const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+        let wantsWorker = location.protocol === 'https:';
+        try { wantsWorker = isLocal ? localStorage.getItem('wb_offline_test') === '1' : wantsWorker; } catch { /* private mode */ }
+        if (wantsWorker) navigator.serviceWorker?.register('sw.js').catch(() => {});
+
         // Step 2: Load app module
         setProgress(20, 'Loading application…');
         const script = document.createElement('script');
         script.type = 'module';
-        script.src  = 'js/app.js?v=8';
+        script.src  = 'js/app.js?v=9';
         script.onload = () => {
             setProgress(90, 'Initializing…');
-            appReady = true;
-            tryDismiss();
+            // A very large local board is read asynchronously; nothing may be drawn before it is there.
+            Promise.resolve(window.appInstance?.restoring).finally(() => {
+                appReady = true;
+                tryDismiss();
+            });
         };
         script.onerror = (e) => {
             // Direct top-level script load failure
@@ -704,7 +799,10 @@
                 'Could not load the application. Check the server or application files.'
             );
         };
-        document.body.appendChild(script);
+        // The deferred libraries in <head> (Markdown, formulas, code colours) run before DOMContentLoaded.
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', () => document.body.appendChild(script), { once: true });
+        } else document.body.appendChild(script);
     })();
     </script>
 

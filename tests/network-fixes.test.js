@@ -1,31 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
-import { pathToFileURL } from 'node:url';
-import path from 'node:path';
-
-// BoardCollaboration imports Yjs/lib0 from esm.sh; map those to the Worker's
-// installed copies of the exact same versions so it can be loaded under Node.
-const modules = path.resolve('server/node_modules');
-const hooks = `
-const map = {
-  yjs: ${JSON.stringify(pathToFileURL(path.join(modules, 'yjs/dist/yjs.mjs')).href)},
-  encoding: ${JSON.stringify(pathToFileURL(path.join(modules, 'lib0/encoding.js')).href)},
-  decoding: ${JSON.stringify(pathToFileURL(path.join(modules, 'lib0/decoding.js')).href)}
-};
-export async function resolve(specifier, context, next) {
-  const match = /^https:\\/\\/esm\\.sh\\/(yjs|lib0)@[^/]+(?:\\/(encoding|decoding))?/.exec(specifier);
-  if (match) return { url: map[match[2] || match[1]], shortCircuit: true };
-  return next(specifier, context);
-}`;
-register('data:text/javascript,' + encodeURIComponent(hooks));
+import * as Y from '../js/vendor/yjs.js';
 
 const { BoardCollaboration } = await import('../js/network/BoardCollaboration.js');
 const { Serializer } = await import('../js/core/Serializer.js');
 const { validateWhiteboardElement } = await import('../js/core/WhiteboardElementValidation.js');
 const { validateTreeElementSource } = await import('../js/core/TreeSourceValidation.js');
 const { Element } = await import('../js/core/Element.js');
-const Y = await import(pathToFileURL(path.join(modules, 'yjs/dist/yjs.mjs')).href);
 
 class FakeSocket {
     static OPEN = 1;
@@ -183,4 +164,80 @@ test('Element.deserialize ignores dangerous and method-shadowing keys', () => {
     assert.equal(Object.getPrototypeOf(element), Probe.prototype);
     assert.equal({}.polluted, undefined);
     assert.equal(Object.hasOwn(element, 'callback'), false);
+});
+
+test('edits made offline are kept on disk, delivered by the next session, and only then removed', async () => {
+    const disk = new Map();
+    const store = key => ({
+        key,
+        async save(update) { disk.set(key, update); return true; },
+        async remove(keys = [key]) { for (const item of keys) disk.delete(item); }
+    });
+    const server = new Y.Doc();
+    const frame = (...parts) => {
+        const encoder = Y.createEncoder();
+        for (const part of parts) {
+            if (part instanceof Uint8Array) Y.writeVarUint8Array(encoder, part);
+            else Y.writeVarUint(encoder, part);
+        }
+        return Y.toUint8Array(encoder).slice().buffer;
+    };
+    const session = (key, unsentRecords = []) => {
+        const { app } = makeCollab();
+        const collab = new BoardCollaboration(app, {
+            apiBaseUrl: 'https://cloud.example', board: { id: 'b1', role: 'editor' }, ticket: 't',
+            pendingUpdates: store(key), unsentRecords
+        });
+        const socket = FakeSocket.instances.at(-1);
+        // The server's half of the protocol: apply what arrives, acknowledge it, answer the handshake.
+        socket.send = data => {
+            if (typeof data === 'string') return;
+            const decoder = Y.createDecoder(new Uint8Array(data));
+            while (Y.hasContent(decoder)) {
+                if (Y.readVarUint(decoder) !== 0) { Y.readVarUint8Array(decoder); continue; }
+                const kind = Y.readVarUint(decoder);
+                const payload = Y.readVarUint8Array(decoder);
+                if (kind === 0) continue;
+                Y.applyUpdate(server, payload);
+                assert.equal(server.store.pendingStructs, null, 'an update must never overtake the ones it builds on');
+                queueMicrotask(() => socket.emit('message', { data: frame(2) }));
+            }
+        };
+        const connect = () => {
+            socket.readyState = 1;
+            socket.emit('open');
+            socket.emit('message', { data: frame(
+                0, 1, Y.encodeStateAsUpdate(server, Y.encodeStateVector(collab.doc)), 0, 0, Y.encodeStateVector(server)
+            ) });
+        };
+        return { app, collab, socket, connect };
+    };
+    const draw = (app, id) => app.elements.push(Object.assign(new Element(id), { type: 'rectangle', serialize: () => rect(id) }));
+    const settle = () => new Promise(resolve => setTimeout(resolve, 5));
+
+    const first = session('session-1');
+    first.connect();
+    draw(first.app, 'online');
+    first.collab.syncLocalState();
+    await settle();
+    assert.ok(server.getMap('elements').has('online'));
+    assert.equal(first.collab.hasUnconfirmed, false);
+
+    first.socket.readyState = FakeSocket.CLOSED;
+    first.socket.emit('close', { code: 1006 });
+    draw(first.app, 'offline');
+    assert.equal(first.collab.syncLocalState(), true);
+    assert.equal(server.getMap('elements').has('offline'), false);
+    assert.equal(await first.collab.savePending(), true);
+    assert.equal(first.collab.pendingStored, true);
+    assert.deepEqual([...disk.keys()], ['session-1']);
+    first.collab.disconnect();
+
+    const second = session('session-2', [...disk].map(([key, update]) => ({ key, update })));
+    second.connect();
+    assert.equal(disk.size, 1, 'not removed before the server confirmed it');
+    await settle();
+    assert.deepEqual([...server.getMap('elements').keys()].sort(), ['offline', 'online']);
+    assert.equal(disk.size, 0);
+    second.collab.disconnect();
 });

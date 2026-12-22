@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDefaultRegistry, ImportRegistry, ImportService, normalizeImportInput } from '../js/import/index.js';
-import { analyzeGraphText, graphTextFromJson } from '../js/import/importers/graphImporter.js';
-import { analyzeTreeText } from '../js/import/importers/treeImporter.js';
+import { graphTextFromJson, structureConfidence } from '../js/import/importers/structureImporter.js';
+import { parseStructure } from '../js/graph/StructureInput.js';
 import { analyzeMatrixText } from '../js/import/importers/matrixImporter.js';
 import { svgIntrinsicSize, fitDisplaySize } from '../js/import/importers/contentImporters.js';
 import { htmlToImportInput } from '../js/import/mediaUtils.js';
@@ -83,13 +83,13 @@ test('registry ranks, ignores throwing detectors and validates importer shape', 
 });
 
 // ── Parsing ───────────────────────────────────────────
-test('graph analysis handles 0-based ids, adjacency lists and header-less edges', () => {
-    assert.deepEqual(analyzeGraphText('3 2\n0 1\n1 2'), { text: '3 2\n0 1\n1 2', mode: 'edge-list', zeroBased: true, confidence: 0.8 });
-    assert.equal(analyzeGraphText('2\n1 2\n1 1').mode, 'adj-list');
-    assert.equal(analyzeGraphText('1 2\n2 3 5').text, '3 2\n1 2\n2 3 5');
-    assert.ok(analyzeGraphText('3 5\n1 2').confidence <= 0.35);      // not a valid header: weak header-less guess
-    assert.equal(analyzeGraphText('3 1\n1 x'), null);
-    assert.equal(analyzeGraphText('x'.repeat(1_000_001)), null);
+test('structure confidence ranks complete contest input above guesses', () => {
+    const rate = text => structureConfidence(parseStructure(text), text);
+    assert.deepEqual(rate('3 2\n0 1\n1 2'), { graph: 0.8, tree: 0.6 });
+    assert.ok(rate('3 3\n1 2').graph <= 0.35);                       // two edges are missing
+    assert.ok(rate('A -> B\nB -> C').graph > 0.6);
+    assert.ok(rate('hello world\nhello there').graph < 0.1);         // prose is not an edge list
+    assert.deepEqual(rate('3 1\n1 2 3 4'), { graph: 0, tree: 0 });
     assert.deepEqual(graphTextFromJson({ n: 3, edges: [[1, 2], { u: 2, v: 3, w: 4 }], directed: true }),
         { text: '3 2\n1 2\n2 3 4', options: { directed: true } });
     assert.equal(graphTextFromJson([[1, 'x']]), null);
@@ -117,14 +117,21 @@ test('graph import builds a laid-out GraphElement at the viewport centre as one 
     assert.deepEqual(app.elements, [graph]);
 });
 
-test('tree analysis converts parent lines and graph-style headers', () => {
-    assert.equal(analyzeTreeText('5\n1 1 2 2').text, '5\n1 2\n1 3\n2 4\n2 5');
-    assert.equal(analyzeTreeText('4 3\n1 2\n1 3\n3 4').text, '4\n1 2\n1 3\n3 4');
-    assert.equal(analyzeTreeText('0\n1\n1\n2').mode, 'parent');
-    assert.equal(analyzeTreeText('4\n0 1 1 2').mode, 'parent');
-    assert.equal(analyzeTreeText('5 2 8 1').mode, 'values');
-    assert.equal(analyzeTreeText('hello there'), null);
-    assert.equal(analyzeTreeText('3\n1 2\n2 3\n3 1'), null);         // cycle: not a tree
+test('tree import draws parents, edges and headers as a rooted tree', async () => {
+    const app = fakeApp();
+    const svc = service(app);
+    for (const text of ['5\n1 1 2 2', '4 3\n1 2\n1 3\n3 4', '0\n1\n1\n2', '4\n0 1 1 2']) {
+        await svc.import(text, { as: 'tree' });
+        const element = app.elements.at(-1);
+        assert.equal(element.type, 'graph');
+        assert.equal(element.layout, 'tree');
+        assert.equal(element.facts.isTree, true);
+        validateWhiteboardElement(element.serialize());
+    }
+    await svc.import({ kind: 'tree', text: '3\n2 1\n2 3', options: { mode: 'rooted' } });
+    assert.equal(app.elements.at(-1).facts.root, '2');
+    await assert.rejects(svc.import('3\n1 2\n2 3\n3 1', { as: 'tree' }), /無法解析為樹/);
+    await assert.rejects(svc.import('hello there you all', { as: 'tree' }), /第 1 行/);
 });
 
 test('tree import respects treeType and forced importer', async () => {
@@ -134,7 +141,8 @@ test('tree import respects treeType and forced importer', async () => {
     assert.equal(app.elements[0].type, 'tree');
     assert.equal(app.elements[0].treeType, 'avl');
     await svc.import({ kind: 'tree', data: { parents: [0, 1, 1] } });
-    assert.equal(app.elements[1].type, 'tree');
+    assert.equal(app.elements[1].type, 'graph');
+    assert.equal(app.elements[1].isRooted, true);
     validateWhiteboardElement(app.elements[1].serialize());
 });
 
@@ -269,7 +277,7 @@ test('switching the last import replaces it in place', async () => {
     const second = await svc.switchLast('tree');
     assert.equal(second.importer, 'tree');
     assert.equal(app.elements.length, 1);
-    assert.equal(app.elements[0].type, 'tree');
+    assert.equal(app.elements[0].layout, 'tree');
     assert.equal(app.history.undoStack.length, 1);
     app.history.undo();
     assert.equal(app.elements.length, 0);
@@ -311,8 +319,8 @@ test('imports reject malformed, oversized and unsafe payloads', async () => {
     await assert.rejects(svc.import({ kind: 'image', dataUrl: 'https://example.com/a.png' }), /圖片/);
     await assert.rejects(svc.import({ kind: 'board', json: { elements: [{ type: 'rectangle', x: 'a' }] } }), /無效/);
     await assert.rejects(svc.import({ kind: 'board', json: { elements: [{ type: 'script', x: 0, y: 0, width: 1, height: 1 }] } }), /不支援/);
-    await assert.rejects(svc.import({ kind: 'graph', text: '3 2\n1 2\n2 x' }), /第 3 行/);
-    await assert.rejects(svc.import('3 2\n1 2\n2 9', { as: 'graph' }), /介於 1 至 3/);
+    await assert.rejects(svc.import({ kind: 'graph', text: '3 2\n1 2\n2 x', options: { mode: 'edge-list' } }), /第 3 行/);
+    await assert.rejects(svc.import('4 3\n1 2\n2 3\n2 9', { as: 'graph' }), /介於 1 至 4/);
     await assert.rejects(svc.import('x', { as: 'no-such-importer' }), /未知/);
     await assert.rejects(svc.import(Array.from({ length: 51 }, () => '1 2')), /最多/);
     assert.throws(() => normalizeImportInput({ kind: 'text', text: 'x'.repeat(26 * 1024 * 1024) }), /上限/);
