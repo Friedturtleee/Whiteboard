@@ -68,40 +68,47 @@ export class AutosaveStore {
         }
     }
 
-    /** Replace the snapshot at `key` with a note that the board is in IndexedDB. The time makes every save an event for other tabs. */
+    /** Replace the snapshot at `key` with a note that the board is in IndexedDB. The `id` makes every save an event for other tabs. */
     markLarge(key) {
         if (this._locked.has(key)) return false;
         try {
-            this._storage().setItem(key, JSON.stringify({ version: 1, storedIn: LARGE_STORE, savedAt: this._now() }));
+            this._storage().setItem(key, JSON.stringify({ version: 1, storedIn: LARGE_STORE, savedAt: this._now(), id: crypto.randomUUID() }));
             return true;
         } catch { return false; }
     }
 
     // ── Loading ──────────────────────────────────────────
+    /** The text stored at `key` right now, or null. */
+    read(key) {
+        try { return this._storage()?.getItem(key) ?? null; } catch { return null; }
+    }
+
     /**
      * Read and restore the snapshot at `key`.
-     * `restore(data)` must validate and apply the data, throwing when it is invalid.
-     * @returns {{status: 'empty'|'ok'|'unavailable'|'large'} |   ('large': the board itself is in IndexedDB)
-     *           {status: 'corrupt', error: Error, backupKey: string|null}}
+     * `restore(data)` must validate and apply the data, throwing when it is invalid; it may return how many
+     * objects it had to leave out.
+     * @returns {{status: 'unavailable'} | {status: 'empty'|'large', raw: string|null} |   ('large': the board itself is in IndexedDB)
+     *           {status: 'ok', raw: string, leftOut: number} |
+     *           {status: 'corrupt', error: Error, backupKey: string|null, raw: string}}
      */
     load(key, restore) {
         const storage = this._storage();
         if (!storage) return { status: 'unavailable' };
         let raw;
         try { raw = storage.getItem(key); } catch { return { status: 'unavailable' }; }
-        if (raw == null || raw === '') return { status: 'empty' };
+        if (raw == null || raw === '') return { status: 'empty', raw };
         try {
             const data = JSON.parse(raw);
-            if (isLargeBoardNote(data)) return { status: 'large' };
+            if (isLargeBoardNote(data)) return { status: 'large', raw };
             if (!data || typeof data !== 'object' || !Array.isArray(data.elements)) {
                 throw new TypeError('Autosave does not contain an elements array.');
             }
-            restore(data);
-            return { status: 'ok' };
+            const leftOut = restore(data) || 0;
+            return { status: 'ok', raw, leftOut };
         } catch (error) {
             const backupKey = this.backupCorrupt(key, raw);
             this.lock(key);
-            return { status: 'corrupt', error, backupKey };
+            return { status: 'corrupt', error, backupKey, raw };
         }
     }
 
@@ -134,12 +141,14 @@ export class AutosaveStore {
         }
     }
 
-    /** Copy `raw` to a timestamped backup key. Returns the key, or null on failure. */
+    /** Copy `raw` to a timestamped backup key, unless the newest backup is that text. Returns the key, or null on failure. */
     backupCorrupt(key, raw) {
         const storage = this._storage();
         if (!storage || typeof raw !== 'string') return null;
+        const backups = this.listBackups(key);
+        if (backups.length && this.read(backups.at(-1)) === raw) return backups.at(-1);
         let stamp = this._now();
-        const existing = new Set(this.listBackups(key));
+        const existing = new Set(backups);
         let backupKey = `${key}${CORRUPT_INFIX}${stamp}`;
         while (existing.has(backupKey)) backupKey = `${key}${CORRUPT_INFIX}${++stamp}`;
         // Make room first so the newest backup is never the one that gets dropped.

@@ -2,8 +2,8 @@
  * GraphElement — every structure written as edges or parents: graphs and rooted trees alike.
  *
  * `layout` is how it is drawn: 'auto' (a forest hangs from its root, anything else is a graph),
- * 'tree' (always rooted) or 'general'. `rootId` is the root the user chose, or null for the detected
- * one. Node positions belong to the element, so nodes can be dragged; `relayout()` resets them.
+ * 'tree' (always rooted) or 'general'. `rootId` is the root that the user or the text chose, or null for
+ * the one that follows from the edges. Node positions belong to the element, so nodes can be dragged; `relayout()` resets them.
  */
 import { i18n } from '../ui/I18n.js';
 import { Element } from '../core/Element.js';
@@ -16,6 +16,16 @@ import { STRUCTURE_FORMATS, describeStructure, parseStructure, structureToText }
 export const GRAPH_LAYOUTS = ['auto', 'tree', 'general'];
 const MAX_AUTO_ROW = 60;
 const NODE_RADIUS = 20;
+
+/** One key per edge: its ends, and how many edges between them come before it. */
+function edgeKeys(edges) {
+    const count = new Map();
+    return edges.map(({ u, v }) => {
+        const pair = `${u}\n${v}`, before = count.get(pair) || 0;
+        count.set(pair, before + 1);
+        return `${pair}\n${before}`;
+    });
+}
 
 export class GraphElement extends Element {
     constructor(x = 0, y = 0) {
@@ -52,6 +62,7 @@ export class GraphElement extends Element {
 
     /**
      * Take over a parsed structure (null = empty); names in it, `root` included, are those of the text.
+     * Without a `root` the one that the text gives counts (a parent array, "N Q root").
      * A node keeps its id (lines on the board are attached to it) and its label for as long as the text
      * calls it the same, and positions are kept while the shape stays the same.
      *
@@ -82,14 +93,19 @@ export class GraphElement extends Element {
             const mark = found.marks?.get(name) ?? (hadWordEnds && old?.mark === WORD_END_COLOR ? undefined : old?.mark);
             return [id, { id, x: old?.x ?? 0, y: old?.y ?? 0, label, nodeWeight: old?.nodeWeight ?? null, ...(mark && { mark }) }];
         }));
-        const edgeMarks = new Map(this.edges.filter(edge => edge.mark).map(edge => [`${edge.u}\n${edge.v}`, edge.mark]));
+        const previousEdges = this.edges;
         this.edges = (found?.edges || []).map(({ u, v, w }) => ({ u: names.get(u), v: names.get(v), w, directed: this.directed }));
-        if (edgeMarks.size) for (const edge of this.edges) {
-            const mark = edgeMarks.get(`${edge.u}\n${edge.v}`);
-            if (mark) edge.mark = mark;
+        if (previousEdges.some(edge => edge.mark)) {
+            const keys = edgeKeys(previousEdges), marks = new Map(previousEdges.map(({ mark }, index) => [keys[index], mark]));
+            edgeKeys(this.edges).forEach((key, index) => { if (marks.get(key)) this.edges[index].mark = marks.get(key); });
         }
         this._names = generated ? null : names;
         this._facts = this._eulerTimes = null;
+        const given = names.get(found?.root);
+        if (this.rootId === null && given !== undefined && given !== this.facts.root) {
+            this.rootId = given;
+            this._facts = null;
+        }
         this._syncNextNodeId();
         if (source) this._writeText();
         if (!this.nodes.size) return;
@@ -316,9 +332,10 @@ export class GraphElement extends Element {
         this._facts = this._eulerTimes = this._names = null;
         const header = /^\s*\d+\s*(?:\n|$)/.test(this.inputText) ? 1 : 2;
         const { nodes, edges } = this._namedStructure();
+        this.zeroBased = nodes.includes('0');
         this.inputText = nodes.length ? structureToText(nodes, edges, { header, directed: this.directed }) : '';
-        // Rarely the first edge looks like a header; then the format is said outright.
-        this.inputFormat = this.matchesText(this.inputText, 'auto') ? 'auto' : 'edges';
+        // Rarely the text could mean something else, for example a first edge that looks like a header.
+        this.inputFormat = ['auto', 'edge-list'].find(format => this.matchesText(this.inputText, format)) ?? 'edges';
     }
 
     _fitRenderedBounds() {

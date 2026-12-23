@@ -3,6 +3,7 @@
  * plain (DOM-free) path so the importers stay testable under Node.
  */
 import { isSafeImageDataUrl, MAX_IMAGE_DATA_URL_LENGTH } from '../elements/ImageElement.js';
+import { trimRowEnd } from './textUtils.js';
 
 const MAX_STORED_DIMENSION = 2048;          // bigger bitmaps are downscaled before storing
 const REENCODE_ABOVE_LENGTH = 1_500_000;    // ≈ 1.1 MB: keep autosave (localStorage) usable
@@ -96,7 +97,10 @@ export function svgTextFromDataUrl(dataUrl) {
 const BLOCK_TAGS = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'DD', 'DIV', 'DL', 'DT', 'FIGCAPTION', 'FIGURE',
     'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'HR', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE',
     'SECTION', 'TABLE', 'TBODY', 'THEAD', 'TFOOT', 'TR', 'UL']);
-const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'TITLE', 'IFRAME', 'OBJECT']);
+/** Not content. The labels in an SVG belong to the drawing (its tag name is lower case, also in HTML). */
+const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'TITLE', 'IFRAME', 'OBJECT', 'BUTTON', 'svg']);
+/** Between these tags there is only the white space of the source, which would shift the cells. */
+const TABLE_PARTS = new Set(['TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR']);
 
 function decodeEntities(text) {
     return text.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (all, code) => {
@@ -112,11 +116,22 @@ function decodeEntities(text) {
     });
 }
 
+/** Tidy extracted text. A tab or U+3000 at the start of a line stays: it is an empty first cell. */
+function tidyLines(text) {
+    const lines = text.split('\n').map(line => line.replace(/^ +/, '').replace(/(^|[^ \t])[ \t]+$/, '$1'));
+    const tidy = trimRowEnd(lines.join('\n').replace(/\n{3,}/g, '\n\n').replace(/^[^\S\t\u3000]+/, ''));
+    return tidy.trim() ? tidy : '';
+}
+
 /** innerText-like text of a parsed node: blocks become lines, table cells tabs. */
 function nodeText(node) {
     let out = '';
     const walk = current => {
-        if (current.nodeType === 3) { out += current.nodeValue.replace(/[ \t\r\n]+/g, current.parentElement?.closest?.('pre') ? '$&' : ' '); return; }
+        if (current.nodeType === 3) {
+            if (TABLE_PARTS.has(current.parentElement?.tagName)) return;
+            out += current.nodeValue.replace(/[ \t\r\n]+/g, current.parentElement?.closest?.('pre') ? '$&' : ' ');
+            return;
+        }
         if (current.nodeType !== 1 || SKIP_TAGS.has(current.tagName)) return;
         const tag = current.tagName;
         if (tag === 'BR') { out += '\n'; return; }
@@ -127,24 +142,23 @@ function nodeText(node) {
         if (block && !out.endsWith('\n')) out += '\n';
     };
     walk(node);
-    return out.split('\n').map(line => line.replace(/\t+$/, '').replace(/^ +| +$/g, '')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    return tidyLines(out);
 }
 
 /**
- * Reduce copied/extension HTML to an importable input: a lone data-URL
- * image, an inline SVG, or plain text (tables → TSV, <pre> kept as lines).
+ * Reduce copied/extension HTML to an importable input: plain text (tables →
+ * TSV, <pre> kept as lines) or, without any text, a lone data-URL image or an SVG.
  * DOMParser('text/html') never runs scripts; nothing is inserted in the page.
  */
 export function htmlToImportInput(html) {
     if (typeof html !== 'string' || !html.trim()) return null;
     if (typeof DOMParser === 'undefined') {
-        const text = decodeEntities(html
+        const text = tidyLines(decodeEntities(html
             .replace(/<(script|style|template)\b[\s\S]*?<\/\1\s*>/gi, '')
             .replace(/<br\s*\/?>/gi, '\n')
             .replace(/<\/(td|th)\s*>/gi, '\t')
             .replace(/<\/(p|div|li|tr|pre|h[1-6]|table)\s*>/gi, '\n')
-            .replace(/<[^>]*>/g, ''))
-            .split('\n').map(line => line.replace(/\t+$/, '').trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+            .replace(/<[^>]*>/g, '')));
         return text ? { kind: 'text', text } : null;
     }
     const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -157,9 +171,7 @@ export function htmlToImportInput(html) {
         if (src.startsWith('data:image/')) return { kind: 'image', dataUrl: src, mime: /^data:([\w/+.-]+)/.exec(src)?.[1] || '' };
     }
     const svg = body.querySelector('svg');
-    if (svg && text.length < 2000 && !body.querySelector('pre, table')) {
-        return { kind: 'text', text: svg.outerHTML, hint: 'svg' };
-    }
+    if (!text && svg) return { kind: 'text', text: new XMLSerializer().serializeToString(svg), hint: 'svg' };
     // Prefer the first table or <pre> block (problem samples) when present.
     const focus = body.querySelector('table') || body.querySelector('pre');
     const focused = focus ? nodeText(focus) : '';

@@ -7,6 +7,7 @@
  * MermaidElement, which sanitizes markup before rendering it.
  */
 import { Element } from '../core/Element.js';
+import { i18n } from '../ui/I18n.js';
 
 /** ≈ 5 MB of binary data once base64 decoded (4/3 overhead + header). */
 export const MAX_IMAGE_DATA_URL_LENGTH = 7_000_000;
@@ -109,7 +110,7 @@ export class ImageElement extends Element {
             ctx.setLineDash([]);
             ctx.fillStyle = this._loadFailed ? '#f2a2a2' : '#bbb';
             ctx.font = '12px sans-serif';
-            ctx.fillText(this._loadFailed ? '圖片無法顯示' : '圖片載入中…', x + 10, y + 20, Math.max(10, w - 20));
+            ctx.fillText(i18n.t(this._loadFailed ? '圖片無法顯示' : '圖片載入中…'), x + 10, y + 20, Math.max(10, w - 20));
         }
         if (this.strokeWidth > 0 && this.color && this.color !== 'transparent') {
             ctx.strokeStyle = this.color;

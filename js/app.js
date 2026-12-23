@@ -11,21 +11,23 @@ import { Grid } from './canvas/Grid.js';
 import { Renderer } from './canvas/Renderer.js';
 import { HitTest } from './canvas/HitTest.js';
 import { clearCanvasTextCaches } from './core/CanvasTextFit.js';
+import { isImeKey } from './core/InputMethod.js';
 
 // ── Core ────────────────────────────────────────────────
 import { SelectionManager } from './core/SelectionManager.js';
 import { LayerManager } from './core/LayerManager.js';
-import { Transform } from './core/Transform.js';
+import { Transform, withinReach } from './core/Transform.js';
 import { History } from './core/History.js';
 import { Serializer } from './core/Serializer.js';
 
 import { AutosaveStore } from './core/AutosaveStore.js';
 import { LocalBoardIndex } from './core/LocalBoardIndex.js';
+import { MAX_CELL_SIZE } from './core/WhiteboardElementValidation.js';
 
 // ── Elements ────────────────────────────────────────────
 import { ShapeElement } from './elements/ShapeElement.js';
 
-import { MatrixElement } from './elements/MatrixElement.js';
+import { MatrixElement, MAX_MATRIX_ROWS, MAX_MATRIX_COLS, MAX_MATRIX_CELLS } from './elements/MatrixElement.js';
 import { StackElement } from './elements/StackElement.js';
 import { QueueElement } from './elements/QueueElement.js';
 
@@ -48,7 +50,8 @@ import { i18n } from './ui/I18n.js';
 import { installImport } from './import/index.js';
 
 import { startsCellText } from './ui/Toolbar.js';
-import { CREATE_DRAG_THRESHOLD_PX, RUBBER_BAND_CLICK_THRESHOLD_PX, DRAG_START_THRESHOLD_PX, DEFAULT_ZOOM, PASTE_OFFSET, TOAST_DURATION_MS, TOAST_ERROR_MIN_DURATION_MS, DOUBLE_CLICK_CLEANUP_MS, NUDGE_MERGE_MS, ELEMENT_TYPE_MAP } from './app/constants.js';
+import { shortcutKey } from './ui/ShortcutKey.js';
+import { CREATE_DRAG_THRESHOLD_PX, RUBBER_BAND_CLICK_THRESHOLD_PX, DRAG_START_THRESHOLD_PX, DEFAULT_ZOOM, TOAST_DURATION_MS, TOAST_ERROR_MIN_DURATION_MS, DOUBLE_CLICK_CLEANUP_MS, NUDGE_MERGE_MS } from './app/constants.js';
 import { installAppModules } from './app/index.js';
 
 // ═════════════════════════════════════════════════════════
@@ -62,6 +65,7 @@ export class App {
         this._edgePreview = null;      // { x1,y1,x2,y2 } for live graph-edge feedback
         this._isPanning = false;
         this._activePointerId = null;
+        this._activePointerType = '';
         this._isCreating = false;      // drawing a new shape
         this._createStart = null;      // { wx, wy }
         this._creatingElement = null;
@@ -79,7 +83,7 @@ export class App {
         this.tools = createToolRegistry();   // pluggable tools: pen, eraser, plugins (js/tools/)
         this._snapPreview = null;      // connection-port snap while dragging a line endpoint
         this._creatingTool = null;     // tool of the shape currently being drag-created
-        this._tempRightClickTool = null; // tool to restore after a right-button pan / select
+        this._tempRightClickTool = null; // tool to restore after a right-button pan
         this._spaceHeld = false;       // Space held down = temporary pan tool
         this._prevTool = null;         // tool to restore when Space is released
         this._releaseSettingsModal = null;
@@ -88,6 +92,7 @@ export class App {
         this._pointerDownScreen = null; // { sx, sy } of the active pointer's pointerdown
         this._pointers = new Map();    // active touch pointers: id -> { sx, sy }
         this._pinch = null;            // two-finger pinch/pan gesture state
+        this._heldPress = null;        // pointerdown of a finger that acts when it is lifted (js/app/CameraView.js)
         this._ignoreLostCapture = new Set(); // pointer ids whose capture we released ourselves
         this._uiRefreshFrame = 0;      // pending rAF handle for throttled UI refresh
         this._recentCreations = [];    // { command, time } of tool-created elements (double-click cleanup)
@@ -147,12 +152,11 @@ export class App {
         if (document.fonts?.ready) {
             const refreshFonts = () => {
                 clearCanvasTextCaches();
-                const resized = [];
-                for (const el of this.elements) if (el.type === 'text') {
-                    el.autoSize(this.ctx);
-                    resized.push(el.id);
-                }
-                if (resized.length) this._updateConnectedLines(resized);
+                const texts = this.elements.filter(el => el.type === 'text');
+                if (texts.length) this._adjustBoard(() => {
+                    for (const el of texts) el.autoSize(this.ctx);
+                    this._updateConnectedLines(texts.map(el => el.id));
+                });
                 if (this._textEditing) this._updateTextEditingOverlay();
                 this.renderer.markDirty();
             };
@@ -310,8 +314,8 @@ export class App {
     _bindTopBar() {
         const $ = id => document.getElementById(id);
 
-        $('btn-undo')?.addEventListener('click', () => { this.history.undo(); this._refreshUI(); });
-        $('btn-redo')?.addEventListener('click', () => { this.history.redo(); this._refreshUI(); });
+        $('btn-undo')?.addEventListener('click', () => this._stepHistory('undo'));
+        $('btn-redo')?.addEventListener('click', () => this._stepHistory('redo'));
         $('btn-fit-view')?.addEventListener('click', () => this._fitView());
 
         $('btn-zoom-in')?.addEventListener('click', () => this._zoomStep(1));
@@ -353,6 +357,8 @@ export class App {
                 e.target.value = '';
                 return;
             }
+            if (!await this._mayOverwriteDamagedSave()) { e.target.value = ''; return; }
+            this._keepOpenEdits();
             try {
                 this._skipAutosave = true;  // prevent immediate re-save during import
                 // loadJSONData validates off-canvas first, so a failure keeps the current board.
@@ -484,6 +490,10 @@ export class App {
             this._endTouchPointer(e.pointerId);
             this._cancelPointerInteraction(e.pointerId);
         });
+        // A finger can also be lifted outside the canvas; one that is never removed would turn every later touch into a pinch.
+        for (const type of ['pointerup', 'pointercancel']) {
+            window.addEventListener(type, e => { if (e.target !== this.canvas) this._endTouchPointer(e.pointerId); }, true);
+        }
         this.canvas.addEventListener('lostpointercapture', e => {
             // Capture we released ourselves on pointerup/cancel is not a lost drag.
             if (this._ignoreLostCapture.delete(e.pointerId)) return;
@@ -499,6 +509,8 @@ export class App {
     _onPointerDown(e) {
         // Two touch pointers = pinch zoom + pan (allowed on read-only boards too).
         if (e.pointerType === 'touch') {
+            // The hand that rests on the screen while the stylus works is no gesture.
+            if (this._activePointerId !== null && this._activePointerType === 'pen') return;
             const { sx, sy } = this._screenPos(e);
             this._pointers.set(e.pointerId, { sx, sy });
             if (this._pointers.size >= 2) {
@@ -510,24 +522,31 @@ export class App {
         if (this.cloudBoards?.isReadOnly && this.toolbar.currentTool !== 'pan' && e.button !== 1) return;
         if (this._activePointerId !== null) return;
         this._activePointerId = e.pointerId;
+        this._activePointerType = e.pointerType;
         try { this.canvas.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
         const { sx, sy } = this._screenPos(e);
         this._pointerDownScreen = { sx, sy };
-        const { x: wx, y: wy } = this._worldPos(e);
-        const tool = this.toolbar.currentTool;
 
         // ── Finish any text editing ────────────────
         this._finishTextEditing();
+        if (!this._holdPress(e)) this._press(e);
+    }
+
+    /** What a press does with the current tool. */
+    _press(e) {
+        const { sx, sy } = this._screenPos(e);
+        const { x: wx, y: wy } = this._worldPos(e);
+        const tool = this.toolbar.currentTool;
+        if (this._elementEdit?.timer) this._elementEdit.preview();      // the press is meant for what was typed
 
         // ── An open editor panel: a click beside its element keeps the result and closes it ──
-        if (e.button === 0 && tool !== 'pan' && getOpenSidePanel() &&
-            HitTest.hitTestAll(this.elements, wx, wy, this.camera) !== this._pendingElementDialogElement) {
+        if (e.button === 0 && this._isBesideEditor(tool, wx, wy)) {
             const justOpened = this._panelOpenedAt && Date.now() - this._panelOpenedAt < DOUBLE_CLICK_CLEANUP_MS;
             if (justOpened || !getOpenSidePanel().confirm()) return;
         }
 
         // ── Pan tool or middle button ──────────────
-        if (tool === 'pan' || e.button === 1) {
+        if ((tool === 'pan' && e.button !== 2) || e.button === 1) {
             this._isPanning = true;
             this._lastPanScreen = { sx, sy };
             this.canvas.style.cursor = 'grabbing';
@@ -536,21 +555,16 @@ export class App {
 
         // ── Right click context ────────────────────
         if (e.button === 2) {
-            const hit = HitTest.hitTestAll(this.elements, wx, wy, this.camera);
+            // A visitor of a read-only board has no menu, so dragging pans from anywhere.
+            const hit = !this.cloudBoards?.isReadOnly && HitTest.hitTestAll(this.elements, wx, wy, this.camera);
             if (!hit) {
-                // Right click on empty canvas: temporarily toggle between Select and Pan
+                // Right-drag on empty canvas pans, whichever of the two tools is active.
                 this._tempRightClickTool = tool;
-                if (tool === 'select') {
+                if (tool === 'select' || tool === 'pan') {
                     this.toolbar.setTool('pan');
                     this._isPanning = true;
                     this._lastPanScreen = { sx, sy };
                     this.canvas.style.cursor = 'grabbing';
-                } else if (tool === 'pan') {
-                    this.toolbar.setTool('select');
-                    // Immediately start rubber band for selection
-                    this.selectionManager.clear();
-                    this.selectionManager.startRubberBand(wx, wy);
-                    this._refreshUI();
                 }
                 return;
             }
@@ -617,13 +631,13 @@ export class App {
         }
         if (this._pinch) return;
         if (this._activePointerId !== null && e.pointerId !== this._activePointerId) return;
-        if (this._tempRightClickTool && e.pointerType === 'mouse' && e.buttons === 0) {
-            this._endRightDrag(e);             // the release was swallowed (see _onPointerDown)
-            this._activePointerId = null;
+        if ((this._tempRightClickTool || this._isPanning) && e.pointerType === 'mouse' && e.buttons === 0) {
+            this._cancelPointerInteraction();             // the release was swallowed (see _onPointerDown)
             return;
         }
         const { sx, sy } = this._screenPos(e);
         const { x: wx, y: wy } = this._worldPos(e);
+        if (this._heldPress && !this._startHeldGesture(sx, sy)) return;
 
         // ── Panning (saved once on pointerup, not per move) ──
         if (this._isPanning) {
@@ -713,25 +727,8 @@ export class App {
         this.propertyPanel?.place();        // a dragged object may have ended up behind the panel
     }
 
-    /** Back from the temporary tool of a right-button drag on empty canvas. */
-    _endRightDrag(e) {
-        this._releaseCapture(e.pointerId);
-        this.toolbar.setTool(this._tempRightClickTool);
-        this._tempRightClickTool = null;
-        if (this._isPanning) {
-            this._isPanning = false;
-            this._lastPanScreen = null;
-            this.canvas.style.cursor = '';
-            this._autosave({ camera: true });
-        }
-        if (this.selectionManager.rubberBand) {
-            this._finishRubberBand(e);
-            this._refreshUI();
-            this.canvas.style.cursor = '';
-        }
-    }
-
     _finishPointerUp(e) {
+        this._releaseHeldPress();
         const { x: wx, y: wy } = this._worldPos(e);
         if (this._matrixCellSelection) {
             this._updateMatrixCellSelection(wx, wy);
@@ -740,10 +737,10 @@ export class App {
         }
         this._releaseCapture(e.pointerId);
 
-        // ── Revert temporary right-click tool toggle ──
+        // ── Back from the temporary tool of a right-drag ──
         if (e.button === 2 && this._tempRightClickTool) {
-            this._endRightDrag(e);
-            return;
+            this.toolbar.setTool(this._tempRightClickTool);
+            this._tempRightClickTool = null;
         }
 
         // ── Finish panning ─────────────────────────
@@ -918,6 +915,7 @@ export class App {
     _cancelPointerInteraction(pointerId = null, { preserveCreatedElements = false } = {}) {
         if (pointerId !== null && this._activePointerId !== null &&
             pointerId !== this._activePointerId) return;
+        this._heldPress = null;
         const hasActiveInteraction = this._isPanning || this.tools.active || this._isCreating ||
             this.transform.mode || this.selectionManager.rubberBand || this._edgePreview ||
             this._tempRightClickTool || this._matrixCellSelection || this._nodeDrag;
@@ -1342,8 +1340,8 @@ export class App {
         const start = this._createStart;
         const tool = this._creatingTool;
 
-        let rawW = wx - start.wx;
-        let rawH = wy - start.wy;
+        let rawW = withinReach(start.wx, wx) - start.wx;
+        let rawH = withinReach(start.wy, wy) - start.wy;
 
         if (tool === 'line' || tool === 'arrow') {
             this._drawLineTo(el, wx, wy, shiftKey);
@@ -1372,12 +1370,13 @@ export class App {
         if (tool === 'matrix') {
             // Determine rows/cols from drag size, cell size ~40px
             const cellMin = 28, cellMax = 80, cellIdeal = 40;
-            el.cols = Math.max(1, Math.round(w / cellIdeal));
-            el.rows = Math.max(1, Math.round(h / cellIdeal));
+            el.cols = Math.max(1, Math.min(MAX_MATRIX_COLS, Math.round(w / cellIdeal)));
+            el.rows = Math.max(1, Math.min(MAX_MATRIX_ROWS, Math.round(h / cellIdeal)));
             if (shiftKey) {
-                const side = Math.max(el.rows, el.cols);
+                const side = Math.min(Math.max(el.rows, el.cols), Math.floor(Math.sqrt(MAX_MATRIX_CELLS)));
                 el.rows = side; el.cols = side;
             }
+            el.rows = Math.min(el.rows, Math.floor(MAX_MATRIX_CELLS / el.cols));
             el.cellSize = Math.max(cellMin, Math.min(cellMax,
                 Math.min(Math.floor(w / el.cols), Math.floor(h / el.rows))
             ));
@@ -1387,11 +1386,11 @@ export class App {
             el.y = rawH >= 0 ? start.wy : start.wy - el.height;
         } else if (tool === 'stack') {
             el.width = w;
-            el.cellHeight = Math.max(24, w - 8);
+            el.cellHeight = Math.max(24, Math.min(MAX_CELL_SIZE, w - 8));
             el.height = h;
         } else if (tool === 'queue') {
             el.height = h;
-            el.cellWidth = Math.max(24, h - 16);
+            el.cellWidth = Math.max(24, Math.min(MAX_CELL_SIZE, h - 16));
             el.width = w;
         } else {
             // Shape (rectangle, circle, ellipse)
@@ -1487,10 +1486,17 @@ export class App {
         return true;
     }
 
-    _restoreElementSnapshot(el, snapshot, index) {
-        if (!this.elements.includes(el)) {
+    /** Undo a deletion. Returns false when another tab has brought the object back already, as another instance. */
+    _putBack(el, index) {
+        if (!this.elements.some(other => other.id === el.id)) {
             this.elements.splice(Math.max(0, Math.min(index, this.elements.length)), 0, el);
+            this.layerManager._reindex();
         }
+        return this.elements.includes(el);
+    }
+
+    _restoreElementSnapshot(el, snapshot, index) {
+        this._putBack(el, index);
         el.deserialize(JSON.parse(JSON.stringify(snapshot)));
         this.layerManager._reindex();
         this._updateConnectedLines([el.id]);
@@ -1525,7 +1531,7 @@ export class App {
 
         const graph = ep.graphElement;
         const tgtNode = graph.hitTestNode(wx, wy);
-        if (tgtNode && tgtNode !== ep.sourceNode) {
+        if (tgtNode && tgtNode.id !== ep.sourceNode.id && graph.nodes.has(ep.sourceNode.id)) {
             this._changeGraph(graph, 'Add edge', () => {
                 graph.edges.push({ u: ep.sourceNode.id, v: tgtNode.id, w: null, directed: graph.directed });
                 graph.syncText();
@@ -1582,13 +1588,7 @@ export class App {
             if (this.cloudBoards?.isReadOnly && e.key !== 'Escape') return;
 
             const ctrl = e.ctrlKey || e.metaKey;
-            const key = e.key.toLowerCase();   // Caps Lock must not switch shortcuts off
-
-            if (!ctrl && !e.altKey && e.shiftKey && (e.code === 'Digit1' || e.code === 'Digit2')) {
-                e.preventDefault();
-                this._fitView(e.code === 'Digit2' ? this.selectionManager.selectedElements : this.elements);
-                return;
-            }
+            const key = shortcutKey(e);
 
             const boardKey = e.target === this.canvas || e.target === document || e.target === document.body || e.target === document.documentElement;
             const matrix = boardKey ? this._selectedMatrixWithCells() : null;
@@ -1610,6 +1610,13 @@ export class App {
                 }
             }
 
+            // After the cells: "@" is Shift+2 on many keyboards, and a French one needs Shift for every digit.
+            if (!ctrl && !e.altKey && e.shiftKey && (e.code === 'Digit1' || e.code === 'Digit2')) {
+                e.preventDefault();
+                this._fitView(e.code === 'Digit2' ? this.selectionManager.selectedElements : this.elements);
+                return;
+            }
+
             // An edit in the middle of a gesture would work on half-moved objects: undo gives the gesture up.
             if (this._gestureActive() && (ctrl || e.key === 'Delete' || e.key === 'Backspace')) {
                 e.preventDefault();
@@ -1619,26 +1626,7 @@ export class App {
 
             // ── Delete ─────────────────────────────
             if (e.key === 'Delete' || e.key === 'Backspace') {
-                // First check if any data structure has selected cells/items
-                const dsEl = this.selectionManager.selectedElements.find(el =>
-                    !el.locked && (
-                        (el.type === 'matrix' && el.selectedCells && el.selectedCells.size > 0) ||
-                        ((el.type === 'stack' || el.type === 'queue') &&
-                            el.selectedIndices && el.selectedIndices.size > 0)
-                    )
-                );
-                if (dsEl) {
-                    if (dsEl.type === 'matrix') this._deleteSelectedMatrixCells(dsEl);
-                    else this._deleteSelectedItems(dsEl);
-                    return;
-                }
-                // Otherwise delete entire selected elements
-                const toRemove = this.selectionManager.selectedElements.filter(el => !el.locked);
-                if (toRemove.length) {
-                    this.history.pushDelete(this, toRemove);
-                    this.selectionManager.deleteSelected();
-                    this._refreshUI();
-                }
+                this._deleteSelection();
                 return;
             }
 
@@ -1674,14 +1662,8 @@ export class App {
                 return;
             }
 
-            const isCopy  = (e.code === 'KeyC' || e.key.toLowerCase() === 'c');
-            const isCut   = (e.code === 'KeyX' || e.key.toLowerCase() === 'x');
-            const isPaste = (e.code === 'KeyV' || e.key.toLowerCase() === 'v');
-            const isSave  = (e.code === 'KeyS' || e.key.toLowerCase() === 's');
-            const isDup   = (e.code === 'KeyD' || e.key.toLowerCase() === 'd');
-
             // ── Ctrl+C  Copy ──────────────────────
-            if (ctrl && isCopy) {
+            if (ctrl && key === 'c') {
                 if (this._selectedMatrixWithCells()) return;
                 e.preventDefault();
                 this._copyToClipboard();
@@ -1689,21 +1671,16 @@ export class App {
             }
 
             // ── Ctrl+X  Cut ───────────────────────
-            if (ctrl && isCut) {
+            if (ctrl && key === 'x') {
                 if (this._selectedMatrixWithCells()) return;
                 e.preventDefault();
                 this._copyToClipboard();
-                const toRemove = this.selectionManager.selectedElements.filter(el => !el.locked);
-                if (toRemove.length) {
-                    this.history.pushDelete(this, toRemove);
-                    this.selectionManager.deleteSelected();
-                    this._refreshUI();
-                }
+                this._deleteSelectedObjects();
                 return;
             }
 
             // ── Ctrl+V  Paste ─────────────────────
-            if (ctrl && isPaste) {
+            if (ctrl && key === 'v') {
                 if (this._selectedMatrixWithCells()) return;
                 // Let the native paste event import system-clipboard text/images (js/import/PasteDrop.js).
                 if (this.importer?.handlePasteShortcut(e)) return;
@@ -1713,7 +1690,7 @@ export class App {
             }
 
             // ── Ctrl+S  Export JSON ───────────────
-            if (ctrl && isSave) {
+            if (ctrl && key === 's') {
                 e.preventDefault();
                 Serializer.exportJSON(this);
                 this._toast('已匯出 JSON');
@@ -1721,7 +1698,7 @@ export class App {
             }
 
             // ── Ctrl+D  Duplicate ────────────────
-            if (ctrl && isDup) {
+            if (ctrl && key === 'd') {
                 e.preventDefault();
                 this._duplicateSelected();
                 return;
@@ -1808,6 +1785,7 @@ export class App {
 
         // Don't show menu on empty canvas
         if (!hit) { menu.style.display = 'none'; return; }
+        this._heldPress = null;                          // a long press asked for the menu
 
         // Show all element-specific items
         ['ctx-rename', 'ctx-duplicate', 'ctx-bring-front', 'ctx-send-back',
@@ -1866,7 +1844,7 @@ export class App {
         };
         inp.onblur = () => finish(true);
         inp.onkeydown = (ev) => {
-            if (ev.isComposing) return;
+            if (isImeKey(ev)) return;
             if (ev.key === 'Enter') { ev.preventDefault(); finish(true); }
             if (ev.key === 'Escape') finish(false);
         };
@@ -1925,268 +1903,20 @@ export class App {
             this._hideContextMenu();
             if (el && el.type === 'matrix') this._duplicateAndTransformMatrix(el, 'diff');
         });
-        document.getElementById('ctx-bring-front')?.addEventListener('click', () => {
-            const el = this._ctxTarget;
-            this._hideContextMenu();
-            if (el) { this.layerManager.bringToFront(el); this._refreshUI(); }
-        });
-        document.getElementById('ctx-send-back')?.addEventListener('click', () => {
-            const el = this._ctxTarget;
-            this._hideContextMenu();
-            if (el) { this.layerManager.sendToBack(el); this._refreshUI(); }
-        });
-        document.getElementById('ctx-layer-up')?.addEventListener('click', () => {
-            const el = this._ctxTarget;
-            this._hideContextMenu();
-            if (el) { this.layerManager.moveUp(el); this._refreshUI(); }
-        });
-        document.getElementById('ctx-layer-down')?.addEventListener('click', () => {
-            const el = this._ctxTarget;
-            this._hideContextMenu();
-            if (el) { this.layerManager.moveDown(el); this._refreshUI(); }
-        });
+        // The menu opens on a selected object, so these act on the whole selection.
+        for (const [id, move] of [['ctx-bring-front', 'bringToFront'], ['ctx-send-back', 'sendToBack'],
+            ['ctx-layer-up', 'moveUp'], ['ctx-layer-down', 'moveDown']]) {
+            document.getElementById(id)?.addEventListener('click', () => {
+                this._hideContextMenu();
+                this.layerManager[move](this.selectionManager.selectedElements);
+                this._refreshUI();
+            });
+        }
         document.getElementById('ctx-delete')?.addEventListener('click', () => {
-            const el = this._ctxTarget;
             this._hideContextMenu();
-            if (!el || el.locked) return;
-            this.history.pushDelete(this, [el]);
-            const idx = this.elements.indexOf(el);
-            if (idx >= 0) this.elements.splice(idx, 1);
-            this.layerManager._reindex();
-            this.selectionManager.clear();
-            this._refreshUI();
+            this._deleteSelectedObjects();
         });
     }
-
-    // ═════════════════════════════════════════════════════
-    // Clipboard (Copy / Paste)
-    // ═════════════════════════════════════════════════════
-    _copyToClipboard() {
-        const sel = this.selectionManager.selectedElements;
-        if (!sel.length) return;
-        this._clipboard = sel.map(el => JSON.parse(JSON.stringify(el.serialize())));
-        this.importer?.onElementsCopied(this._clipboard);
-    }
-
-    _remapDuplicatedConnections(elements, idMap) {
-        for (const el of elements) {
-            if (el.shapeType !== 'line' && el.shapeType !== 'arrow') continue;
-            for (const endpoint of ['p1', 'p2']) {
-                const connection = el.connections?.[endpoint];
-                const duplicateId = connection && idMap.get(connection.elementId);
-                if (duplicateId) connection.elementId = duplicateId;
-                else if (connection) el.connections[endpoint] = null;   // a copy would snap back onto the original
-            }
-        }
-    }
-
-    /** Offset serialized element data in place (pen strokes keep their geometry in `points`). */
-    _shiftSerializedData(data, dx, dy) {
-        if (Array.isArray(data.points)) {
-            data.points = data.points.map(point => ({ ...point, x: point.x + dx, y: point.y + dy }));
-        }
-        data.x += dx;
-        data.y += dy;
-    }
-
-    /** Build a new element (fresh id) from serialized data, moved by (dx, dy). */
-    _createOffsetCopy(source, dx, dy) {
-        const data = JSON.parse(JSON.stringify(source));
-        const Cls = ELEMENT_TYPE_MAP[data.type];
-        if (!Cls) return null;
-        delete data.id;                     // a new id is generated
-        const isPen = data.type === 'pen';  // bounds are recalculated from points on deserialize
-        if (!isPen) { data.x += dx; data.y += dy; }
-        const element = Cls.fromData ? Cls.fromData(data) : new Cls();
-        element.deserialize(data);
-        if (isPen) {
-            if (typeof element.translate === 'function') element.translate(dx, dy);
-            else this._shiftSerializedData(element, dx, dy);   // same shape: points[] + x/y
-        }
-        return element;
-    }
-
-    /** Paste a little beside the original, or in the middle of the view when that would be out of sight. */
-    _pasteOffset(items) {
-        const boxes = items.map(({ x, y, width = 0, height = 0 }) => ({
-            left: Math.min(x, x + width), right: Math.max(x, x + width),
-            top: Math.min(y, y + height), bottom: Math.max(y, y + height)
-        }));
-        const left = Math.min(...boxes.map(box => box.left)), right = Math.max(...boxes.map(box => box.right));
-        const top = Math.min(...boxes.map(box => box.top)), bottom = Math.max(...boxes.map(box => box.bottom));
-        const { clientWidth, clientHeight } = this.canvas;
-        const from = this.camera.screenToWorld(0, 0), to = this.camera.screenToWorld(clientWidth, clientHeight);
-        const visible = right + PASTE_OFFSET > from.x && left + PASTE_OFFSET < to.x &&
-            bottom + PASTE_OFFSET > from.y && top + PASTE_OFFSET < to.y;
-        if (visible || ![left, right, top, bottom].every(Number.isFinite) || !clientWidth) return [PASTE_OFFSET, PASTE_OFFSET];
-        return [(from.x + to.x - left - right) / 2, (from.y + to.y - top - bottom) / 2];
-    }
-
-    _pasteFromClipboard() {
-        if (!this._clipboard || !this._clipboard.length) return;
-        const newEls = [];
-        const idMap = new Map();
-        const [dx, dy] = this._pasteOffset(this._clipboard);
-        for (const data of this._clipboard) {
-            const newEl = this._createOffsetCopy(data, dx, dy);
-            if (!newEl) continue;
-            if (data.id) idMap.set(data.id, newEl.id);
-            this.elements.push(newEl);
-            newEls.push(newEl);
-
-            // Also update the clipboard data so next paste offsets again!
-            this._shiftSerializedData(data, dx, dy);
-        }
-        if (newEls.length) {
-            this._remapDuplicatedConnections(newEls, idMap);
-            this.history.pushAdd(this, newEls);
-            this.selectionManager.clear();
-            for (const n of newEls) this.selectionManager.select(n);
-            this.layerManager._reindex();
-            this._refreshUI();
-        }
-    }
-
-    // ═════════════════════════════════════════════════════
-    // Duplicate
-    // ═════════════════════════════════════════════════════
-    _duplicateSelected() {
-        const sel = this.selectionManager.selectedElements.filter(el => !el.locked);
-        if (!sel.length) return;
-        const newEls = [];
-        const idMap = new Map();
-        for (const el of sel) {
-            const data = el.serialize();
-            const newEl = this._createOffsetCopy(data, PASTE_OFFSET, PASTE_OFFSET);
-            if (!newEl) continue;
-            if (data.id) idMap.set(data.id, newEl.id);
-            this.elements.push(newEl);
-            newEls.push(newEl);
-        }
-        if (newEls.length) {
-            this._remapDuplicatedConnections(newEls, idMap);
-            this.history.pushAdd(this, newEls);
-        }
-        this.selectionManager.selectedElements = newEls;
-        this.layerManager._reindex();
-        this._refreshUI();
-    }
-
-    _duplicateAndTransformMatrix(el, transformType) {
-        if (!el || el.locked) return;
-        const data = JSON.parse(JSON.stringify(el.serialize()));
-        delete data.id;
-        data.x += 50;
-        data.y += 50;
-        data.highlights = {};       // the marks belong to the original values
-        
-        let matrixData = data.data.map(row => row.map(value => {
-            if (value == null || String(value).trim() === '') return 0;
-            return Number(value);
-        }));
-        if (matrixData.some(row => row.some(value => !Number.isFinite(value)))) {
-            this._toast('前綴和與差分僅支援有限數值；空白格視為 0。');
-            return;
-        }
-        let newMatrixData = [];
-        
-        if (transformType === 'prefix') {
-            const R = matrixData.length;
-            const C = (matrixData[0] || []).length;
-            
-            if (R === 1) {
-                // 1D Row Prefix Sum
-                const P = new Array(C + 1).fill(0);
-                for (let j = 1; j <= C; j++) {
-                    P[j] = P[j-1] + matrixData[0][j-1];
-                }
-                newMatrixData.push(P);
-            } else if (C === 1) {
-                // 1D Column Prefix Sum
-                for (let i = 0; i <= R; i++) {
-                    newMatrixData.push([0]);
-                }
-                for (let i = 1; i <= R; i++) {
-                    newMatrixData[i][0] = newMatrixData[i-1][0] + matrixData[i-1][0];
-                }
-            } else {
-                // 2D Prefix Sum: P[i][j] = A[i-1][j-1] + P[i-1][j] + P[i][j-1] - P[i-1][j-1]
-                for (let i = 0; i <= R; i++) {
-                    newMatrixData.push(new Array(C + 1).fill(0));
-                }
-                for (let i = 1; i <= R; i++) {
-                    for (let j = 1; j <= C; j++) {
-                        newMatrixData[i][j] = matrixData[i-1][j-1] 
-                                            + newMatrixData[i-1][j] 
-                                            + newMatrixData[i][j-1] 
-                                            - newMatrixData[i-1][j-1];
-                    }
-                }
-            }
-        } else if (transformType === 'diff') {
-            const R = matrixData.length;
-            const C = (matrixData[0] || []).length;
-            
-            if (R === 1) {
-                // 1D Row Difference Array
-                const D = new Array(C).fill(0);
-                for (let j = 0; j < C; j++) {
-                    const left = j > 0 ? matrixData[0][j-1] : 0;
-                    D[j] = matrixData[0][j] - left;
-                }
-                newMatrixData.push(D);
-            } else if (C === 1) {
-                // 1D Column Difference Array
-                for (let i = 0; i < R; i++) {
-                    const top = i > 0 ? matrixData[i-1][0] : 0;
-                    newMatrixData.push([matrixData[i][0] - top]);
-                }
-            } else {
-                // 2D Difference Array: D[i][j] = A[i][j] - A[i-1][j] - A[i][j-1] + A[i-1][j-1]
-                for (let i = 0; i < R; i++) {
-                    newMatrixData.push(new Array(C).fill(0));
-                }
-                for (let i = 0; i < R; i++) {
-                    for (let j = 0; j < C; j++) {
-                        const top = i > 0 ? matrixData[i-1][j] : 0;
-                        const left = j > 0 ? matrixData[i][j-1] : 0;
-                        const topLeft = (i > 0 && j > 0) ? matrixData[i-1][j-1] : 0;
-                        newMatrixData[i][j] = matrixData[i][j] - top - left + topLeft;
-                    }
-                }
-            }
-        }
-
-        if (newMatrixData.some(row => row.some(value => !Number.isFinite(value)))) {
-            this._toast('數值超出範圍，未建立矩陣。');
-            return;
-        }
-        const resultRows = newMatrixData.length;
-        const resultCols = (newMatrixData[0] || []).length;
-        if (resultRows > 200 || resultCols > 200 || resultRows * resultCols > 10000) {
-            this._toast('結果超出矩陣尺寸上限。');
-            return;
-        }
-        
-        // Use the editor's format so negative and decimal one-cell rows remain intact.
-        data.data = newMatrixData.map(row => row.map(String));
-        data.inputText = el.getTextFromData(data.data);
-        data.rows = newMatrixData.length;
-        data.cols = (newMatrixData[0] || []).length;
-        
-        const newEl = MatrixElement.fromData(data);
-        newEl.deserialize(data);
-        
-        newEl._updateSize();
-        
-        this.elements.push(newEl);
-        this.history.pushAdd(this, newEl);
-        this.selectionManager.clear();
-        this.selectionManager.select(newEl);
-        this.layerManager._reindex();
-        this._refreshUI();
-    }
-
 }
 
 installAppModules(App);
@@ -2196,6 +1926,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     i18n.start();
     const app = new App();
 
-    // Expose for debugging
+    // For debugging, and the sign for index.html that the app has started.
     window.__whiteboard = app;
 }

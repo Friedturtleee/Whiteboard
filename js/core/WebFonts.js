@@ -24,6 +24,7 @@ export function requestFont(family) {
     if (!query || typeof document === 'undefined' || !document.head) return;
     const link = document.createElement('link');
     link.rel = 'stylesheet';
-    link.href = `https://fonts.googleapis.com/css2?family=${query}&display=swap`;
+    link.crossOrigin = 'anonymous';               // sw.js keeps only answers whose status it may read
+    link.href = `https://fonts.googleapis.com/css2?display=swap&family=${query}`;
     document.head.appendChild(link);
 }

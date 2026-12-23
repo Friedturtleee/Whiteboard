@@ -3,8 +3,10 @@
  * Installed onto App.prototype (see installAppModules in ./index.js).
  */
 
-import { DEFAULT_ZOOM, CAMERA_ANIMATION_MS, ZOOM_STEP_FACTOR, WHEEL_ZOOM_K, WHEEL_ZOOM_MAX_DELTA_PX, WHEEL_LINE_PX, WHEEL_PAGE_PX } from './constants.js';
+import { DEFAULT_ZOOM, CAMERA_ANIMATION_MS, ZOOM_STEP_FACTOR, WHEEL_ZOOM_K, WHEEL_ZOOM_MAX_DELTA_PX, WHEEL_LINE_PX, WHEEL_PAGE_PX, CREATE_DRAG_THRESHOLD_PX } from './constants.js';
 import { getOpenSidePanel } from '../ui/SidePanel.js';
+
+const PLACING_TOOLS = ['text', 'markdown', 'graph', 'tree'];   // a press is enough: the editor opens right away
 
 export class CameraViewModule {
     // ═════════════════════════════════════════════════════
@@ -162,6 +164,32 @@ export class CameraViewModule {
     // ═════════════════════════════════════════════════════
     // Touch: two-finger pinch zoom + pan
     // ═════════════════════════════════════════════════════
+    /**
+     * The first finger of a pinch must not leave anything behind. What it could not take back (placing a note,
+     * colouring a node, closing the open editor) therefore waits until the finger is lifted.
+     */
+    _holdPress(e) {
+        if (e.pointerType !== 'touch') return false;
+        const { x, y } = this._worldPos(e), tool = this.toolbar.currentTool;
+        const waits = PLACING_TOOLS.includes(tool) || (tool === 'select' && this._markTarget(x, y)) || this._isBesideEditor(tool, x, y);
+        if (waits) this._heldPress = e;
+        return Boolean(waits);
+    }
+
+    /** Beside an open editor, a finger that moves on alone is a gesture of its own. Returns true when it begins. */
+    _startHeldGesture(sx, sy) {
+        const start = this._pointerDownScreen;
+        if (!getOpenSidePanel() || Math.hypot(sx - start.sx, sy - start.sy) < CREATE_DRAG_THRESHOLD_PX) return false;
+        this._releaseHeldPress();
+        return true;
+    }
+
+    _releaseHeldPress() {
+        const press = this._heldPress;
+        this._heldPress = null;
+        if (press) this._press(press);
+    }
+
     _pinchMetrics() {
         const ids = this._pinch.ids;
         const a = this._pointers.get(ids[0]);
@@ -178,8 +206,11 @@ export class CameraViewModule {
         if (this._pinch) return;
         // Drop whatever the first finger had started (drag, pen stroke, creation…).
         this._cancelPointerInteraction();
+        this._finishInlineEditing();             // the cell editors do not follow the camera
         this._finishTextEditing();
         const ids = [...this._pointers.keys()].slice(0, 2);
+        // Dropping it also let go of the finger: without the capture, moving over a toolbar would lose it.
+        for (const id of ids) try { this.canvas.setPointerCapture(id); } catch { /* finger already lifted */ }
         this._pinch = { ids, mx: 0, my: 0, dist: 1 };
         const m = this._pinchMetrics();
         if (m) Object.assign(this._pinch, m);

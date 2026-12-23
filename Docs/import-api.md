@@ -82,7 +82,7 @@ window.CPWhiteboard.canImport()        // 唯讀雲端白板為 false
 { kind: 'tree', text: '5\n1 1 2 2', options: { root: 1 } }            // treeType: 'euler' 會加上進出時間
 { kind: 'tree', data: { parents: [0, 1, 1, 2] } }
 { kind: 'tree', data: { n: 3, edges: [[1, 2], [1, 3]] } }
-{ kind: 'tree', data: [5, 2, 8, 1], options: { treeType: 'bst' } }       // 數值列表：treeType 為 bst|avl|rb|binary（層序）
+{ kind: 'tree', data: [5, 2, 8, 1], options: { treeType: 'bst' } }       // 數值列表：treeType 為 bst|avl|rb|binary（層序）；有 null 時預設為 binary
 { kind: 'matrix', text: '2 3\n1 2 3\n4 5 6' }
 { kind: 'matrix', data: [[1, 2], [3, null]] }                            // null → 空格
 { kind: 'array', data: [3, 1, 4, 1, 5] }                                 // 1×N 矩陣
@@ -94,7 +94,7 @@ window.CPWhiteboard.canImport()        // 唯讀雲端白板為 false
 // 圖片：僅接受 data URL（PNG／JPEG／WebP／GIF；其他格式會轉成 PNG/WebP）
 { kind: 'image', dataUrl: 'data:image/png;base64,iVBORw0…', name: 'sample.png' }
 
-// HTML（例如題目中選取的範圍）：表格 → TSV、<pre> → 文字，再自動偵測
+// HTML（例如題目中選取的範圍）：表格 → TSV、<pre> → 文字，再自動偵測；沒有文字時才匯入其中的圖片或 SVG
 { kind: 'html', html: '<pre>3 2\n1 2\n2 3</pre>' }
 
 // 白板 JSON（預設合併；options.mode = 'replace' 取代整個白板，會跳出確認，雲端白板拒絕）

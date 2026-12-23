@@ -13,7 +13,7 @@ import { ImageElement } from '../elements/ImageElement.js';
 import { TreeElement } from '../tree/TreeElement.js';
 import { GraphElement } from '../graph/GraphElement.js';
 import { validateWhiteboardElement } from './WhiteboardElementValidation.js';
-import { MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM } from '../canvas/Camera.js';
+import { MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM, MIN_VIEW_ZOOM } from '../canvas/Camera.js';
 import { elementsInPaintOrder } from './ElementOrder.js';
 
 const MAX_IMPORT_FILE_BYTES = 25 * 1024 * 1024;
@@ -52,8 +52,28 @@ const TYPE_MAP = {
     image: ImageElement,
 };
 
+const isValidCamera = camera => typeof camera === 'object' &&
+    [camera.x, camera.y, camera.zoom].every(Number.isFinite) &&
+    Math.abs(camera.x) <= MAX_WORLD_COORDINATE && Math.abs(camera.y) <= MAX_WORLD_COORDINATE &&
+    camera.zoom >= MIN_CAMERA_ZOOM && camera.zoom <= MAX_CAMERA_ZOOM;
+
 /** Element type → class used to rebuild serialized elements (read-only view for importers). */
 export const ELEMENT_TYPES = Object.freeze({ ...TYPE_MAP });
+
+/** One element from its serialized form; throws when that is invalid. */
+export function buildElement(data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.type !== 'string') {
+        throw new TypeError('JSON 檔案含無效的白板物件。');
+    }
+    validateWhiteboardElement(data);
+    if (!Object.prototype.hasOwnProperty.call(TYPE_MAP, data.type)) {
+        throw new TypeError('不支援的白板物件類型：' + data.type);
+    }
+    const Cls = TYPE_MAP[data.type];
+    const element = Cls.fromData ? Cls.fromData(data) : new Cls();
+    element.deserialize(data);
+    return element;
+}
 
 /** 'board name 2026-12-22 2230', with characters that file systems refuse left out. */
 export function exportName(app, date = new Date()) {
@@ -127,71 +147,73 @@ export class Serializer {
             elements: app.elements.map(el => el.serialize()),
             camera: { x: app.camera.x, y: app.camera.y, zoom: app.camera.zoom }
         };
-        const json = JSON.stringify(data, null, 2);
-        const blob = new Blob([json], { type: 'application/json' });
+        // Without line breaks: indented, handwriting takes more than twice the space and could exceed the import limit.
+        const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
         downloadBlob(blob, `${exportName(app)}.json`);
     }
 
     static importJSON(app, file) {
         return new Promise((resolve, reject) => {
             if (!file || !Number.isFinite(file.size) || file.size > MAX_IMPORT_FILE_BYTES) {
-                reject(new TypeError('JSON 檔案不存在或超過 25 MB。'));
+                reject(new TypeError('檔案超過 25 MB，請改用「備份與還原」開啟。'));
                 return;
             }
             const reader = new FileReader();
             reader.onload = () => {
+                let data;
+                try { data = JSON.parse(reader.result); } catch { reject(new TypeError('JSON 檔案格式錯誤。')); return; }
                 try {
-                    const data = JSON.parse(reader.result);
                     Serializer.loadJSONData(app, data);
                     resolve();
                 } catch (e) {
                     reject(e);
                 }
             };
-            reader.onerror = reject;
+            reader.onerror = () => reject(new Error('無法讀取檔案。'));
             reader.readAsText(file);
         });
     }
 
-    /** Validate and build an import off-canvas before replacing the current board. */
-    static loadJSONData(app, data, { preserveExternalConnections = false } = {}) {
+    /**
+     * Validate and build a board off-canvas before replacing the current one.
+     * `saved`: a board this app stored itself. It may hold any number of objects, one that cannot be read is
+     * left out instead of refusing all the others, and an invalid view is ignored.
+     * @returns {number} how many objects were left out (always 0 without `saved`)
+     */
+    static loadJSONData(app, data, { preserveExternalConnections = false, saved = false } = {}) {
         if (!data || typeof data !== 'object' || !Array.isArray(data.elements)) {
             throw new TypeError('JSON 檔案格式錯誤，缺少物件清單。');
         }
-        if (data.elements.length > MAX_IMPORTED_ELEMENTS) {
-            throw new TypeError('JSON 檔案超過 10,000 個物件上限。');
+        if (!saved && data.elements.length > MAX_IMPORTED_ELEMENTS) {
+            throw new TypeError('檔案超過 10,000 個物件，請改用「備份與還原」開啟。');
         }
 
         const importedElements = [];
         const elementIds = new Set();
+        let leftOut = 0, firstError = null;
         for (const ed of data.elements) {
-            if (!ed || typeof ed !== 'object' || Array.isArray(ed) || typeof ed.type !== 'string') {
-                throw new TypeError('JSON 檔案含無效的白板物件。');
-            }
-            validateWhiteboardElement(ed);
-            if (!Object.prototype.hasOwnProperty.call(TYPE_MAP, ed.type)) {
-                throw new TypeError('不支援的白板物件類型：' + ed.type);
-            }
-            if (ed.id !== undefined) {
-                // Shape and format are checked by the shared validator above;
-                // this set enforces the document-wide uniqueness constraint.
+            try {
+                const el = buildElement(ed);
+                // Shape and format are checked by the shared validator; ids must also be unique on the board.
                 if (elementIds.has(ed.id)) throw new TypeError('白板物件 ID 重複。');
-                elementIds.add(ed.id);
+                if (ed.id !== undefined) elementIds.add(ed.id);
+                importedElements.push(el);
+            } catch (error) {
+                if (!saved) throw error;
+                firstError ??= error;
+                leftOut++;
             }
-
-            const Cls = TYPE_MAP[ed.type];
-            const el = Cls.fromData ? Cls.fromData(ed) : new Cls();
-            el.deserialize(ed);
-            importedElements.push(el);
         }
+        if (leftOut && !importedElements.length) throw firstError;
+        if (leftOut) console.warn(`[Whiteboard] Left out ${leftOut} objects that cannot be read; the first one:`, firstError);
 
-        const camera = data.camera;
-        if (camera != null && (typeof camera !== 'object' ||
-            ![camera.x, camera.y, camera.zoom].every(Number.isFinite) ||
-            Math.abs(camera.x) > MAX_WORLD_COORDINATE || Math.abs(camera.y) > MAX_WORLD_COORDINATE ||
-            camera.zoom < MIN_CAMERA_ZOOM || camera.zoom > MAX_CAMERA_ZOOM)) {
-            throw new TypeError('白板視角設定無效。');
+        let camera = data.camera ?? null;
+        if (camera && !isValidCamera(camera)) {
+            if (!saved) throw new TypeError('白板視角設定無效。');
+            camera = null;
         }
+        // Older versions could zoom out further than the view goes now: stay where the view is.
+        if (camera?.zoom < MIN_VIEW_ZOOM) camera = null;
 
         const importedById = new Map(importedElements.map(element => [element.id, element]));
         const validPortsById = new Map();
@@ -227,5 +249,6 @@ export class Serializer {
         app.history?.clear();
         app.selectionManager.clear();
         app.renderer.markDirty();
+        return leftOut;
     }
 }

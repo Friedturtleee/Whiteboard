@@ -2,7 +2,16 @@
  * Closing whichever editor is open (Markdown: MarkdownEditor.js; data: DataEditor.js, StructureEditor.js).
  * Installed onto App.prototype (see installAppModules in ./index.js).
  */
+import { HitTest } from '../canvas/HitTest.js';
+import { getOpenSidePanel } from '../ui/SidePanel.js';
+
 export class ElementDialogsModule {
+    /** Whether a press lands beside the object whose editor is open; with the Pan tool the editor stays open. */
+    _isBesideEditor(tool, wx, wy) {
+        return tool !== 'pan' && Boolean(getOpenSidePanel()) &&
+            HitTest.hitTestAll(this.elements, wx, wy, this.camera) !== this._pendingElementDialogElement;
+    }
+
     _dismissPendingDialogs({ commitMarkdown = false, preservePreview = false } = {}) {
         const panel = this._elementEdit?.panel;
         if (preservePreview) {
@@ -16,6 +25,20 @@ export class ElementDialogsModule {
         if (commitMarkdown) this._markdownDialogConfirm?.();
         else this._markdownDialogCancel?.();
         this._markdownDialogClose?.();
+    }
+
+    /** Finish whatever is being edited and keep it, before another board takes the place of this one. */
+    _keepOpenEdits() {
+        this._finishInlineEditing();
+        this._finishTextEditing();
+        this._dismissPendingDialogs({ commitMarkdown: true, preservePreview: true });
+    }
+
+    /** The undo and redo buttons. An open editor is confirmed first: undoing below it would edit a lost object. */
+    _stepHistory(direction) {
+        if (getOpenSidePanel()?.confirm() === false) return;
+        this.history[direction]();
+        this._refreshUI();
     }
 
     _clearPendingElementDialog(element) {
@@ -69,13 +92,15 @@ export class ElementDialogsModule {
     _mergeRemoteIntoEditor(element, incoming) {
         const session = this._markdownSession;
         if (session?.element === element) return session.mergeRemote(incoming);
+        if (this._textEditing === element) return this._mergeIntoTextEditor(incoming);
         const edit = this._elementEdit;
-        if (!edit || edit.element !== element || edit.isNew || incoming.inputText !== edit.before.inputText) return false;
+        if (edit?.element !== element) return this._inlineEdit?.element === element && this._mergeIntoInlineEditor(incoming);
+        if (edit.isNew || incoming.inputText !== edit.before.inputText) return false;
         const dx = incoming.x - edit.before.x, dy = incoming.y - edit.before.y;
         edit.before = JSON.parse(JSON.stringify(incoming.serialize()));
         element.x += dx;
         element.y += dy;
-        for (const key of ['rotation', 'color', 'fillColor', 'opacity', 'saturation', 'strokeWidth', 'zIndex', 'label', 'hidden', 'locked']) {
+        for (const key of ['rotation', 'color', 'fillColor', 'opacity', 'saturation', 'strokeWidth', 'zIndex', 'label', 'labelIsCustom', 'hidden', 'locked']) {
             if (incoming[key] !== undefined) element[key] = incoming[key];
         }
         return true;

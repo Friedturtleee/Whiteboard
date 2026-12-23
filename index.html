@@ -20,28 +20,30 @@
             app.js app/Arrange.js app/Autosave.js app/Backup.js app/CameraView.js app/CopyAsInput.js app/DataEditor.js
             app/ElementDialogs.js app/ExampleBoard.js app/GraphMarks.js app/ImageExport.js app/InlineEditing.js
             app/LineConnections.js app/LocalBoards.js app/MarkdownEditor.js app/MatrixCells.js app/MatrixMarks.js
-            app/SequenceKeys.js app/Settings.js app/StructureEditor.js app/constants.js app/index.js canvas/Camera.js
-            canvas/Grid.js canvas/HitTest.js canvas/Renderer.js canvas/SceneCache.js canvas/Viewport.js
-            core/AutosaveStore.js core/BackupFile.js core/BrowserDatabase.js core/CanvasTextFit.js core/DataTokens.js
-            core/Element.js core/ElementOrder.js core/FreeSpot.js core/History.js core/InputText.js core/LayerManager.js
-            core/LayerNames.js core/LocalBoardIndex.js core/MarkdownEditing.js core/MatrixClipboard.js
-            core/SelectionManager.js core/Serializer.js core/Snapping.js core/Transform.js core/WebFonts.js
-            core/WhiteboardElementValidation.js elements/ImageElement.js elements/MarkdownElement.js
-            elements/MarkdownLayout.js elements/MatrixElement.js elements/MermaidElement.js elements/PenElement.js
-            elements/QueueElement.js elements/ShapeElement.js elements/StackElement.js elements/TextElement.js
-            graph/Algorithms.js graph/GraphAutoLayout.js graph/GraphElement.js graph/GraphLayout.js graph/GraphRenderer.js
-            graph/GridAlgorithms.js graph/StructureGenerators.js graph/StructureInput.js import/ExternalBridge.js
-            import/ImportInput.js import/ImportRegistry.js import/ImportService.js import/ImportUI.js import/PasteDrop.js
-            import/importers/boardImporter.js import/importers/contentImporters.js import/importers/matrixImporter.js
-            import/importers/structureImporter.js import/index.js import/mediaUtils.js import/textUtils.js
-            network/CloudBoards.js network/SharePanel.js tools/EraserTool.js tools/PenTool.js tools/ToolRegistry.js
-            tools/index.js tree/TreeElement.js tree/TreeLayout.js tree/TreeParser.js tree/TreeRenderer.js
-            ui/AlgorithmPlayer.js ui/BrushCursor.js ui/ColorPalette.js ui/CommandPalette.js ui/DataTextArea.js
-            ui/Flyout.js ui/I18n.js ui/Interface.js ui/LayerPanel.js ui/Modal.js ui/PropertyPanel.js ui/SidePanel.js
+            app/MatrixSums.js app/ObjectCommands.js app/OtherTabs.js app/SequenceKeys.js app/Settings.js
+            app/StructureEditor.js app/constants.js app/index.js canvas/Camera.js canvas/Grid.js canvas/HitTest.js
+            canvas/Renderer.js canvas/SceneCache.js canvas/Viewport.js core/AutosaveStore.js core/BackupFile.js
+            core/BoardMerge.js core/BrowserDatabase.js core/CanvasTextFit.js core/DataTokens.js core/Element.js
+            core/ElementOrder.js core/FreeSpot.js core/History.js core/InputMethod.js core/InputText.js
+            core/LayerManager.js core/LayerNames.js core/LocalBoardIndex.js core/MarkdownEditing.js
+            core/MatrixClipboard.js core/SelectionManager.js core/Serializer.js core/Snapping.js core/StoredBoard.js
+            core/Transform.js core/WebFonts.js core/WhiteboardElementValidation.js elements/ImageElement.js
+            elements/MarkdownElement.js elements/MarkdownLayout.js elements/MatrixElement.js elements/MermaidElement.js
+            elements/PenElement.js elements/QueueElement.js elements/ShapeElement.js elements/StackElement.js
+            elements/TextElement.js graph/Algorithms.js graph/GraphAutoLayout.js graph/GraphElement.js
+            graph/GraphLayout.js graph/GraphRenderer.js graph/GridAlgorithms.js graph/StructureGenerators.js
+            graph/StructureInput.js import/ExternalBridge.js import/ImportInput.js import/ImportRegistry.js
+            import/ImportService.js import/ImportUI.js import/PasteDrop.js import/importers/boardImporter.js
+            import/importers/contentImporters.js import/importers/matrixImporter.js import/importers/structureImporter.js
+            import/index.js import/mediaUtils.js import/textUtils.js network/CloudBoards.js network/SharePanel.js
+            tools/EraserTool.js tools/PenTool.js tools/ToolRegistry.js tools/index.js tree/TreeElement.js
+            tree/TreeLayout.js tree/TreeParser.js tree/TreeRenderer.js ui/AlgorithmPlayer.js ui/BrushCursor.js
+            ui/ColorPalette.js ui/CommandPalette.js ui/DataTextArea.js ui/Flyout.js ui/I18n.js ui/Interface.js
+            ui/LayerPanel.js ui/Modal.js ui/PropertyEdit.js ui/PropertyPanel.js ui/ShortcutKey.js ui/SidePanel.js
             ui/ToolOptions.js ui/ToolSettings.js ui/Toolbar.js ui/palette.js vendor/perfect-freehand.js`;
         var LAZY = `
-            core/TreeSourceValidation.js network/BoardCollaboration.js network/PendingUpdates.js network/Presence.js
-            vendor/clerk-zh-TW.js vendor/yjs.js`;
+            core/SharedElement.js core/TreeSourceValidation.js network/BoardCollaboration.js network/PendingUpdates.js
+            network/Presence.js vendor/clerk-zh-TW.js vendor/yjs.js`;
         /* module-list end */
         var STYLES = 'colors main toolbar panels side-panel data-editor command-palette backup arrange matrix-marks markdown';
         var published = Date.parse(document.lastModified);
@@ -65,19 +67,21 @@
             app: 'js/app.js' + version,
             all: modules.concat(list(LAZY)).map(function (name) { return 'js/' + name; })
                 .concat(list(STYLES).map(function (name) { return 'css/' + name + '.css'; }), 'js/cloud-config.js'),
-            version: version
+            version: version,
+            published: published
         };
     })();
     </script>
     <link rel="icon" type="image/svg+xml" href="costume1.svg">
     <link rel="manifest" href="manifest.webmanifest">
     <meta name="theme-color" content="#1e1e1e">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <!-- crossorigin: sw.js can only tell a font stylesheet from an error page when it may read the status. -->
     <!-- Only the icons listed here are downloaded (the whole font is 4 MB). A new icon has to be added, in alphabetical order. -->
-    <link rel="stylesheet" id="icon-font" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,300..400,0,0&icon_names=account_tree,add,align_horizontal_center,align_horizontal_left,align_horizontal_right,align_vertical_bottom,align_vertical_center,align_vertical_top,arrow_right_alt,arrow_selector_tool,category,check,checklist,chevron_left,chevron_right,circle,close,cloud,cloud_upload,code,code_blocks,content_copy,content_paste_go,delete,difference,download,draft,drag_indicator,draw,edit,edit_note,error,expand_less,expand_more,first_page,fit_screen,flip_to_back,flip_to_front,folder_open,format_bold,format_italic,format_list_bulleted,format_list_numbered,format_quote,function,functions,grid_on,help,horizontal_distribute,hub,image,ink_eraser,input,keyboard_arrow_down,keyboard_arrow_up,layers,link,lock,lock_open,markdown,my_location,north_east,pan_tool,pause,pen_size_2,photo_library,play_arrow,play_circle,rectangle,redo,refresh,remove,schema,search,settings,table,table_rows,timeline,title,undo,vertical_distribute,view_column,view_week,visibility,visibility_off,warning&display=block">
+    <link rel="stylesheet" id="icon-font" crossorigin="anonymous" href="https://fonts.googleapis.com/css2?display=block&family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,300..400,0,0&icon_names=account_tree,add,align_horizontal_center,align_horizontal_left,align_horizontal_right,align_vertical_bottom,align_vertical_center,align_vertical_top,arrow_right_alt,arrow_selector_tool,category,check,checklist,chevron_left,chevron_right,circle,close,cloud,cloud_upload,code,code_blocks,content_copy,content_paste_go,delete,difference,download,draft,drag_indicator,draw,edit,edit_note,error,expand_less,expand_more,first_page,fit_screen,flip_to_back,flip_to_front,folder_open,format_bold,format_italic,format_list_bulleted,format_list_numbered,format_quote,function,functions,grid_on,help,horizontal_distribute,hub,image,ink_eraser,input,keyboard_arrow_down,keyboard_arrow_up,layers,link,lock,lock_open,markdown,my_location,north_east,pan_tool,pause,pen_size_2,photo_library,play_arrow,play_circle,rectangle,redo,refresh,remove,schema,search,settings,table,table_rows,timeline,title,undo,vertical_distribute,view_column,view_week,visibility,visibility_off,warning">
     <!-- Interface, Markdown and code. Fonts that only some text objects use: js/core/WebFonts.js -->
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chiron+GoRound+TC:wght@400..700&family=Inter:wght@400..700&family=JetBrains+Mono:wght@400..700&display=swap">
+    <link rel="stylesheet" crossorigin="anonymous" href="https://fonts.googleapis.com/css2?display=swap&family=Chiron+GoRound+TC:wght@400..700&family=Inter:wght@400..700&family=JetBrains+Mono:wght@400..700">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.47/dist/katex.min.css"
           integrity="sha384-nH0MfJ44wi1dd7w6jinlyBgljjS8EJAh2JBoRad8a3VDw2K69vfaaqm4WnR+gXtA" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.2/styles/atom-one-dark.min.css"
@@ -379,7 +383,7 @@
             <div class="panel-row">
                 <div class="num-field">
                     <span class="num-label">X</span>
-                    <input type="number" id="prop-x" aria-label="X 位置">
+                    <input type="number" id="prop-x" aria-label="X 位置" min="-100000000" max="100000000">
                     <div class="num-spinners">
                         <button type="button" class="num-step" data-step="up" tabindex="-1" aria-label="增加X 位置">&#9652;</button>
                         <button type="button" class="num-step" data-step="down" tabindex="-1" aria-label="減少X 位置">&#9662;</button>
@@ -387,7 +391,7 @@
                 </div>
                 <div class="num-field">
                     <span class="num-label">Y</span>
-                    <input type="number" id="prop-y" aria-label="Y 位置">
+                    <input type="number" id="prop-y" aria-label="Y 位置" min="-100000000" max="100000000">
                     <div class="num-spinners">
                         <button type="button" class="num-step" data-step="up" tabindex="-1" aria-label="增加Y 位置">&#9652;</button>
                         <button type="button" class="num-step" data-step="down" tabindex="-1" aria-label="減少Y 位置">&#9662;</button>
@@ -397,7 +401,7 @@
             <div class="panel-row">
                 <div class="num-field">
                     <span class="num-label">W</span>
-                    <input type="number" id="prop-w" aria-label="寬度" min="1">
+                    <input type="number" id="prop-w" aria-label="寬度" min="1" max="10000000">
                     <div class="num-spinners">
                         <button type="button" class="num-step" data-step="up" tabindex="-1" aria-label="增加寬度">&#9652;</button>
                         <button type="button" class="num-step" data-step="down" tabindex="-1" aria-label="減少寬度">&#9662;</button>
@@ -405,7 +409,7 @@
                 </div>
                 <div class="num-field">
                     <span class="num-label">H</span>
-                    <input type="number" id="prop-h" aria-label="高度" min="1">
+                    <input type="number" id="prop-h" aria-label="高度" min="1" max="10000000">
                     <div class="num-spinners">
                         <button type="button" class="num-step" data-step="up" tabindex="-1" aria-label="增加高度">&#9652;</button>
                         <button type="button" class="num-step" data-step="down" tabindex="-1" aria-label="減少高度">&#9662;</button>
@@ -651,7 +655,6 @@
 
     <script>
     // ─── Errors ──────────────────────────────────────────
-    const AUTOSAVE_KEY = 'cp_whiteboard_autosave_whiteboard';
     const REFRESHED_KEY = 'wb_files_refreshed';
     const inChinese = (() => {
         let language = navigator.language;
@@ -663,7 +666,7 @@
     /** Get every file of the app from the server again, whatever the browser has kept. */
     async function refreshFiles() {
         const { all, version } = window.WHITEBOARD_FILES;
-        const downloads = Promise.allSettled(all.map(name => fetch(name + version, { cache: 'reload' })));
+        const downloads = Promise.allSettled(all.map(name => fetch(name + version, { cache: 'reload' }).then(response => response.blob())));
         await Promise.race([downloads, new Promise(resolve => setTimeout(resolve, 10000))]);
         location.reload();
     }
@@ -720,17 +723,33 @@
         reportError(reason?.stack || String(reason?.message ?? reason));
     });
 
+    /** Deletes the board that could not be opened, and no other, after saving its data as a file. */
+    async function deleteOpenBoard() {
+        const { LocalBoardIndex } = await import('./js/core/LocalBoardIndex.js');
+        const { readBoard, deleteBoard } = await import('./js/core/StoredBoard.js');
+        const boards = new LocalBoardIndex(), board = boards.current, key = boards.keyOf(board.id);
+        const title = board.title || `${inChinese ? '白板' : 'Board'} ${boards.list().findIndex(item => item.id === board.id) + 1}`;
+        const text = await readBoard(key).catch(() => null);
+        if (text) {
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+            link.download = `${title}.json`;
+            link.click();
+            // The question blocks the page: let the download start first.
+            await new Promise(resolve => setTimeout(resolve, 500));
+        }
+        const saved = !text ? '' : inChinese ? '它的資料已下載成檔案。' : ' Its data was downloaded as a file.';
+        if (!confirm(inChinese ? `要從這個瀏覽器刪除白板「${title}」並重新載入嗎？${saved}刪除後無法復原。`
+            : `Delete the board “${title}” from this browser and reload?${saved} This cannot be undone.`)) return;
+        // An app that started halfway would save the board again when the page closes.
+        if (window.appInstance) window.appInstance._skipAutosave = true;
+        await deleteBoard(key);
+        location.reload();
+    }
+
     document.getElementById('err-reload').addEventListener('click', refreshFiles);
     document.getElementById('err-clear-reload').addEventListener('click', () => {
-        if (!confirm(inChinese ? '這會刪除這個瀏覽器自動儲存的白板，無法復原。確定要刪除並重新載入？'
-            : 'This will delete the autosaved board in this browser and cannot be undone. Delete it and reload?')) return;
-        try {
-            localStorage.removeItem(AUTOSAVE_KEY);
-        } catch (err) {
-            alert(err?.message || err);
-            return;
-        }
-        location.reload();
+        deleteOpenBoard().catch(error => alert(error?.message || error));
     });
 
     // ─── Loading controller ───────────────────────────────
@@ -789,9 +808,11 @@
         script.type = 'module';
         script.src  = window.WHITEBOARD_FILES.app;
         script.onload = () => {
-            if (!window.appInstance) return;               // it threw while starting; the handlers above deal with it
+            // Set after the whole constructor (js/app.js). Otherwise it threw, and the handlers above deal with it.
+            if (!window.__whiteboard) return;
             appStarted = true;
             try { sessionStorage.removeItem(REFRESHED_KEY); } catch { /* private mode */ }
+            navigator.serviceWorker?.controller?.postMessage(window.WHITEBOARD_FILES);      // sw.js: keepVersion()
             setProgress(90, inChinese ? '初始化…' : 'Initializing…');
             // A very large local board is read asynchronously; nothing may be drawn before it is there.
             Promise.resolve(window.appInstance?.restoring).finally(() => {

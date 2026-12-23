@@ -2,10 +2,13 @@
  * Lines and arrows as connectors: they attach to objects while they are drawn, follow them live while
  * they move, and let go when the line itself is dragged away.
  */
+import { withinReach } from '../core/Transform.js';
+
 const DRAW_SNAP_PX = 14;                 // aimed at a port; drawing merely near an object stays free
 const SHIFT_ANGLE_STEP = Math.PI / 12;   // Shift keeps a line on multiples of 15°
 
 const isLine = element => element.shapeType === 'line' || element.shapeType === 'arrow';
+const isSamePlace = (a, b) => Boolean(a && b && a.elementId === b.elementId && a.portId === b.portId);
 const copyConnections = ({ connections: c }) => ({ p1: c?.p1 ? { ...c.p1 } : null, p2: c?.p2 ? { ...c.p2 } : null });
 
 /** The point nearest to `to` that lies on a multiple of 15° seen from `from`. */
@@ -21,7 +24,7 @@ const portRadius = element => (element.type === 'graph' && element.nodes.size) |
     ? element.nodeRadius : 0;
 
 /** Attached to the middle of an object, a line ends where it meets the outline. */
-const outlineOf = (element, portId) => portId === 'center' && !portRadius(element) && !isLine(element) ? element : null;
+const outlineOf = (element, portId) => portId === 'center' && !portRadius(element) ? element : null;
 
 function touchOutline(element, port, from) {
     const { w, h } = element.getBounds();
@@ -106,8 +109,10 @@ export class LineConnectionsModule {
 
     _drawLineTo(line, wx, wy, shiftKey) {
         const start = this._lineStart;
+        wx = withinReach(start.x, wx);
+        wy = withinReach(start.y, wy);
         let snap = shiftKey ? null : this._findSnapPort(wx, wy, line, DRAW_SNAP_PX);
-        if (snap && start.elementId === snap.elementId && start.portId === snap.portId) snap = null;
+        if (isSamePlace(snap, start)) snap = null;
         const aim = snap || (shiftKey ? straightenLine(start, { x: wx, y: wy }) : { x: wx, y: wy });
         const from = touchPort(start, aim), to = touchPort(aim, start);
         Object.assign(line, { x: from.x, y: from.y, width: to.x - from.x, height: to.y - from.y });
@@ -116,11 +121,17 @@ export class LineConnectionsModule {
         this.renderer.markDirty();
     }
 
-    /** Drag one end of an existing line: it clicks into place while dragging, and Shift keeps it straight. */
+    /**
+     * Drag one end of an existing line: it clicks into place while dragging, and Shift keeps it straight.
+     * The place that holds the other end is left out, or the line would shrink to nothing.
+     */
     _dragLineEnd(wx, wy, shiftKey) {
         const { targetElement: line, epIndex } = this.transform;
         const other = line.getEndpointWorld(1 - epIndex);
-        const snap = shiftKey ? null : this._findSnapPort(wx, wy, line);
+        wx = withinReach(other.x, wx);
+        wy = withinReach(other.y, wy);
+        let snap = shiftKey ? null : this._findSnapPort(wx, wy, line);
+        if (isSamePlace(snap, line.connections[epIndex === 0 ? 'p2' : 'p1'])) snap = null;
         const end = snap ? touchPort(snap, other) : shiftKey ? straightenLine(other, { x: wx, y: wy }) : { x: wx, y: wy };
         this._snapPreview = snap;
         this.transform.update(end.x, end.y);

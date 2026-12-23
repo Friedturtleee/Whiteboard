@@ -1,23 +1,32 @@
 import { Element } from '../core/Element.js';
+import { i18n } from '../ui/I18n.js';
 
 const MAX_SVG_LENGTH = 2_000_000;
 const MAX_INTRINSIC_DIMENSION = 10000;
+const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 const BLOCKED_SVG_ELEMENTS = new Set([
     'script', 'iframe', 'object', 'embed', 'link', 'base', 'audio', 'video', 'foreignobject'
 ]);
 
+/** Only url(#…), a part of the same file, is allowed. */
 function hasExternalCssUrl(css) {
     if (/@import\b/i.test(css)) return true;
-    for (const match of css.matchAll(/url\(\s*(['"]?)(.*?)\1\s*\)/gi)) {
-        if (!match[2].trim().startsWith('#')) return true;
-    }
-    return false;
+    return css.split(/url\(/i).slice(1).some(target => !/^\s*(?:["']\s*)?#/.test(target));
+}
+
+/** Markup copied out of a web page need not declare its namespaces, but an image file must. */
+const lacksNamespaces = svg => !svg.includes(SVG_NAMESPACE) || (svg.includes('xlink:') && !svg.includes('xmlns:xlink'));
+
+/** Such markup is HTML: read it as HTML and write it out as XML. '' when it is not exactly one <svg>. */
+function inlineSvgToXml(svg) {
+    const { childNodes, firstChild } = new DOMParser().parseFromString(svg.trim(), 'text/html').body;
+    return childNodes.length === 1 && firstChild.localName === 'svg' ? new XMLSerializer().serializeToString(firstChild) : '';
 }
 
 function sanitizeSvg(svg) {
     if (typeof svg !== 'string' || svg.length > MAX_SVG_LENGTH || typeof DOMParser === 'undefined') return '';
 
-    const document = new DOMParser().parseFromString(svg, 'image/svg+xml');
+    const document = new DOMParser().parseFromString(lacksNamespaces(svg) ? inlineSvgToXml(svg) : svg, 'image/svg+xml');
     const root = document.documentElement;
     if (!root || root.localName !== 'svg' || document.querySelector('parsererror')) return '';
 
@@ -118,7 +127,7 @@ export class MermaidElement extends Element {
             ctx.fillRect(x, y, w, h);
             ctx.fillStyle = this.oversizedSvgSource ? '#f2a2a2' : '#fff';
             ctx.font = '12px sans-serif';
-            ctx.fillText(this.oversizedSvgSource ? 'SVG 過大，無法顯示' : 'Rendering Graph...',
+            ctx.fillText(i18n.t(this.oversizedSvgSource ? 'SVG 過大，無法顯示' : 'SVG 載入中…'),
                 x + 10, y + 20, Math.max(10, w - 20));
         }
 

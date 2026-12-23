@@ -5,8 +5,10 @@
  *
  *   new ColorPalette(container, { onPreview(hex), onCommit(hex), onCancel() }).setCurrent(hex | null)
  *
- * A swatch commits at once. The custom popover previews while dragging and commits when it closes.
+ * A swatch commits at once. The custom popover previews while dragging and commits when it closes; closed
+ * without having picked anything, it cancels.
  */
+import { isImeKey } from '../core/InputMethod.js';
 import { bindModal } from './Modal.js';
 import { PALETTE, contrastColor, hexToHsv, hsvToHex, normalizeHex, readRecentColors, rememberColor } from './palette.js';
 
@@ -109,7 +111,8 @@ export function openColorPopover(anchor, initial, { onPreview, onCommit, onCance
     openPopover?.(false);
     const start = normalizeHex(initial) || PALETTE[0].hex;
     let hsv = hexToHsv(start);
-    let color = start;
+    let color = start, picked = false;
+    const pick = hex => { picked = true; onPreview(hex); };
 
     const popup = make('div', 'color-popover', { 'aria-label': '自訂顏色' });
     const area = make('div', 'color-area', { role: 'slider', tabindex: '0', 'aria-label': '彩度與亮度' });
@@ -142,7 +145,7 @@ export function openColorPopover(anchor, initial, { onPreview, onCommit, onCance
         field.setAttribute('aria-invalid', 'false');
         done.disabled = false;
         paint();
-        onPreview(color);
+        pick(color);
     };
     area.addEventListener('pointerdown', event => {
         event.preventDefault();
@@ -176,10 +179,10 @@ export function openColorPopover(anchor, initial, { onPreview, onCommit, onCance
         color = hex;
         hsv = hexToHsv(hex);
         paint();
-        onPreview(color);
+        pick(color);
     });
     field.addEventListener('keydown', event => {
-        if (event.key === 'Enter' && !event.isComposing && !done.disabled) { event.preventDefault(); close(true); }
+        if (event.key === 'Enter' && !isImeKey(event) && !done.disabled) { event.preventDefault(); close(true); }
     });
     done.addEventListener('click', () => close(true));
 
@@ -189,7 +192,7 @@ export function openColorPopover(anchor, initial, { onPreview, onCommit, onCance
         popup.style.left = `${Math.max(8, Math.min(innerWidth - box.width - 8, right ? rect.right + 20 : rect.left - box.width - 20))}px`;
         popup.style.top = `${Math.max(8, Math.min(innerHeight - box.height - 8, rect.top - 12))}px`;
     };
-    const outside = event => { if (!popup.contains(event.target)) close(true); };
+    const outside = event => { if (!popup.contains(event.target)) close(picked); };
     let release = null;
     const close = commit => {
         if (openPopover !== close) return;
@@ -198,7 +201,7 @@ export function openColorPopover(anchor, initial, { onPreview, onCommit, onCance
         window.removeEventListener('resize', position);
         release?.();
         popup.remove();
-        if (commit && color !== start) onCommit(color);
+        if (commit) onCommit(color);
         else onCancel();
         if (anchor.isConnected) anchor.focus({ preventScroll: true });
     };

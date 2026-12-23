@@ -4,9 +4,12 @@ import * as encoding from 'lib0/encoding';
 import * as decoding from 'lib0/decoding';
 import { createClerkClient, verifyToken } from '@clerk/backend';
 import { DurableObject } from 'cloudflare:workers';
-import { validateWhiteboardElement } from '../../js/core/WhiteboardElementValidation.js';
+import {
+  validateWhiteboardElement, MAX_MARKS, MAX_TREE_PATH_LENGTH, MAX_WORLD_COORDINATE
+} from '../../js/core/WhiteboardElementValidation.js';
 import { validateTreeElementSource } from './tree-source.mjs';
 import { MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM } from '../../js/canvas/Camera.js';
+import { joinElement } from '../../js/core/SharedElement.js';
 import { authenticateRequest, getAllowedOrigins, getRoomId, isAllowedOrigin } from './auth.mjs';
 import { consumeConnectTicket, handleApiRequest } from './api.mjs';
 
@@ -21,6 +24,8 @@ const MAX_PRESENCE_NAME_LENGTH = 40;
 const MAX_ELEMENTS = 10000;
 const MAX_BOARD_BYTES = 25 * 1024 * 1024;
 const MAX_ELEMENT_BYTES = 4 * 1024 * 1024;
+// The stored document also holds what Yjs keeps for merging, such as the field names of deleted content.
+const MAX_STORED_BYTES = 2 * MAX_BOARD_BYTES;
 // SQLite rows in a Durable Object have a hard size cap (2 MB historically, 8 MB now), while a board
 // may be 25 MB. Every stored update is therefore split into rows of at most this many bytes.
 const STORAGE_CHUNK_BYTES = 1024 * 1024;
@@ -40,6 +45,37 @@ function maxTextLength(key) {
   return key === 'svgString' ? 2_000_000 : 1_000_000;
 }
 
+/**
+ * Check the field names of an object. The limits must never be stricter than validateWhiteboardElement: the
+ * client applies an edit that passes there right away, and refusing it here throws the user out of the board.
+ */
+function checkedFields(entries) {
+  if (entries.length > MAX_MARKS) throw new Error('Whiteboard object field limit exceeded.');
+  for (const [key] of entries) {
+    if (['__proto__', 'constructor', 'prototype'].includes(key) || key.length > MAX_TREE_PATH_LENGTH) {
+      throw new Error('Whiteboard field name is invalid.');
+    }
+  }
+  return entries.filter(([, value]) => value !== undefined);      // the same as a missing field
+}
+
+/**
+ * Yjs also accepts content that reading a map, list or text never returns: list items in a map, map entries or
+ * formats in a text, several values under one key. It would be stored without being checked or counted.
+ */
+function rejectHiddenContent(type) {
+  const list = [];
+  for (let item = type._start; item; item = item.right) list.push(item);
+  const entries = [...type._map.values()];
+  const isMap = type instanceof Y.Map;
+  const [expected, unexpected] = isMap ? [entries, list] : [list, entries];
+  const contents = type instanceof Y.Text ? [Y.ContentString] : [Y.ContentAny, Y.ContentType];
+  const isReadable = item => contents.includes(item.content.constructor) && (!isMap || item.length === 1);
+  if (unexpected.some(item => !item.deleted) || expected.some(item => !item.deleted && !isReadable(item))) {
+    throw new Error('Whiteboard contains hidden content.');
+  }
+}
+
 function validatePlainJsonValue(value, depth = 0, key = '') {
   if (depth > 12) throw new Error('Whiteboard data nesting limit exceeded.');
   if (Array.isArray(value)) {
@@ -47,16 +83,8 @@ function validatePlainJsonValue(value, depth = 0, key = '') {
     return value.map(child => validatePlainJsonValue(child, depth + 1, key));
   }
   if (value && typeof value === 'object') {
-    const entries = Object.entries(value);
-    if (entries.length > 256) throw new Error('Whiteboard object field limit exceeded.');
-    const result = {};
-    for (const [childKey, child] of entries) {
-      if (['__proto__', 'constructor', 'prototype'].includes(childKey) || childKey.length > 128) {
-        throw new Error('Whiteboard field name is invalid.');
-      }
-      result[childKey] = validatePlainJsonValue(child, depth + 1, childKey);
-    }
-    return result;
+    return Object.fromEntries(checkedFields(Object.entries(value))
+      .map(([childKey, child]) => [childKey, validatePlainJsonValue(child, depth + 1, childKey)]));
   }
   if (typeof value === 'string') {
     if (value.length > maxTextLength(key)) {
@@ -64,15 +92,13 @@ function validatePlainJsonValue(value, depth = 0, key = '') {
     }
     return value;
   }
-  if (typeof value === 'number' && (!Number.isFinite(value) || Math.abs(value) > 100_000_000)) {
-    throw new Error('Whiteboard number is outside the supported range.');
-  }
-  if (value === null || typeof value === 'number' || typeof value === 'boolean') return value;
+  if (value === null || Number.isFinite(value) || typeof value === 'boolean') return value;
   throw new Error('Whiteboard contains an unsupported data value.');
 }
 
 function toPlainYValue(value, depth = 0, key = '') {
   if (depth > 12) throw new Error('Whiteboard data nesting limit exceeded.');
+  if (value instanceof Y.AbstractType) rejectHiddenContent(value);
   if (value instanceof Y.Text) {
     const text = value.toString();
     if (text.length > maxTextLength(key)) throw new Error('Whiteboard text limit exceeded.');
@@ -82,17 +108,6 @@ function toPlainYValue(value, depth = 0, key = '') {
     if (value.length > 100000) throw new Error('Whiteboard list limit exceeded.');
     return value.toArray().map(child => toPlainYValue(child, depth + 1, key));
   }
-  if (value instanceof Y.Map) {
-    if (value.size > 256) throw new Error('Whiteboard object field limit exceeded.');
-    const result = {};
-    for (const [childKey, child] of value.entries()) {
-      if (['__proto__', 'constructor', 'prototype'].includes(childKey) || childKey.length > 128) {
-        throw new Error('Whiteboard field name is invalid.');
-      }
-      result[childKey] = toPlainYValue(child, depth + 1, childKey);
-    }
-    return result;
-  }
   if (Array.isArray(value)) {
     if (value.length > 100000) throw new Error('Whiteboard list limit exceeded.');
     return value.map(child => toPlainYValue(child, depth + 1, key));
@@ -100,7 +115,7 @@ function toPlainYValue(value, depth = 0, key = '') {
   if (typeof value === 'string' && value.startsWith(ARRAY_VALUE_PREFIX)) {
     const json = value.slice(ARRAY_VALUE_PREFIX.length);
     if (new TextEncoder().encode(json).byteLength > MAX_ELEMENT_BYTES) {
-      throw new Error('Whiteboard list exceeds the size limit.');
+      throw new Error('Whiteboard value exceeds the size limit.');
     }
     let nesting = 0;
     let inString = false;
@@ -117,30 +132,19 @@ function toPlainYValue(value, depth = 0, key = '') {
       } else if (char === ']' || char === '}') nesting--;
     }
     let parsed;
-    try { parsed = JSON.parse(json); } catch { throw new Error('Whiteboard list data is invalid.'); }
-    if (!Array.isArray(parsed)) throw new Error('Whiteboard list data is invalid.');
+    try { parsed = JSON.parse(json); } catch { throw new Error('Whiteboard value is not valid JSON.'); }
     return validatePlainJsonValue(parsed, depth + 1, key);
   }
   if (value && typeof value === 'object') {
-    const entries = Object.entries(value);
-    if (entries.length > 256) throw new Error('Whiteboard object field limit exceeded.');
-    const result = {};
-    for (const [childKey, child] of entries) {
-      if (['__proto__', 'constructor', 'prototype'].includes(childKey) || childKey.length > 128) {
-        throw new Error('Whiteboard field name is invalid.');
-      }
-      result[childKey] = toPlainYValue(child, depth + 1, childKey);
-    }
-    return result;
+    const entries = value instanceof Y.Map ? [...value.entries()] : Object.entries(value);
+    return Object.fromEntries(checkedFields(entries)
+      .map(([childKey, child]) => [childKey, toPlainYValue(child, depth + 1, childKey)]));
   }
   if (typeof value === 'string') {
     if (value.length > maxTextLength(key)) throw new Error('Whiteboard text limit exceeded.');
     return value;
   }
-  if (typeof value === 'number' && (!Number.isFinite(value) || Math.abs(value) > 100_000_000)) {
-    throw new Error('Whiteboard number is outside the supported range.');
-  }
-  if (value === null || typeof value === 'number' || typeof value === 'boolean') return value;
+  if (value === null || Number.isFinite(value) || typeof value === 'boolean') return value;
   throw new Error('Whiteboard contains an unsupported data value.');
 }
 
@@ -148,7 +152,7 @@ function validateElement(id, shared) {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(id) || !(shared instanceof Y.Map)) {
     throw new Error('Whiteboard element ID or record is invalid.');
   }
-  const data = toPlainYValue(shared);
+  const data = joinElement(toPlainYValue(shared));
   validateWhiteboardElement(data);
   if (data.type === 'tree') validateTreeElementSource(data);
   if (data.id !== id || !ALLOWED_ELEMENT_TYPES.has(data.type) ||
@@ -167,6 +171,7 @@ function validateDocumentMetadata(doc) {
   if (!doc.share.has('meta')) return;
   // share.get() returns an untyped placeholder until the root has been requested as a map.
   const metadata = doc.getMap('meta');
+  rejectHiddenContent(metadata);
   if (metadata.size > 1) throw new Error('Whiteboard metadata is invalid.');
   for (const key of metadata.keys()) if (key !== 'camera') throw new Error('Unknown whiteboard metadata field.');
   if (!metadata.has('camera')) return;
@@ -175,7 +180,7 @@ function validateDocumentMetadata(doc) {
   const value = toPlainYValue(camera);
   if (Object.keys(value).sort().join(',') !== 'x,y,zoom' ||
       !Number.isFinite(value.x) || !Number.isFinite(value.y) || !Number.isFinite(value.zoom) ||
-      Math.abs(value.x) > 100_000_000 || Math.abs(value.y) > 100_000_000 ||
+      Math.abs(value.x) > MAX_WORLD_COORDINATE || Math.abs(value.y) > MAX_WORLD_COORDINATE ||
       value.zoom < MIN_CAMERA_ZOOM || value.zoom > MAX_CAMERA_ZOOM) {
     throw new Error('Whiteboard camera metadata is invalid.');
   }
@@ -190,8 +195,10 @@ function parsePresence(payload) {
     return { name: value.name.replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, MAX_PRESENCE_NAME_LENGTH) };
   }
   if (value.gone === true) return { gone: true };
-  if ([value.x, value.y].every(item => Number.isFinite(item) && Math.abs(item) <= 100_000_000)) {
-    return { x: value.x, y: value.y };
+  if (Number.isFinite(value.x) && Number.isFinite(value.y)) {
+    // Zoomed far out, a window reaches beyond the positions a board has. That is no reason to disconnect.
+    const onBoard = Math.max(Math.abs(value.x), Math.abs(value.y)) <= MAX_WORLD_COORDINATE;
+    return onBoard ? { x: value.x, y: value.y } : { gone: true };
   }
   throw new Error('Presence message is invalid.');
 }
@@ -279,9 +286,11 @@ export class WhiteboardRoom extends DurableObject {
 
   loadDocFromSqlite() {
     this.updateCount = 0;
+    this.storedBytes = 0;
     let parts = [];
     for (const row of this.sql.exec('SELECT is_last, data FROM update_chunks ORDER BY id ASC')) {
       parts.push(new Uint8Array(row.data));
+      this.storedBytes += parts.at(-1).byteLength;
       if (!row.is_last) continue;
       Y.applyUpdate(this.doc, joinChunks(parts), this);
       parts = [];
@@ -313,6 +322,7 @@ export class WhiteboardRoom extends DurableObject {
       try {
         this.validateDirtyElements();
         if (update.byteLength > MAX_WEBSOCKET_MESSAGE_BYTES) throw new Error('Update limit exceeded.');
+        this.checkStoredSize(update);
         persisting = true;
         this.saveUpdateToSqlite(update);
       } catch (err) {
@@ -354,6 +364,7 @@ export class WhiteboardRoom extends DurableObject {
 
   validateDirtyElements() {
     const elements = this.doc.getMap('elements');
+    rejectHiddenContent(elements);
     if (elements.size > MAX_ELEMENTS) throw new Error('Whiteboard element count limit exceeded.');
     for (const id of this.dirtyElementIds) {
       const element = elements.get(id);
@@ -365,6 +376,15 @@ export class WhiteboardRoom extends DurableObject {
     for (const size of this.elementBytes.values()) total += size;
     if (total > MAX_BOARD_BYTES) throw new Error('Whiteboard document size limit exceeded.');
     validateDocumentMetadata(this.doc);
+  }
+
+  /** Limits what is stored, which can grow far beyond the content that elementBytes counts. */
+  checkStoredSize(update) {
+    if (this.storedBytes + update.byteLength <= MAX_STORED_BYTES) return;
+    // The update log also holds replaced content, so only the size after compaction counts.
+    if (Y.encodeStateAsUpdate(this.doc).byteLength > MAX_STORED_BYTES) {
+      throw new Error('Whiteboard storage limit exceeded.');
+    }
   }
 
   /**
@@ -394,12 +414,16 @@ export class WhiteboardRoom extends DurableObject {
 
   saveUpdateToSqlite(update) {
     this.ctx.storage.transactionSync(() => this.insertUpdate(update));
-    this.updateCount = (this.updateCount || 0) + 1;
-    if (this.updateCount < COMPACT_AFTER_UPDATES) return;
+    this.updateCount++;
+    this.storedBytes += update.byteLength;
+  }
+
+  compactIfNeeded() {
+    if (this.updateCount < COMPACT_AFTER_UPDATES && this.storedBytes <= MAX_STORED_BYTES) return;
     try {
       this.compactSqlite();
     } catch (err) {
-      // The update itself is already stored; compaction only saves space, so try again later.
+      // The updates themselves are stored; compaction only saves space, so try again later.
       this.updateCount = Math.floor(COMPACT_AFTER_UPDATES / 2);
       console.error('Unable to compact whiteboard storage; will retry.', err);
     }
@@ -421,6 +445,7 @@ export class WhiteboardRoom extends DurableObject {
       this.insertUpdate(state);
     });
     this.updateCount = 1;
+    this.storedBytes = state.byteLength;
   }
 
   async fetch(request) {
@@ -448,6 +473,7 @@ export class WhiteboardRoom extends DurableObject {
         this.doc.destroy();
         this.doc = new Y.Doc();
         this.updateCount = 0;
+        this.storedBytes = 0;
         this.dirtyElementIds = new Set();
         this.elementBytes = new Map();
         this.storageError = false;
@@ -636,13 +662,20 @@ export class WhiteboardRoom extends DurableObject {
   /** Apply one client update. It is acknowledged only once everything in it is durably stored. */
   applyClientUpdate(ws, update, syncMessageType) {
     this.updateRejected = false;
-    // Persisting and broadcasting happen synchronously in the document's 'update' listener.
-    Y.applyUpdate(this.doc, update, ws);
+    let incomplete;
+    try {
+      // Persisting and broadcasting happen synchronously in the document's 'update' listener.
+      Y.applyUpdate(this.doc, update, ws);
+    } finally {
+      // Yjs keeps whatever builds on changes this room never saw. Left in the document, it would be compacted
+      // into the database or sent to others, and every later edit would look incomplete as well.
+      incomplete = Boolean(this.doc.store.pendingStructs || this.doc.store.pendingDs);
+      if (incomplete) this.restoreDocFromSqlite();
+      if (!this.updateRejected) this.compactIfNeeded();
+    }
     if (this.updateRejected) return;       // the listener already closed the socket
-    if (this.doc.store.pendingStructs || this.doc.store.pendingDs) {
-      // The update builds on changes this room never saw, so nothing was stored. Reconnecting makes
-      // the client send everything that is missing.
-      this.restoreDocFromSqlite();
+    if (incomplete) {
+      // Reconnecting makes the client send everything that is missing.
       ws.close(1012, 'Resynchronization required.');
       return;
     }
@@ -697,11 +730,8 @@ async function handleWebSocket(request, env, boardId) {
   if (!claims) return new Response('Connection ticket is invalid or expired.', { status: 401 });
 
   const room = env.WHITEBOARD_ROOM.get(env.WHITEBOARD_ROOM.idFromName(boardId));
-  const headers = new Headers(request.headers);
-  headers.delete('Cookie');
-  headers.delete('Authorization');
-  headers.set('X-Whiteboard-Board', boardId);
-  headers.set('X-Whiteboard-Role', claims.role);
+  // The room trusts these headers, so nothing of the visitor's own request is passed on.
+  const headers = new Headers({ Upgrade: 'websocket', 'X-Whiteboard-Board': boardId, 'X-Whiteboard-Role': claims.role });
   if (claims.user_id) headers.set('X-Whiteboard-User', claims.user_id);
   if (claims.share_link_id) headers.set('X-Whiteboard-Share', claims.share_link_id);
   return room.fetch(new Request(request, { headers }));

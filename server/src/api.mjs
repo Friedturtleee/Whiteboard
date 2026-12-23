@@ -180,10 +180,12 @@ async function upsertMember(env, boardId, userId, emailAddress, role) {
   return { member: { user_id: userId, email_address: emailAddress, role } };
 }
 
+/** Active links only: the limit would otherwise let newer inactive ones hide a link that still works. */
 async function listLinks(env, boardId) {
   return env.DB.prepare(
-    `SELECT id, expires_at, revoked_at, created_at FROM share_links WHERE board_id = ? ORDER BY created_at DESC LIMIT 100`
-  ).bind(boardId).all();
+    `SELECT id, expires_at, revoked_at, created_at FROM share_links
+      WHERE board_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC LIMIT ?`
+  ).bind(boardId, Date.now(), MAX_LINKS_PER_BOARD).all();
 }
 
 async function validateLiveLink(env, shareLinkId, boardId) {

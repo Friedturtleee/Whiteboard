@@ -4,14 +4,15 @@
 import { Element } from '../core/Element.js';
 import { formatDataToken, splitDataTokens, parsePastedMatrixRows, isTabularMatrixInput } from '../core/DataTokens.js';
 import { drawCanvasCellText } from '../core/CanvasTextFit.js';
+import { MAX_CELL_SIZE } from '../core/WhiteboardElementValidation.js';
 import { getLocalViewport } from '../canvas/Viewport.js';
 
 const EMPTY_CELL = '\u3000';
 const isEmptyCell = value => value == null || value === '' || value === EMPTY_CELL;
 const NUMERIC_TOKEN = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
-const MAX_MATRIX_ROWS = 200;
-const MAX_MATRIX_COLS = 200;
-const MAX_MATRIX_CELLS = 10000;
+export const MAX_MATRIX_ROWS = 200;
+export const MAX_MATRIX_COLS = 200;
+export const MAX_MATRIX_CELLS = 10000;
 const MAX_MATRIX_INPUT_LENGTH = 1000000;
 const graphemeSegmenter = typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
     ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
@@ -143,7 +144,7 @@ export class MatrixElement extends Element {
         if (this.rows <= 0 || this.cols <= 0) return;
         const newCellW = Math.floor((newW - 20) / this.cols);
         const newCellH = Math.floor((newH - 20) / this.rows);
-        this.cellSize = Math.max(16, Math.min(newCellW, newCellH));
+        this.cellSize = Math.max(16, Math.min(MAX_CELL_SIZE, newCellW, newCellH));
         // Re-snap the element size to grid
         this.width  = this.cols * this.cellSize + 20;
         this.height = this.rows * this.cellSize + 20;

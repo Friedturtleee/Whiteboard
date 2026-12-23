@@ -87,9 +87,9 @@ class Client {
         this.presence = [];
     }
 
-    async open(id, ticket) {
+    async open(id, ticket, headers = {}) {
         const socket = this.socket = new WebSocket(`ws://127.0.0.1:${PORT}/api/boards/${id}/connect?ticket=${ticket}`,
-            { headers: { Origin: ORIGIN } });
+            { headers: { Origin: ORIGIN, ...headers } });
         socket.binaryType = 'arraybuffer';
         socket.onmessage = event => this.receive(event.data);
         socket.onclose = event => { this.closed = { code: event.code, reason: event.reason }; };
@@ -198,6 +198,9 @@ const tests = {
         const id = await createBoard('ann');
         const a = await connect('ann', id);
         a.put({ id: 'img', type: 'image', x: 0, y: 0, width: 10, height: 10, src: `data:image/png;base64,${'A'.repeat(1_200_000)}` });
+        const marks = Object.fromEntries(Array.from({ length: 10_000 }, (_, index) => [`${Math.floor(index / 100)},${index % 100}`, '#58a6f5']));
+        a.put({ id: 'grid', type: 'matrix', x: 0, y: 0, width: 10, height: 10, rows: 100, cols: 100,
+            data: Array.from({ length: 100 }, () => Array(100).fill('1')), highlights: marks });
         assert.ok(await a.saved(), JSON.stringify(a.closed));
         const bad = await connect('ann', id);
         bad.put({ ...rect('bad'), type: 'script' });
@@ -205,7 +208,7 @@ const tests = {
         assert.equal(bad.closed.code, 4001);
         a.put(rect('after'));
         assert.ok(await a.saved());
-        assert.deepEqual([...(await connect('ann', id)).elements.keys()].sort(), ['after', 'img']);
+        assert.deepEqual([...(await connect('ann', id)).elements.keys()].sort(), ['after', 'grid', 'img']);
     },
     async 'only people with access can read or write'() {
         const id = await createBoard('ann');
@@ -238,7 +241,8 @@ const tests = {
         const { link } = (await api('ann', `/api/boards/${id}/links`, 'POST', { expiresInDays: 1 })).body;
         const a = await connect('ann', id);
         const b = await connect('ann', id);
-        const guest = await new Client().open(id, (await api(null, '/api/share/access', 'POST', { token: link.token })).body.ticket);
+        const guest = await new Client().open(id, (await api(null, '/api/share/access', 'POST', { token: link.token })).body.ticket,
+            { 'X-Whiteboard-User': 'ann' });            // the room must not believe the visitor's own headers
         a.sendPresence({ name: '  Ann\n<b> ' });
         assert.ok(await b.until(() => b.peers.some(peer => peer.name === 'Ann <b>')));
         const annId = b.peers.find(peer => peer.name).id;
@@ -246,6 +250,8 @@ const tests = {
         assert.ok(await b.until(() => b.presence.length) && await guest.until(() => guest.presence.length));
         assert.deepEqual(b.presence, [{ id: annId, x: 1.5, y: -2 }]);
         assert.equal(a.presence.length, 0, 'not echoed');
+        a.sendPresence({ x: 2e8, y: 0 });
+        assert.ok(await b.until(() => b.presence.some(value => value.gone)), 'a cursor outside the board is hidden');
         guest.sendPresence({ x: 1, y: 1 });
         guest.sendPresence({ name: 'Owner' });
         for (let index = 0; index < 60; index++) a.sendPresence({ x: index, y: 0 });

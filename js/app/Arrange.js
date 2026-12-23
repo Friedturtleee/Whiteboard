@@ -3,7 +3,7 @@
  * Installed onto App.prototype (see installAppModules in ./index.js).
  */
 import { alignMoves, distributeMoves } from '../core/Snapping.js';
-import { isConnectedLine } from '../core/Transform.js';
+import { connectedLines } from '../core/Transform.js';
 
 const MIN_ALIGN = 2, MIN_DISTRIBUTE = 3;
 
@@ -18,7 +18,8 @@ export class ArrangeModule {
 
     /** Connected lines are left out: they follow the objects they join. */
     _arrangeable() {
-        return this.selectionManager.selectedElements.filter(el => !el.locked && !el.hidden && !isConnectedLine(el));
+        const { selectedElements } = this.selectionManager, connected = connectedLines(selectedElements, this.elements);
+        return selectedElements.filter(el => !el.locked && !el.hidden && !connected.has(el));
     }
 
     _updateArrange() {

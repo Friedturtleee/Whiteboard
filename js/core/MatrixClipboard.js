@@ -41,7 +41,7 @@ function decodeMatrixClipboard(raw) {
 
 /** Resolve the entire paste before changing any cell. */
 export function planMatrixPaste(element, selectedCells, text, structured = '') {
-    if (text.length > MAX_INPUT_LENGTH) return { error: '貼上資料不可超過 1 MB。' };
+    if (text.length > MAX_INPUT_LENGTH) return { error: '貼上資料不得超過 1 MB。' };
     let cells = selectedCells;
     const entries = decodeMatrixClipboard(structured);
     const rows = entries ? null : parsePastedMatrixRows(text);
@@ -65,7 +65,7 @@ export function planMatrixPaste(element, selectedCells, text, structured = '') {
         }
     }
     if (valueCount !== 1 && valueCount !== cells.length) {
-        return { error: `請貼上 1 個值，或剛好 ${cells.length} 個值。` };
+        return { error: `貼上 1 個值，或剛好 ${cells.length} 個值。` };
     }
     return { cells, values: entries ? entries.map(([, , value]) => value) : rows.flat() };
 }

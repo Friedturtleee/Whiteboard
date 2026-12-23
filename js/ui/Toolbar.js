@@ -6,6 +6,7 @@
  * ArrowRight opens the flyout with the others.
  */
 import { Flyout } from './Flyout.js';
+import { shortcutKey } from './ShortcutKey.js';
 
 const READ_ONLY_TOOLS = ['pan', 'select'];
 const READ_ONLY_NOTE = '雲端白板為唯讀，僅能使用「選取」與「平移」';
@@ -87,9 +88,10 @@ export class Toolbar {
                 e.target.closest?.('input, textarea, select, [role="dialog"], .modal-overlay, #settings-modal.open') ||
                 this.app._pendingElementDialogElement) return;
             if (e.ctrlKey || e.metaKey || e.altKey) return;
-            if (e.key.toLowerCase() === 'q' && !e.repeat) { this.setToolLocked(!this.toolLocked); return; }
+            const key = shortcutKey(e);
+            if (key === 'q' && !e.repeat) { this.setToolLocked(!this.toolLocked); return; }
             if (startsCellText(e.key) && this.app._typesIntoCell?.()) return;
-            const tool = toolForKey(e.key, e.shiftKey);
+            const tool = toolForKey(key, e.shiftKey);
             if (tool) this.setTool(tool);
         });
 

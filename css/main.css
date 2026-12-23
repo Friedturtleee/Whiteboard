@@ -310,6 +310,7 @@ button:focus-visible, [role="button"]:focus-visible, summary:focus-visible {
     border-radius: 4px;
     font-size: 12px;
     overflow-wrap: anywhere;
+    white-space: pre-line;
     animation: toastSlideIn 0.2s ease, toastOut 0.3s ease var(--toast-duration, 2000ms) forwards;
 }
 @keyframes toastSlideIn { from { opacity:0; transform: translateY(6px); } to { opacity:1; transform: translateY(0); } }

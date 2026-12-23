@@ -64,12 +64,19 @@ export class GraphMarksModule {
         });
     }
 
+    /** The node or edge that a press at this point colours: { graph, node, edge }, or null. */
+    _markTarget(wx, wy) {
+        const graph = this._markColor ? this._markableGraph() : null;
+        if (!graph) return null;
+        const node = graph.hitTestNode(wx, wy), edge = node ? null : graph.hitTestEdge(wx, wy);
+        return node || edge ? { graph, node, edge } : null;
+    }
+
     /** A click while marking. Returns true when it hit a node or an edge of the graph. */
     _markAt(wx, wy) {
-        const graph = this._markColor ? this._markableGraph() : null;
-        if (!graph) return false;
-        const node = graph.hitTestNode(wx, wy), edge = node ? null : graph.hitTestEdge(wx, wy);
-        if (!node && !edge) return false;
+        const target = this._markTarget(wx, wy);
+        if (!target) return false;
+        const { graph, node, edge } = target;
         const color = (node || edge).mark === this._markColor ? undefined : this._markColor;
         this._setGraphMarks(graph, node ? { nodes: new Map([[node.id, color]]) } : { edges: new Map([[graph.edges.indexOf(edge), color]]) });
         return true;
@@ -94,6 +101,7 @@ export class GraphMarksModule {
         };
         const before = collect(), after = { nodes, edges };
         apply(after);
+        if (this._joinOpenEdit(graph)) return;
         this.history.push({ description: 'Mark graph', undo: () => apply(before), redo: () => apply(after) });
         this._autosave();
     }

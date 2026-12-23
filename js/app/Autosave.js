@@ -2,9 +2,9 @@
  * Local autosave (AutosaveStore), status indicator and corrupt-snapshot recovery.
  * Installed onto App.prototype (see installAppModules in ./index.js).
  */
-import { Serializer } from '../core/Serializer.js';
+import { Serializer, downloadBlob } from '../core/Serializer.js';
 
-import { withStore } from '../core/BrowserDatabase.js';
+import { deleteLargeBoard, readLargeBoard, writeLargeBoard } from '../core/StoredBoard.js';
 import { i18n } from '../ui/I18n.js';
 import { AUTOSAVE_DELAY_MS, CAMERA_CLOUD_SYNC_DELAY_MS } from './constants.js';
 
@@ -58,21 +58,37 @@ export class AutosaveModule {
         this._autosaveTimer = setTimeout(fire, AUTOSAVE_DELAY_MS);
     }
 
-    /** Serialize and store the board under `key`; updates the "unsaved" indicator. */
-    _writeAutosave(key) {
-        let result;
+    /**
+     * Serialize and store the board under `key`; updates the "unsaved" indicator. What another tab saved there in
+     * the meantime is merged first (js/app/OtherTabs.js); `closing`: into the stored board only, not on screen.
+     */
+    _writeAutosave(key, { closing = false } = {}) {
+        let result, text, other = null;
+        const isLocal = !this.cloudBoards?.isCloudBoard;
         const sequences = this._autosaveSequences ??= new Map();       // per board: switching must not drop a save
         const sequence = (sequences.get(key) || 0) + 1;
         sequences.set(key, sequence);
         this._largeBoardSave = null;
         try {
-            result = this.autosaveStore.save(key, this._buildSnapshot());
+            if (isLocal && !this.autosaveStore.isLocked(key)) other = this._unseenSave(key);
+            if (other?.large) {
+                if (closing) return false;       // no time left to read it, and it must not be lost
+                this._largeBoardSave = this._saveAfterReading(key, other);
+                return true;
+            }
+            if (other && !closing && this._takeOver(key, other.stored, other.text) === null) {
+                this._autosave();                // tries again until the editor is closed or something is typed
+                return false;
+            }
+            text = JSON.stringify({ ...(other && closing ? this._mergedSnapshot(other.text) : this._buildSnapshot()),
+                ...(isLocal && this._nextSave(other?.text)) });
+            result = this.autosaveStore.save(key, text);
             if (result.reason === 'quota') {
-                if (this.cloudBoards?.isCloudBoard) {
+                if (!isLocal) {
                     // The board itself is in the cloud (and unsent edits in IndexedDB): only the view is kept here.
                     result = this.autosaveStore.save(key, { ...this._buildSnapshot(), elements: [] });
                 } else if (typeof indexedDB !== 'undefined' && result.text) {
-                    this._largeBoardSave = this._saveLargeBoard(key, result, sequence);
+                    this._largeBoardSave = this._saveLargeBoard(key, result, sequence, closing);
                     return true;
                 }
             }
@@ -80,10 +96,10 @@ export class AutosaveModule {
             result = { ok: false, reason: 'error', error };
         }
         if (result.ok) {
+            // A closing page that comes back (back button) still has to take over what it only merged into the store.
+            if (isLocal && !(other && closing)) this._saved(key, text, text);
             this._autosaveSucceeded(key);
-            if (this._largeBoardKeys?.delete(key)) {
-                withStore('snapshots', 'readwrite', store => store.delete(key)).catch(() => {});
-            }
+            if (this._largeBoardKeys?.delete(key)) deleteLargeBoard(key);
             return true;
         }
         return this._autosaveRefused(result);
@@ -102,37 +118,54 @@ export class AutosaveModule {
     }
 
     /** localStorage holds about 5 MB; a larger board goes to IndexedDB and leaves a note under its key. Resolves to true when it is safe. */
-    async _saveLargeBoard(key, refusal, sequence) {
+    async _saveLargeBoard(key, refusal, sequence, closing) {
+        const before = this.autosaveStore.read(key);
+        let marked = false;
         try {
-            await withStore('snapshots', 'readwrite', store => store.put({ key, text: refusal.text, savedAt: Date.now() }));
+            await writeLargeBoard(key, refusal.text, () => {
+                // A closing page gets no further than this. The new note tells other tabs; their read waits for this write.
+                if (closing) marked = this.autosaveStore.markLarge(key);
+            });
         } catch (error) {
             console.warn('[Autosave] IndexedDB', error);
+            if (marked && before) this.autosaveStore.save(key, before);      // the note would point to nothing
             if (sequence === this._autosaveSequences.get(key)) this._autosaveRefused(refusal);
             return false;
         }
         if (sequence !== this._autosaveSequences.get(key)) return true;      // a newer save decides what the key holds
+        const isOnScreen = this.autosaveKey === key && !this.cloudBoards?.isCloudBoard;
+        // Another tab saved while this was being written. If its board was just overwritten, that tab still has it on screen
+        // and finds out from the note below.
+        if (isOnScreen && this._unseenSave(key) && await readLargeBoard(key) !== refusal.text) {
+            return this._writeAutosave(key) && await (this._largeBoardSave ?? true);
+        }
         if (!this.autosaveStore.markLarge(key)) { this._autosaveRefused(refusal); return false; }
+        if (isOnScreen) this._saved(key, this.autosaveStore.read(key), refusal.text);
         (this._largeBoardKeys ??= new Set()).add(key);
         this._autosaveSucceeded(key);
         return true;
     }
 
     /** Read back a board stored by _saveLargeBoard(). Nothing is saved until it is on screen. */
-    async _loadLargeBoard(key) {
+    async _loadLargeBoard(key, note) {
         const previousSkipAutosave = this._skipAutosave;
         this._skipAutosave = true;
+        let text = null;
         try {
-            const record = await withStore('snapshots', 'readonly', store => store.get(key));
-            if (!record?.text) throw new Error('IndexedDB has no saved board.');
-            const data = JSON.parse(record.text);
+            text = await readLargeBoard(key);
+            if (!text) throw new Error('IndexedDB has no saved board.');
+            const data = JSON.parse(text);
             if (!Array.isArray(data?.elements)) throw new TypeError('Autosave does not contain an elements array.');
-            this._restoreFromData(data);
+            const leftOut = this._restoreFromData(data);
+            this._loaded(key, note, text);
             this._refreshUI();
             (this._largeBoardKeys ??= new Set()).add(key);
+            if (leftOut) this._objectsLeftOut(key, text, { large: true });
         } catch (error) {
             console.error('[Autosave load ERROR]', error);
             this.autosaveStore.lock(key);
-            this._handleCorruptAutosave(key, { backupKey: null, error });
+            this._synced = { key, stored: note, text: null };
+            this._handleCorruptAutosave(key, { backupKey: null, error, raw: text });
         } finally {
             this._skipAutosave = previousSkipAutosave;
             this.restoring = null;
@@ -156,12 +189,12 @@ export class AutosaveModule {
         return false;
     }
 
-    /** Immediate save (pagehide, import). Returns true when the snapshot was stored. */
-    _flushAutosave() {
+    /** Immediate save (import, pagehide: `closing`). Returns true when the snapshot was stored. */
+    _flushAutosave({ closing = false } = {}) {
         if (this._autosaveTimer) clearTimeout(this._autosaveTimer);
         this._autosaveTimer = null;
         if (this._skipAutosave || (this.cloudBoards?.isCloudBoard && this.cloudBoards.isReadOnly)) return false;
-        return this._writeAutosave(this.autosaveKey);
+        return this._writeAutosave(this.autosaveKey, { closing });
     }
 
     _getAutosaveStatusEl() {
@@ -197,20 +230,34 @@ export class AutosaveModule {
         }
     }
 
-    _onAutosaveStatusClick() {
+    async _onAutosaveStatusClick() {
         const state = this._getAutosaveStatusEl().dataset.state;
         if (state === 'locked') {
-            if (confirm('要用目前白板內容覆寫損毀的自動存檔嗎？（損毀的原始資料已另外備份）')) {
-                this._resumeAutosave(this.autosaveKey);
-            }
+            const key = this.autosaveKey;
+            const agreed = this._damagedSave?.key === key ? await this._mayOverwriteDamagedSave()
+                : confirm('要用目前白板內容覆寫損毀的自動存檔嗎？（損毀的原始資料已另外備份）');
+            if (agreed && this.autosaveStore.isLocked(key)) this._resumeAutosave(key);
         } else if (state === 'failed') {
             Serializer.exportJSON(this);
         }
     }
 
-    /** Explicit user action: allow writing over the (backed-up) corrupt autosave again. */
+    /** Before anything replaces the stored board: one that is damaged and has no backup is downloaded first, then the user decides. */
+    async _mayOverwriteDamagedSave() {
+        const key = this.autosaveKey;
+        if (!this._damagedSave || this._damagedSave.key !== key || !this.autosaveStore.isLocked(key)) return true;
+        const { raw } = this._damagedSave;
+        if (!raw) return confirm('損毀的自動存檔讀不出來，也沒有備份，覆寫後就無法復原。仍要覆寫嗎？');
+        downloadBlob(new Blob([raw], { type: 'application/json' }), 'whiteboard-original.json');
+        await new Promise(resolve => setTimeout(resolve, 500));      // the question blocks the page: let the download start
+        return confirm('自動存檔的原始資料沒有備份，正在下載成檔案 whiteboard-original.json。確認檔案存好後，要覆寫自動存檔嗎？') &&
+            this.autosaveKey === key;
+    }
+
+    /** Explicit user action: allow writing over the corrupt autosave again. */
     _resumeAutosave(key) {
         this.autosaveStore.unlock(key);
+        if (this._damagedSave?.key === key) this._damagedSave = null;
         this._setAutosaveStatus(null);
         if (key === this.autosaveKey) this._autosave();
     }
@@ -218,39 +265,62 @@ export class AutosaveModule {
     _tryLoadAutosave() {
         const key = this.autosaveKey;
         const result = this.autosaveStore.load(key, data => this._restoreFromData(data));
+        // Damaged data has nothing to merge with; a large board is only known once it has been read.
+        this._synced = ['unavailable', 'large'].includes(result.status) ? null : { key, stored: result.raw, text: null };
+        if (result.status === 'ok') this._loaded(key, result.raw, result.raw);
         if (result.status === 'ok') {
             const previousSkipAutosave = this._skipAutosave;
             this._skipAutosave = true;   // restoring must not immediately re-save
             try { this._refreshUI(); } finally { this._skipAutosave = previousSkipAutosave; }
+            if (result.leftOut) this._objectsLeftOut(key, result.raw);
         } else if (result.status === 'large') {
             // Asynchronous: the loading screen (index.html) and CloudBoards wait for this promise.
-            this.restoring = this._loadLargeBoard(key);
+            this.restoring = this._loadLargeBoard(key, result.raw);
         } else if (result.status === 'corrupt') {
             console.error('[Autosave load ERROR]', result.error?.stack || result.error);
             this._handleCorruptAutosave(key, result);
         }
     }
 
-    /** Validate and apply autosave data; throws (leaving the board untouched) when invalid. */
+    /** Validate and apply autosave data; throws (leaving the board untouched) when invalid. Returns how many objects were left out. */
     _restoreFromData(data) {
         const previousSkipAutosave = this._skipAutosave;
         this._skipAutosave = true;
         try {
-            Serializer.loadJSONData(this, data);
+            return Serializer.loadJSONData(this, data, { saved: true });
         } finally {
             this._skipAutosave = previousSkipAutosave;
         }
     }
 
-    _handleCorruptAutosave(key, { backupKey, error }) {
+    /** Translates each sentence separately: the dictionary matches whole lines only. */
+    _toastSentences(sentences, details = '') {
+        const text = sentences.map(sentence => i18n.t(sentence)).join(i18n.locale === 'zh-TW' ? '' : ' ');
+        this._toast(text + (details ? ` (${i18n.t(details)})` : ''), 'error', 15000);
+    }
+
+    /** Some objects of the stored board could not be read. The next save will lack them, so keep the original first. */
+    _objectsLeftOut(key, raw, { large = false } = {}) {
+        // localStorage has no room for a copy of a board that did not fit there itself.
+        if (!large && this.autosaveStore.backupCorrupt(key, raw)) {
+            this._toastSentences(['有些物件無法讀取，已略過。', '原始存檔已備份。']);
+            return;
+        }
+        this.autosaveStore.lock(key);
+        this._damagedSave = { key, raw };
         this._setAutosaveStatus('locked');
-        // Translate each sentence separately: the dictionary matches whole lines only.
-        const sep = i18n.locale === 'zh-TW' ? '' : ' ';
-        this._toast(i18n.t(backupKey
-            ? '自動存檔已損毀，原始資料已備份。'
-            : '自動存檔已損毀，且無法建立備份（原資料仍保留在瀏覽器中）。') +
-            sep + i18n.t('為避免覆蓋，自動儲存已暫停。') +
-            (error?.message ? ` (${error.message})` : ''), 'error', 15000);
+        this._toastSentences(['有些物件無法讀取，已略過。', '為避免覆蓋，自動儲存已暫停。', '請點右下角的「未儲存」下載原始資料。']);
+    }
+
+    _handleCorruptAutosave(key, { backupKey, error, raw = null }) {
+        this._damagedSave = backupKey ? null : { key, raw };
+        this._setAutosaveStatus('locked');
+        this._toastSentences(backupKey
+            ? ['自動存檔已損毀，原始資料已備份。', '為避免覆蓋，自動儲存已暫停。']
+            : ['自動存檔已損毀，且無法建立備份（原資料仍保留在瀏覽器中）。', '為避免覆蓋，自動儲存已暫停。',
+                ...(raw ? ['請點右下角的「未儲存」下載原始資料。'] : [])], error?.message);
+        // Without a backup, starting over would destroy the only copy: that takes a click on the status first.
+        if (!backupKey) return;
         // Deferred so the page can paint before the blocking prompt appears.
         setTimeout(() => {
             if (!this.autosaveStore.isLocked(key)) return;

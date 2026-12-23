@@ -2,6 +2,8 @@
  * DataTextArea — a textarea with line numbers and one marked error line, for the data editors.
  * `showBlanks` paints full-width spaces (explicit empty cells) and lets typing replace them.
  */
+import { isImeKey } from '../core/InputMethod.js';
+
 export function createDataTextArea({ value = '', label = '', placeholder = '', showBlanks = false, onInput } = {}) {
     const root = document.createElement('div');
     root.className = 'data-text';
@@ -56,7 +58,7 @@ export function createDataTextArea({ value = '', label = '', placeholder = '', s
     };
     input.addEventListener('keydown', event => {
         // Typing on an empty cell fills it instead of pushing it along.
-        if (!showBlanks || event.isComposing || event.key.length !== 1 || event.ctrlKey || event.altKey || event.metaKey) return;
+        if (!showBlanks || isImeKey(event) || event.key.length !== 1 || event.ctrlKey || event.altKey || event.metaKey) return;
         const at = input.selectionStart;
         if (at !== input.selectionEnd || input.value[at] !== '　') return;
         event.preventDefault();

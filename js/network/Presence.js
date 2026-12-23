@@ -2,6 +2,7 @@
  * Who else is on the board: small avatars next to the board name and live cursors above the canvas.
  * Cursors are DOM nodes, so a moving cursor never makes the board redraw.
  */
+import { MAX_WORLD_COORDINATE } from '../core/WhiteboardElementValidation.js';
 import { i18n } from '../ui/I18n.js';
 
 const SEND_INTERVAL_MS = 120;
@@ -123,16 +124,20 @@ export class Presence {
         this.sendTimer = setTimeout(() => {
             this.sendTimer = null;
             if (!this.peers.size) return;
-            if (!this.lastPoint) {
-                if (!this.sentGone) this.send({ gone: true });
-                this.sentGone = true;
-                return;
-            }
-            const rect = this.app.canvas.getBoundingClientRect();
-            const { x, y } = this.app.camera.screenToWorld(this.lastPoint.x - rect.left, this.lastPoint.y - rect.top);
-            this.sentGone = false;
-            this.send({ x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 });
+            const position = this._boardPosition();
+            if (position) this.send(position);
+            else if (!this.sentGone) this.send({ gone: true });
+            this.sentGone = !position;
         }, SEND_INTERVAL_MS);
+    }
+
+    /** Where the cursor is on the board; null when it is elsewhere or beyond the last position an object can have. */
+    _boardPosition() {
+        if (!this.lastPoint) return null;
+        const rect = this.app.canvas.getBoundingClientRect();
+        const { x, y } = this.app.camera.screenToWorld(this.lastPoint.x - rect.left, this.lastPoint.y - rect.top);
+        if (Math.max(Math.abs(x), Math.abs(y)) > MAX_WORLD_COORDINATE) return null;
+        return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
     }
 
     // ── Cursors of the others ────────────────────────────────────────────

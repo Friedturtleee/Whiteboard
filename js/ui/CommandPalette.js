@@ -2,8 +2,10 @@
  * CommandPalette — Ctrl+K: type to run a command, open another board or jump to an object on this one
  * (its name, text, Markdown, graph input and cells are searched).
  */
-import { bindModal } from './Modal.js';
+import { isImeKey } from '../core/InputMethod.js';
+import { bindModal, isModalOpen } from './Modal.js';
 import { i18n } from './I18n.js';
+import { shortcutKey } from './ShortcutKey.js';
 
 const MAX_RESULTS = 40;
 const fold = value => String(value ?? '').normalize('NFKC').toLowerCase();
@@ -49,8 +51,9 @@ export class CommandPalette {
         this.app = app;
         this.release = null;
         document.addEventListener('keydown', event => {
-            if (event.key.toLowerCase() !== 'k' || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
-            if (!this.release && [...document.querySelectorAll('[aria-modal="true"]')].some(dialog => dialog.getClientRects().length)) return;
+            if (shortcutKey(event) !== 'k' || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+            if (!this.release && isModalOpen()) return;
+            if (!this.release && event.target.closest?.('.markdown-panel textarea')) return;      // inserts a link there
             event.preventDefault();
             event.stopPropagation();
             if (this.release) this.close(); else this.open();
@@ -76,6 +79,8 @@ export class CommandPalette {
             command('timeline', '線段', tool('line'), 'L'), command('arrow_right_alt', '箭頭', tool('arrow'), 'A'),
             command('content_paste_go', '貼上或匯入資料…', () => app.importer?.openDialog())
         ];
+        // Hidden where cloud boards cannot work (see CloudBoards.js).
+        const cloudButton = document.getElementById('btn-cloud-boards');
         const boards = app.cloudBoards?.isCloudBoard ? [] : app.localBoards.list()
             .filter(board => board.id !== app.localBoards.currentId)
             .map(board => ({ icon: 'draft', label: app._boardTitle(board), detail: i18n.t('我的白板'), isContent: true, run: () => app._switchLocalBoard(board.id) }));
@@ -89,7 +94,8 @@ export class CommandPalette {
             ...(app.cloudBoards?.isCloudBoard ? [] : [command('add', '新增白板', () => app._addLocalBoard())]), ...boards,
             command('cloud_upload', '備份與還原…', () => app._openBackupDialog()),
             command('download', '匯出 JSON', press('btn-export-json'), 'Ctrl+S'), command('image', '匯出 PNG', press('btn-export-png')),
-            command('cloud', '雲端白板', press('btn-cloud-boards')), command('settings', '設定', press('btn-settings')),
+            ...(cloudButton?.hidden ? [] : [command('cloud', '雲端白板', press('btn-cloud-boards'))]),
+            command('settings', '設定', press('btn-settings')),
             command('help', '快捷鍵', press('btn-shortcuts'), '?'), ...objects];
     }
 
@@ -158,7 +164,7 @@ export class CommandPalette {
         };
         input.addEventListener('input', render);
         input.addEventListener('keydown', event => {
-            if (event.isComposing) return;
+            if (isImeKey(event)) return;
             if (event.key === 'ArrowDown') mark(active + 1);
             else if (event.key === 'ArrowUp') mark(active - 1);
             else if (event.key === 'Enter') run(results[active]);

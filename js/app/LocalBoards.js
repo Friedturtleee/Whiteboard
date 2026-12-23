@@ -3,8 +3,8 @@
  * first and never proceeds when that fails.
  * Installed onto App.prototype (see installAppModules in ./index.js).
  */
-import { isLargeBoardNote } from '../core/AutosaveStore.js';
-import { withStore } from '../core/BrowserDatabase.js';
+import { isImeKey } from '../core/InputMethod.js';
+import { deleteBoard } from '../core/StoredBoard.js';
 import { Flyout } from '../ui/Flyout.js';
 import { i18n } from '../ui/I18n.js';
 import { DEFAULT_ZOOM } from './constants.js';
@@ -26,16 +26,23 @@ export class LocalBoardsModule {
             if (!flyout.isOpen) this._renderBoardsMenu(menu);
             flyout.toggle();
         });
-        // Two tabs on the same board: take over what the other one saved instead of overwriting it.
-        window.addEventListener('storage', event => {
-            if (event.key === this.autosaveKey && event.newValue && !this.cloudBoards?.isCloudBoard) this._boardSavedElsewhere = event.newValue;
-            // The other tab deleted this board: whatever is drawn here now would be saved where nobody finds it.
-            if (this.localBoards.current.id !== this.localBoards.currentId && !this.cloudBoards?.isCloudBoard) this._switchLocalBoard(this.localBoards.current.id, { force: true });
+        window.addEventListener('storage', () => {
+            this._leaveDeletedBoard();
             this._updateBoardName();
+            this._followOtherTab();                 // js/app/OtherTabs.js
+        });
+        document.addEventListener('visibilitychange', () => {
+            // Phones may end a page in the background without any further event.
+            if (document.hidden && this._autosaveTimer && this._activePointerId === null) this._flushAutosave();
             this._followOtherTab();
         });
-        document.addEventListener('visibilitychange', () => this._followOtherTab());
         this._updateBoardName();
+    }
+
+    /** Another tab deleted this board: whatever is drawn here now would be saved where nobody finds it. */
+    async _leaveDeletedBoard() {
+        const { current, currentId } = this.localBoards;
+        if (current.id !== currentId && !this.cloudBoards?.isCloudBoard) await this._switchLocalBoard(current.id, { force: true });
     }
 
     _boardTitle(board = this.localBoards.current) {
@@ -118,7 +125,7 @@ export class LocalBoardsModule {
         };
         input.addEventListener('keydown', event => {
             event.stopPropagation();
-            if (event.isComposing) return;
+            if (isImeKey(event)) return;
             if (event.key !== 'Enter' && event.key !== 'Escape') return;
             event.preventDefault();                // or Enter would also press the button that gets the focus back
             finish(event.key === 'Enter');
@@ -126,22 +133,36 @@ export class LocalBoardsModule {
         input.addEventListener('blur', () => finish(true));
     }
 
-    /** Save the board on screen completely. Returns false (with a message) when that is not possible. */
-    async _settleLocalBoard() {
-        this._finishInlineEditing?.();
-        this._finishTextEditing();
-        this._dismissPendingDialogs?.({ commitMarkdown: true, preservePreview: true });
+    /**
+     * Save the board on screen completely. Returns false (with a message) when that is not possible.
+     * `copying`: what is on screen becomes a new board right after this.
+     */
+    async _settleLocalBoard({ copying = false } = {}) {
+        this._keepOpenEdits();
         this.algorithmPlayer?.close();
         if (this.restoring) await this.restoring;
         if (this.cloudBoards?.isCloudBoard) {
             try { if (!await this.cloudBoards.returnToLocal()) return false; }
             catch (error) { this._toast(error.message, 'error', 6000); return false; }
         }
-        // A locked (damaged) autosave is already backed up and must not be written over.
-        if (this.autosaveStore.isLocked(this.autosaveKey)) return true;
-        const saved = this._flushAutosave() && await (this._largeBoardSave ?? true);
+        // A locked (damaged) autosave must not be written over.
+        const saved = this.autosaveStore.isLocked(this.autosaveKey) ? copying || await this._keepWorkElsewhere()
+            : this._flushAutosave() && await (this._largeBoardSave ?? true);
         if (!saved) this._toast('目前的白板還沒存好，先不切換。請匯出 JSON 後再試。', 'error', 6000);
         return saved;
+    }
+
+    /** What was made here since the damaged autosave was loaded becomes a board of its own. */
+    async _keepWorkElsewhere() {
+        if (!this._changedSinceLoad()) return true;
+        try {
+            const board = await this._storeNewBoard(this._freeBoardTitle(this._boardTitle()), this._buildSnapshot());
+            this._toastSentences(['這張白板的自動存檔損毀，畫面上的內容已另存成新白板。'], board.title);
+            return true;
+        } catch (error) {
+            console.warn('[Whiteboard]', error);
+            return false;
+        }
     }
 
     async _switchLocalBoard(id, { force = false } = {}) {
@@ -156,7 +177,6 @@ export class LocalBoardsModule {
     async _showLocalBoard(id) {
         clearTimeout(this._autosaveTimer);
         this._autosaveTimer = null;
-        this._boardSavedElsewhere = null;
         this.localBoards.setCurrent(id);
         this.autosaveKey = this.localBoards.keyOf(id);
         this._skipAutosave = true;
@@ -200,7 +220,7 @@ export class LocalBoardsModule {
         if (this._switchingBoard) return;
         this._switchingBoard = true;
         try {
-            if (!await this._settleLocalBoard()) return;
+            if (!await this._settleLocalBoard({ copying: copy })) return;
             const snapshot = copy ? this._buildSnapshot() : null;
             const title = copy ? this._freeBoardTitle(this._boardTitle()) : this._nextBoardTitle();
             // Keep the names of older, unnamed boards as they are shown now.
@@ -224,33 +244,6 @@ export class LocalBoardsModule {
         if (!next) return;
         await (this._largeBoardSave ?? null);
         await this._switchLocalBoard(next.id, { force: true });
-        try { localStorage.removeItem(key); } catch { /* nothing stored */ }
-        withStore('snapshots', 'readwrite', store => store.delete(key)).catch(() => {});
-    }
-
-    _isBusyWithBoard() {
-        return Boolean(this._switchingBoard || this.cloudBoards?.isCloudBoard || this._activePointerId !== null || this._textEditing ||
-            this._inlineEdit || this._pendingElementDialogElement || this._autosaveTimer);
-    }
-
-    /** Show what another tab saved for this board, once nothing here is in progress. */
-    async _followOtherTab() {
-        const text = this._boardSavedElsewhere, key = this.autosaveKey;
-        if (!text || this._isBusyWithBoard()) return;
-        this._boardSavedElsewhere = null;
-        let data;
-        try {
-            data = JSON.parse(text);
-            if (isLargeBoardNote(data)) data = JSON.parse((await withStore('snapshots', 'readonly', store => store.get(key))).text);
-        } catch { return; }
-        // Reading a large board takes a moment; meanwhile the user may have started something here.
-        if (this.autosaveKey !== key) return;
-        if (this._isBusyWithBoard()) { this._boardSavedElsewhere ??= text; return; }
-        const view = { x: this.camera.x, y: this.camera.y, zoom: this.camera.zoom };
-        if (!Array.isArray(data?.elements) || JSON.stringify(data.elements) === JSON.stringify(this._buildSnapshot().elements)) return;
-        try { this._restoreFromData(data); } catch { return; }
-        Object.assign(this.camera, view);
-        this._skipAutosave = true;
-        try { this._refreshUI(); } finally { this._skipAutosave = false; }
+        await deleteBoard(key);
     }
 }

@@ -51,6 +51,7 @@ export class Element {
         this.hidden = false;
         this.locked = false;
         this.label = type;
+        this.labelIsCustom = false;  // typed by the user, see LayerNames.js
     }
 
     /** Override in subclasses */
@@ -224,7 +225,8 @@ export class Element {
             rotation: this.rotation, color: this.color, fillColor: this.fillColor,
             opacity: this.opacity, saturation: this.saturation,
             strokeWidth: this.strokeWidth, zIndex: this.zIndex,
-            hidden: this.hidden, locked: this.locked, label: this.label
+            hidden: this.hidden, locked: this.locked, label: this.label,
+            ...(this.labelIsCustom && { labelIsCustom: true })
         };
     }
 
@@ -241,6 +243,7 @@ export class Element {
                 (key.startsWith('_') && !PERSISTED_INTERNAL_FIELDS.has(key))) continue;
             this[key] = value;
         }
+        this.labelIsCustom = data.labelIsCustom === true;
         return this;
     }
 

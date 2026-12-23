@@ -3,11 +3,12 @@
  * it as a graph, "樹" as a rooted tree. A row of numbers imported as a tree becomes a BST (TreeElement).
  *
  * JSON: [[u, v, w?], …] or { n?, edges: [[u, v, w?] | {u, v, w}], directed?, zeroBased? }; for a tree also
- * { parents: [...] } or [values…].
+ * { parents: [...] } or [values…], where null is a missing child (level order).
  */
 import { GraphElement } from '../../graph/GraphElement.js';
-import { MAX_GRAPH_EDGES, parseStructure } from '../../graph/StructureInput.js';
+import { MAX_GRAPH_EDGES, parseStructure, valueList } from '../../graph/StructureInput.js';
 import { TreeElement } from '../../tree/TreeElement.js';
+import { TreeParser } from '../../tree/TreeParser.js';
 import { importError, IMPORT_LIMITS } from '../ImportInput.js';
 import { inputText, isNumberToken, boolOption } from '../textUtils.js';
 
@@ -16,7 +17,7 @@ const FORMATS = {
     'edge-list': 'edge-list', 'adj-list': 'adjacency', adjacency: 'adjacency', rooted: 'edge-list',
     parent: 'parents', parents: 'parents', edge: 'edges', edges: 'edges'
 };
-const VALUE_TREES = ['bst', 'avl', 'rb'];
+const VALUE_TREES = ['bst', 'avl', 'rb', 'binary'];
 
 function read(text, options = {}) {
     if (typeof text !== 'string' || !text.trim() || text.length > IMPORT_LIMITS.maxTextLength) return null;
@@ -41,7 +42,11 @@ function sharesVertices(edges) {
 
 /** How sure we are that `text`, read as `found`, was meant as a graph / as a tree. */
 export function structureConfidence(found, text) {
-    if (!found || found.error || found.format === 'values') return { graph: 0, tree: found?.format === 'values' ? 0.15 : 0 };
+    if (!found || found.error) return { graph: 0, tree: 0 };
+    if (found.format === 'values') {
+        // Nothing but a tree in level order is written with "null" in it.
+        return { graph: 0, tree: found.levelOrder && !TreeParser.buildLevelOrder(found.values).error ? 0.75 : 0.15 };
+    }
     const { format, edges, isTree } = found;
     if (found.warning?.missing) return { graph: edges.length ? 0.3 : 0.1, tree: 0 };
     if (format === 'parents') return { graph: 0.2, tree: /\n/.test(text.trim()) && !/[ \t,]/.test(text.trim()) ? 0.5 : 0.8 };
@@ -89,9 +94,11 @@ export function graphTextFromJson(json) {
 /** JSON tree → { text, options } or null. */
 export function treeTextFromJson(json) {
     const isValue = value => (typeof value === 'number' && Number.isFinite(value)) || (typeof value === 'string' && value.length <= 64);
-    if (Array.isArray(json) && json.length && json.every(isValue)) return { text: json.join(' '), options: { mode: 'values' } };
+    if (Array.isArray(json) && json.length && json.every(value => value === null || isValue(value))) {
+        return { text: json.map(String).join(' '), options: { mode: 'values' } };
+    }
     if (Array.isArray(json?.parents) && json.parents.every(value => Number.isSafeInteger(Number(value)))) {
-        return { text: json.parents.join('\n'), options: { mode: 'parents' } };
+        return { text: json.parents.join(' '), options: { mode: 'parents' } };       // one row: the first is no header
     }
     return Array.isArray(json?.edges) ? graphTextFromJson(json) : null;
 }
@@ -105,16 +112,13 @@ function resolve(input, ctx, fromJson) {
         text = converted.text;
         options = { ...converted.options, ...options };
     }
-    const found = options.mode === 'values' ? { format: 'values' } : read(text, options);
+    const found = options.mode === 'values' ? valueList(TreeParser.splitValues(text)) : read(text, options);
     return found && { text, options, found };
 }
 
 function buildGraph({ text, options, found }, layout) {
     const el = new GraphElement(0, 0);
-    el.setStructure(found, {
-        text, layout, format: FORMATS[options.mode] || 'auto', eulerTour: options.treeType === 'euler',
-        root: found.root === found.nodes[0] ? null : found.root
-    });
+    el.setStructure(found, { text, layout, format: FORMATS[options.mode] || 'auto', eulerTour: options.treeType === 'euler' });
     return el;
 }
 
@@ -154,9 +158,9 @@ export const treeImporter = {
         const { text, options, found } = resolved;
         if (found.format === 'values') {
             const el = new TreeElement(0, 0);
-            const levelOrder = options.treeType === 'binary';
-            el.treeType = levelOrder || VALUE_TREES.includes(options.treeType) ? options.treeType : 'bst';
-            const error = el.buildFromText(text, levelOrder ? 'level' : 'values');
+            el.treeType = VALUE_TREES.includes(options.treeType) ? options.treeType : found.levelOrder ? 'binary' : 'bst';
+            const mode = el.treeType === 'binary' ? 'level' : 'values';
+            const error = el.buildFromText(TreeParser.listText(text, mode), mode);
             if (error) throw importError(error);
             return { elements: [el] };
         }

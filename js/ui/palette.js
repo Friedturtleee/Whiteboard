@@ -38,7 +38,10 @@ export function normalizeHex(value) {
 
 export const isPresetColor = hex => PALETTE.some(color => color.hex === hex);
 
-export function readRecentColors(storage = globalThis.localStorage) {
+/** Even reading the property throws while the browser blocks site data. */
+const browserStorage = () => { try { return globalThis.localStorage; } catch { return null; } };
+
+export function readRecentColors(storage = browserStorage()) {
     try {
         const saved = JSON.parse(storage.getItem(RECENT_KEY) || '[]');
         if (!Array.isArray(saved)) return [];
@@ -48,7 +51,7 @@ export function readRecentColors(storage = globalThis.localStorage) {
 }
 
 /** Remember a custom colour (newest first). Presets are never listed twice. */
-export function rememberColor(value, storage = globalThis.localStorage) {
+export function rememberColor(value, storage = browserStorage()) {
     const hex = normalizeHex(value);
     const recent = readRecentColors(storage);
     if (!hex || isPresetColor(hex) || recent[0] === hex) return recent;

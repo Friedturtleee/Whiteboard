@@ -4,6 +4,7 @@
 import { Element } from '../core/Element.js';
 import { formatDataToken, splitDataTokens } from '../core/DataTokens.js';
 import { drawCanvasCellText } from '../core/CanvasTextFit.js';
+import { MAX_CELL_SIZE, MAX_ITEM_FONT_SIZE } from '../core/WhiteboardElementValidation.js';
 
 const EMPTY_CELL = '\u3000';
 const isEmptyCell = value => value == null || value === '' || value === EMPTY_CELL;
@@ -74,7 +75,7 @@ export class QueueElement extends Element {
         const count = Math.max(1, Math.min(this.items.length, this.maxDisplay));
         this.height = this.cellWidth + 16;
         this.width = count * this.cellWidth + 16;
-        this.fontSize = Math.max(10, Math.floor(this.cellWidth * 0.35));
+        this.fontSize = Math.max(10, Math.min(MAX_ITEM_FONT_SIZE, Math.floor(this.cellWidth * 0.35)));
     }
 
     /**
@@ -103,7 +104,7 @@ export class QueueElement extends Element {
         const count = Math.max(1, Math.min(this.items.length, this.maxDisplay));
         const newCellW = Math.floor((newW - 16) / count);
         const newCellH = Math.floor(newH - 16);
-        this.cellWidth = Math.max(20, Math.min(newCellW, newCellH));
+        this.cellWidth = Math.max(20, Math.min(MAX_CELL_SIZE, newCellW, newCellH));
         this._updateSize();
     }
 

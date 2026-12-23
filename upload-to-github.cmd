@@ -30,6 +30,23 @@ if exist ".git\index.lock" (
   goto fail
 )
 
+rem After a merge with conflicts the files hold both versions, and adding them would call that solved.
+set "UNMERGED="
+for /f "delims=" %%f in ('git diff --name-only --diff-filter=U') do set "UNMERGED=1"
+if defined UNMERGED (
+  echo [ERROR] A merge is not finished. These files changed on both sides:
+  git diff --name-only --diff-filter=U
+  echo         Open each file in VS Code, keep what is right, save it and press + ^(stage^).
+  echo         Then run this again. To go back to before the merge:  git merge --abort
+  goto fail
+)
+git grep -l -E "^(<<<<<<<|>>>>>>>) " -- . ":(exclude)node_modules" ":(exclude)server/node_modules"
+if not errorlevel 1 (
+  echo [ERROR] The files above still contain both versions of a merge conflict.
+  echo         Open them, remove the lines with ^<^<^<^<^<^<^<, ======= and ^>^>^>^>^>^>^>, and run this again.
+  goto fail
+)
+
 rem git commit fails without an author; ask once and save it for this repository.
 set "GIT_NAME="
 set "GIT_EMAIL="

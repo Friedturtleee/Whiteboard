@@ -1,15 +1,22 @@
 /**
  * Camera — manages pan (x, y) and zoom state with coordinate transforms.
  */
+// Zoom range accepted in stored and shared boards (js/core/Serializer.js, the cloud server).
 export const MIN_CAMERA_ZOOM = 0.00001;
 export const MAX_CAMERA_ZOOM = 10;
+// What the screen shows must fit on a board (js/core/WhiteboardElementValidation.js): at the smallest zoom even
+// an 8K screen is narrower than the largest object, and the view stops before the last position an object can have.
+export const MIN_VIEW_ZOOM = 0.001;
+const MAX_CAMERA_POSITION = 90_000_000;
+
+const limited = value => Math.min(MAX_CAMERA_POSITION, Math.max(-MAX_CAMERA_POSITION, value));
 
 export class Camera {
     constructor() {
         this.x = 0;   // world-space offset
         this.y = 0;
         this.zoom = 1.5;   // 150實際用戶看到 100%
-        this.minZoom = MIN_CAMERA_ZOOM;
+        this.minZoom = MIN_VIEW_ZOOM;
         this.maxZoom = MAX_CAMERA_ZOOM;
     }
 
@@ -60,8 +67,8 @@ export class Camera {
         // Adjust pan so the world point under the cursor stays fixed
         const worldBefore = { x: sx / oldZoom + this.x, y: sy / oldZoom + this.y };
         const worldAfter  = { x: sx / this.zoom + this.x, y: sy / this.zoom + this.y };
-        this.x += worldBefore.x - worldAfter.x;
-        this.y += worldBefore.y - worldAfter.y;
+        this.x = limited(this.x + worldBefore.x - worldAfter.x);
+        this.y = limited(this.y + worldBefore.y - worldAfter.y);
     }
 
     /** Uniformly frame world bounds inside a screen-space working area. */
@@ -79,8 +86,8 @@ export class Camera {
 
     /** Pan the camera by screen-space delta */
     pan(dsx, dsy) {
-        this.x -= dsx / this.zoom;
-        this.y -= dsy / this.zoom;
+        this.x = limited(this.x - dsx / this.zoom);
+        this.y = limited(this.y - dsy / this.zoom);
     }
 
     /** Reset zoom and position */

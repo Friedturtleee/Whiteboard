@@ -34,10 +34,10 @@ Clerk：確認登入身分；Worker：針對每個 boardId 決定是否可讀、
 ### 協作資料模型
 
 - 文件根層：`schemaVersion`、`elements`，必要時再加順序／白板設定。`boardId`、ACL、連結權杖不放進 Y.Doc。
-- `elements` 以穩定 element ID 為鍵；每個元素用可獨立更新的欄位，而非一整段 JSON 字串。基本欄位（位置、尺寸、旋轉、樣式等）逐欄同步。固定索引陣列（矩陣格、堆疊／佇列項目、圖的節點與邊等）以原子欄位儲存，避免 Yjs 序列合併造成維度或索引錯位；同一陣列同時修改採確定性衝突勝出。`meta.camera` 只保存新雲端板建立時的初始視角；後續每位使用者各自平移／縮放，不互相搶鏡頭。
-- 文字、Markdown、Mermaid 原始文字使用 `Y.Text`；矩陣儲存尺寸與逐格值；圖以 node/edge ID、樹以 node ID／父子關係或 edge ID 拆分。結構性修改包在單一 Yjs transaction。筆畫以完整 stroke 為單位；不要逐點廣播巨量畫筆事件。
+- `elements` 以穩定 element ID 為鍵；每個元素分成可獨立更新的欄位（位置、旋轉、樣式、標記、文字等），以及必須互相吻合、整份放在 `content` 的內容（尺寸、矩陣格、堆疊／佇列項目、圖的節點與邊等），見 `js/core/SharedElement.js`；兩人同時改 `content` 時，整份取其中一人的版本，避免合併出不合法的物件而被伺服器拒絕。`meta.camera` 只保存新雲端板建立時的初始視角；後續每位使用者各自平移／縮放，不互相搶鏡頭。
+- 10 萬字以內的文字與 Markdown 使用 `Y.Text` 逐字合併，更長的整份取代。結構性修改包在單一 Yjs transaction；超過 2 MB 的指令分批寫入。筆畫以完整 stroke 為單位；不要逐點廣播巨量畫筆事件。
 - 定義元素 schema 版本及從既有 `serialize()` 輸出匯入的轉換器；渲染模型從協作模型建立。遠端內容經同一套型別／尺寸／數量限制驗證；不允許任意物件、原型欄位或未授權的 HTML/SVG 進入顯示路徑。
-- 同欄位同時修改採 Yjs 收斂結果；不同欄位、不同節點／格子應能各自保留。若第一版仍有「整塊文字框正在編輯」衝突，先做清楚的 UI 提示與測試，不要宣稱沒有衝突。
+- 同欄位同時修改採 Yjs 收斂結果；不同欄位各自保留；同一個物件的不同節點／格子在幾百毫秒內同時修改時，後到的一份勝出。若第一版仍有「整塊文字框正在編輯」衝突，先做清楚的 UI 提示與測試，不要宣稱沒有衝突。
 - 協作 undo 使用 `Y.UndoManager` 並以 transaction origin 只追蹤**本使用者**操作；本機模式保留現有 `History`。切換白板或模式要清除對上一塊白板的 undo 狀態。
 
 Yjs 的巢狀共享型別與 `UndoManager` 規則請以[共享型別文件](https://docs.yjs.dev/getting-started/working-with-shared-types)和[UndoManager 文件](https://docs.yjs.dev/api/undo-manager)核對，實作時針對文字、矩陣、圖、樹各做雙客戶端競爭測試。

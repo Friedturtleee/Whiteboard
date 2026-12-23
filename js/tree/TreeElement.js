@@ -97,7 +97,7 @@ export class TreeElement extends Element {
         } else {
             const values = TreeParser.splitValues(input);
             if (values.length > MAX_TREE_NODES) {
-                return '節點數不可超過 ' + MAX_TREE_NODES + '。';
+                return '節點數上限為 ' + MAX_TREE_NODES + '。';
             }
             if (this.treeType === 'avl') {
                 result = TreeParser.buildAVL(values);

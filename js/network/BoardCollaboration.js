@@ -1,6 +1,8 @@
 // Self-hosted bundle of the same Yjs/lib0 versions the Worker uses (Docs/main.md explains how to rebuild it).
 import * as Y from '../vendor/yjs.js';
-import { Serializer } from '../core/Serializer.js';
+import { buildElement } from '../core/Serializer.js';
+import { elementsInPaintOrder, sortByPosition, stackingPositions } from '../core/ElementOrder.js';
+import { decodeValue, encodeValue, joinElement, mergesLetters, splitElement } from '../core/SharedElement.js';
 import { validateWhiteboardElement } from '../core/WhiteboardElementValidation.js';
 import { validateTreeElementSource } from '../core/TreeSourceValidation.js';
 import { Presence } from './Presence.js';
@@ -9,21 +11,21 @@ import { MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM } from '../canvas/Camera.js';
 const MAX_ELEMENTS = 10000;
 const MAX_BOARD_BYTES = 25 * 1024 * 1024;
 const MAX_ELEMENT_BYTES = 4 * 1024 * 1024;
+// The server refuses messages above 5 MB.
 const MAX_UPDATE_BATCH_BYTES = 2 * 1024 * 1024;
-const MAX_UPDATE_BATCH_ELEMENTS = 50;
-const ARRAY_VALUE_PREFIX = '\u0000cpwb-array-v1:';
+const MAX_UPDATE_BATCH_ELEMENTS = 1000;
 const SYNC_STEP1 = 0;
 const SYNC_STEP2 = 1;
 const SYNC_UPDATE = 2;
 const MAX_UNDO_STACK_ITEMS = 200;
 const UNDO_CAPTURE_TIMEOUT_MS = 500;
+// The server closes with these codes when it cannot use a message; sending it again would not help.
+const PROTOCOL_CLOSE_CODES = [1003, 1009];
 const MAX_PROTOCOL_FAILURES = 3;
 // The server answers 'ping' without waking the room. A socket that stays silent is dead even if the
 // browser still reports it as open (sleep, Wi-Fi change), so it is dropped and reopened.
 const PING_INTERVAL_MS = 25_000;
 const PONG_TIMEOUT_MS = 10_000;
-// Large opaque strings (image data URLs) are replaced as a whole, never merged character by character.
-const ATOMIC_TEXT_KEYS = new Set(['src']);
 const SAVE_PENDING_DELAY_MS = 250;
 const REJECTED_CLOSE_REASON = /update was rejected/i;
 
@@ -33,50 +35,11 @@ function isValidCamera(value) {
         value.zoom >= MIN_CAMERA_ZOOM && value.zoom <= MAX_CAMERA_ZOOM;
 }
 
-function toShared(value, key = '') {
-    if (typeof value === 'string') {
-        if (ATOMIC_TEXT_KEYS.has(key)) return value;
-        const text = new Y.Text();
-        if (value) text.insert(0, value);
-        return text;
-    }
-    // Fixed-index arrays (matrix cells, graph edges, stack items) are atomic
-    // fields: Y.Array sequence merges can insert items and corrupt dimensions
-    // when two people edit separate indexes at the same time.
-    if (Array.isArray(value)) return ARRAY_VALUE_PREFIX + JSON.stringify(value);
-    if (value && typeof value === 'object') {
-        const map = new Y.Map();
-        for (const [key, child] of Object.entries(value)) map.set(key, toShared(child, key));
-        return map;
-    }
-    return value;
-}
+const byteLength = text => new TextEncoder().encode(text).byteLength;
 
-function toPlain(value) {
-    if (value instanceof Y.Text) return value.toString();
-    if (value instanceof Y.Array) return value.toArray().map(toPlain);
-    if (value instanceof Y.Map) return Object.fromEntries([...value.entries()].map(([key, child]) => [key, toPlain(child)]));
-    if (Array.isArray(value)) return value.map(toPlain);
-    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, toPlain(child)]));
-    if (typeof value === 'string' && value.startsWith(ARRAY_VALUE_PREFIX)) {
-        let parsed;
-        try { parsed = JSON.parse(value.slice(ARRAY_VALUE_PREFIX.length)); }
-        catch { throw new Error('同步資料格式無效。'); }
-        if (!Array.isArray(parsed)) throw new Error('同步資料格式無效。');
-        return parsed;
-    }
-    return value;
-}
-
-function valueType(value) {
-    if (typeof value === 'string') return 'text';
-    if (Array.isArray(value)) return 'array';
-    if (value && typeof value === 'object') return 'map';
-    return 'scalar';
-}
-
-function sameJson(a, b) {
-    try { return JSON.stringify(a) === JSON.stringify(b); } catch { return false; }
+/** Whether cutting `text` at `index` would separate the two halves of an emoji or a rare character. */
+function splitsCharacter(text, index) {
+    return /[\uD800-\uDBFF]/.test(text.charAt(index - 1)) && /[\uDC00-\uDFFF]/.test(text.charAt(index));
 }
 
 function updateText(shared, value) {
@@ -85,62 +48,60 @@ function updateText(shared, value) {
     let prefix = 0;
     const maxPrefix = Math.min(oldValue.length, value.length);
     while (prefix < maxPrefix && oldValue[prefix] === value[prefix]) prefix++;
+    if (splitsCharacter(oldValue, prefix) || splitsCharacter(value, prefix)) prefix--;
     let suffix = 0;
     while (suffix < oldValue.length - prefix && suffix < value.length - prefix &&
         oldValue[oldValue.length - 1 - suffix] === value[value.length - 1 - suffix]) suffix++;
+    if (splitsCharacter(oldValue, oldValue.length - suffix) || splitsCharacter(value, value.length - suffix)) suffix--;
     const removeCount = oldValue.length - prefix - suffix;
     const insertValue = value.slice(prefix, value.length - suffix);
     if (removeCount) shared.delete(prefix, removeCount);
     if (insertValue) shared.insert(prefix, insertValue);
 }
 
-function reconcile(shared, value) {
-    const kind = valueType(value);
-    if (kind === 'text' && shared instanceof Y.Text) {
-        updateText(shared, value);
-        return shared;
+/** Set the keys that differ; see js/core/SharedElement.js. */
+function writeElement(shared, data) {
+    const fields = splitElement(data);
+    for (const [key, value] of [...shared.entries()]) if (!(key in fields) && value !== null) shared.set(key, null);
+    for (const [key, value] of Object.entries(fields)) {
+        const current = shared.get(key);
+        if (!mergesLetters(key, value)) {
+            const encoded = encodeValue(value);
+            if (current !== encoded) shared.set(key, encoded);
+        } else if (current instanceof Y.Text) updateText(current, value);
+        else shared.set(key, new Y.Text(value));
     }
-    if (kind === 'map' && shared instanceof Y.Map) {
-        const desired = new Set(Object.keys(value));
-        for (const key of [...shared.keys()]) if (!desired.has(key)) shared.delete(key);
-        for (const [key, child] of Object.entries(value)) {
-            if (!shared.has(key)) shared.set(key, toShared(child, key));
-            else {
-                const current = shared.get(key);
-                if (valueType(child) === 'scalar' || valueType(child) !== sharedType(current)) {
-                    if (!sameJson(toPlain(current), child)) shared.set(key, toShared(child, key));
-                } else {
-                    const reconciled = reconcile(current, child);
-                    if (reconciled !== current) shared.set(key, reconciled);
-                }
-            }
-        }
-        return shared;
-    }
-    if (kind === 'array' && shared instanceof Y.Array) {
-        const current = shared.toArray();
-        let prefix = 0;
-        while (prefix < current.length && prefix < value.length && sameJson(toPlain(current[prefix]), value[prefix])) prefix++;
-        let suffix = 0;
-        while (suffix < current.length - prefix && suffix < value.length - prefix &&
-            sameJson(toPlain(current[current.length - 1 - suffix]), value[value.length - 1 - suffix])) suffix++;
-        const removeCount = current.length - prefix - suffix;
-        if (removeCount) shared.delete(prefix, removeCount);
-        const insertItems = value.slice(prefix, value.length - suffix);
-        if (insertItems.length) shared.insert(prefix, insertItems.map(toShared));
-        return shared;
-    }
-    if (sameJson(toPlain(shared), value)) return shared;
-    return toShared(value);
 }
 
-function sharedType(value) {
-    if (value instanceof Y.Text) return 'text';
-    if (value instanceof Y.Array) return 'array';
-    if (value instanceof Y.Map) return 'map';
-    if (typeof value === 'string' && value.startsWith(ARRAY_VALUE_PREFIX)) return 'array';
-    return 'scalar';
+/** Earlier versions stored objects as nested maps. */
+function toPlain(value) {
+    if (value instanceof Y.Text) return value.toString();
+    if (value instanceof Y.Map) return Object.fromEntries([...value.entries()].map(([key, child]) => [key, toPlain(child)]));
+    return value instanceof Y.Array ? value.toArray().map(toPlain) : decodeValue(value);
 }
+
+const readElement = shared => joinElement(toPlain(shared));
+
+/** Groups of `items` that each fit into one update. */
+function toBatches(items, maxItems = MAX_UPDATE_BATCH_ELEMENTS) {
+    const batches = [];
+    let bytes = 0;
+    for (const item of items) {
+        const batch = batches[batches.length - 1];
+        if (batch && batch.length < maxItems && bytes + item.bytes <= MAX_UPDATE_BATCH_BYTES) {
+            batch.push(item);
+            bytes += item.bytes;
+        } else {
+            batches.push([item]);
+            bytes = item.bytes;
+        }
+    }
+    return batches;
+}
+
+/** The same updates in as few messages as possible: hours of work offline are thousands of small ones. */
+const packUpdates = updates => toBatches(updates.map(update => ({ update, bytes: update.byteLength })), Infinity)
+    .map(batch => (batch.length > 1 ? Y.mergeUpdates(batch.map(item => item.update)) : batch[0].update));
 
 export class BoardCollaboration {
     constructor(app, { apiBaseUrl, board, ticket, seedData = null, preferredCamera = null,
@@ -161,29 +122,34 @@ export class BoardCollaboration {
         this.initialOrigin = { type: 'initial' };
         this.undoManager = new Y.UndoManager(this.elementsMap, {
             trackedOrigins: new Set([this.localOrigin]),
-            captureTimeout: UNDO_CAPTURE_TIMEOUT_MS
+            captureTimeout: UNDO_CAPTURE_TIMEOUT_MS,
+            // Undo removes the value that was set and puts back the one before, but not when someone else set the same
+            // key at that moment. The element would then be left without a position or content, so the value stays.
+            deleteFilter: ({ parent, parentSub, origin }) => parentSub === null || parent === this.elementsMap || origin === null
         });
         // Y.UndoManager has no size cap of its own; drop the oldest entries so a
         // long editing session cannot grow the undo history without bound.
-        this.undoManager.on('stack-item-added', () => {
+        this.undoManager.on('stack-item-added', ({ stackItem }) => {
+            if (this.undoStep) stackItem.meta.set('step', this.undoStep);
             const stack = this.undoManager.undoStack;
             if (stack.length > MAX_UNDO_STACK_ITEMS) stack.splice(0, stack.length - MAX_UNDO_STACK_ITEMS);
         });
+        this.undoStep = null;                  // what the entries of one command have in common (see _commit)
         this.socket = null;
         this.synced = false;
         this.cameraApplied = false;
         this.isApplyingRemote = false;
-        this.pendingAcks = 0;
+        this.outbox = [];                      // updates made here that the server has not confirmed, oldest first
+        this.pendingAcks = 0;                  // how many of them have been sent
         this.protocolFailures = 0;
         this.closeReason = null;
         // Until the first synchronization the shared document is not known, so edits wait outside it.
         this.everSynced = false;
-        this.localDirty = false;
+        this.localDirty = false;               // something on screen is not in the shared document
+        this.syncError = '';                   // why the cloud does not take what is on screen
         // Edits the server has not confirmed are also kept on this device (see PendingUpdates.js).
         this.pendingUpdates = pendingUpdates;
         this.unsentRecords = unsentRecords;    // from earlier sessions; applied after the first synchronization
-        this.confirmedVector = null;           // state vector of what the server has stored
-        this.hasUnconfirmed = false;
         this.pendingStored = false;            // everything unconfirmed is on disk
         this.changeCount = 0;
         this.savePendingTimer = null;
@@ -193,6 +159,9 @@ export class BoardCollaboration {
         this.startNewUndoStep = false;
         this.syncedElements = new Map();       // id -> { json, bytes } of what the shared document holds
         this.unrenderableIds = new Set();      // shared elements this version could not display
+        this.deletedElements = new Map();      // like syncedElements, for undo (see _rememberDeleted)
+        this.deletedBytes = 0;
+        this.heldUpdates = null;               // collects updates that must reach the server as one
         this.pingTimer = null;
         this.pongTimer = null;
         this.flushWaiters = new Set();
@@ -201,27 +170,26 @@ export class BoardCollaboration {
         this.elementsMap.observeDeep(this._onElementsChanged);
         this.doc.on('update', (update, origin) => {
             if (origin === this.remoteOrigin) return;
-            this._markUnconfirmed();
-            // While reconnecting, the handshake delivers everything the server is missing in one piece.
-            if (!this.synced || this.socket?.readyState !== WebSocket.OPEN) return;
-            const encoder = Y.createEncoder();
-            Y.writeVarUint(encoder, 0);
-            Y.writeVarUint(encoder, SYNC_UPDATE);
-            Y.writeVarUint8Array(encoder, update);
-            // The server acks every client message that changes its document.
-            this.pendingAcks++;
-            try { this.socket.send(Y.toUint8Array(encoder)); } catch {
-                this.pendingAcks = Math.max(0, this.pendingAcks - 1);
-                this.status = 'disconnected';
-                this.app.cloudBoards?.renderStatus();
-                this._settleFlushWaiters(false);
-                return;
-            }
-            this.status = 'saving';
-            this.app.cloudBoards?.renderStatus();
-            this.app.cloudBoards?.updateUndoControls();
+            if (this.heldUpdates) this.heldUpdates.push(update);
+            else this._publish(update);
         });
         this._connect();
+    }
+
+    _publish(update) {
+        this._markUnconfirmed(update);
+        // While reconnecting, updates wait in the outbox for the handshake.
+        if (!this.synced || this.socket?.readyState !== WebSocket.OPEN) return;
+        try { this._sendUpdates([update]); } catch {
+            this.pendingAcks = Math.max(0, this.pendingAcks - 1);
+            this.status = 'disconnected';
+            this.app.cloudBoards?.renderStatus();
+            this._settleFlushWaiters(false);
+            return;
+        }
+        this.status = 'saving';
+        this.app.cloudBoards?.renderStatus();
+        this.app.cloudBoards?.updateUndoControls();
     }
 
     _connect() {
@@ -262,18 +230,18 @@ export class BoardCollaboration {
                 this.closeReason = REJECTED_CLOSE_REASON.test(String(event.reason || '')) ? 'rejected' : 'revoked';
                 this.status = 'revoked';
             } else {
-                this.closeReason = event.code === 1003 ? 'protocol' : null;
+                this.closeReason = PROTOCOL_CLOSE_CODES.includes(event.code) ? 'protocol' : null;
                 this.status = 'disconnected';
             }
-            if (event.code === 1003) this.protocolFailures++;
+            if (this.closeReason === 'protocol') this.protocolFailures++;
             this.pendingAcks = 0;
             this.synced = false;
             this.presence?.clear();
             this._settleFlushWaiters(false);
             this.app.cloudBoards?.renderStatus();
             if (event.code === 4001) this.discardPending();     // kept as a recovery draft by renderStatus()
-            // Repeated invalid-data closes (1003) would otherwise reconnect forever.
-            const protocolRetriesExhausted = event.code === 1003 && this.protocolFailures >= MAX_PROTOCOL_FAILURES;
+            // It would otherwise reconnect and send the same message forever.
+            const protocolRetriesExhausted = this.closeReason === 'protocol' && this.protocolFailures >= MAX_PROTOCOL_FAILURES;
             if (protocolRetriesExhausted) {
                 this.status = 'error';
                 this.app.cloudBoards?.renderStatus('同步資料持續無效，已停止自動重連；請先匯出白板 JSON。');
@@ -298,10 +266,16 @@ export class BoardCollaboration {
     /** Ping the server; without an answer the socket is treated as lost and reopened. */
     checkConnection(socket = this.socket) {
         if (!socket || this.socket !== socket || socket.readyState !== WebSocket.OPEN || this.pongTimer) return;
+        const queued = socket.bufferedAmount;          // without the ping itself, which even a dead line seems to take
         try { socket.send('ping'); } catch { /* the timeout below handles it */ }
         this.pongTimer = setTimeout(() => {
             this.pongTimer = null;
             if (this.socket !== socket) return;
+            // On a slow line the ping waits behind an image that is still being sent.
+            if (socket.bufferedAmount < queued) {
+                this.checkConnection(socket);
+                return;
+            }
             // A dead socket can take minutes to report 'close', so stop listening to it right away.
             this.socket = null;
             this._stopKeepAlive();
@@ -316,6 +290,28 @@ export class BoardCollaboration {
         }, PONG_TIMEOUT_MS);
     }
 
+    _sendUpdates(updates) {
+        for (const update of updates) {
+            const encoder = Y.createEncoder();
+            Y.writeVarUint(encoder, 0);
+            Y.writeVarUint(encoder, SYNC_UPDATE);
+            Y.writeVarUint8Array(encoder, update);
+            // The server acks every one of them, in this order.
+            this.pendingAcks++;
+            this.socket.send(Y.toUint8Array(encoder));
+        }
+    }
+
+    /** After a reconnect: what the server is missing, in one piece unless that is too large for a message. */
+    _sendOutbox(serverVector) {
+        if (!this.outbox.length || this.role === 'viewer') return;
+        const missing = Y.encodeStateAsUpdate(this.doc, serverVector);
+        this.outbox = missing.byteLength <= MAX_UPDATE_BATCH_BYTES ? [missing] : packUpdates(this.outbox);
+        this.status = 'saving';
+        this.app.cloudBoards?.renderStatus();
+        this._sendUpdates(this.outbox);
+    }
+
     _sendPresence(value) {
         if (!this.synced || this.socket?.readyState !== WebSocket.OPEN) return;
         const encoder = Y.createEncoder();
@@ -326,8 +322,10 @@ export class BoardCollaboration {
 
     // ── Unconfirmed edits on this device ─────────────────────────────────
 
-    _markUnconfirmed() {
-        this.hasUnconfirmed = true;
+    get hasUnconfirmed() { return this.outbox.length > 0; }
+
+    _markUnconfirmed(update) {
+        this.outbox.push(update);
         this.pendingStored = false;
         this.changeCount++;
         if (this.pendingUpdates && !this.savePendingTimer) {
@@ -337,8 +335,7 @@ export class BoardCollaboration {
 
     /** The server has stored everything this document contains. */
     _markConfirmed() {
-        this.confirmedVector = Y.encodeStateVector(this.doc);
-        this.hasUnconfirmed = false;
+        this.protocolFailures = 0;
         this.pendingStored = false;
         clearTimeout(this.savePendingTimer);
         this.savePendingTimer = null;
@@ -357,8 +354,9 @@ export class BoardCollaboration {
         if (!this.pendingUpdates || this.role === 'viewer') return false;
         const version = this.changeCount;
         this.recordWritten = true;
-        const update = Y.encodeStateAsUpdate(this.doc, this.confirmedVector || undefined);
-        const saved = await this.pendingUpdates.save(update);
+        const updates = packUpdates(this.outbox);
+        if (!this.pendingAcks) this.outbox = updates;       // those already sent are confirmed one by one
+        const saved = await this.pendingUpdates.save(updates);
         if (!this.hasUnconfirmed) {                     // confirmed while it was being written
             this.pendingUpdates.remove();
             return true;
@@ -377,8 +375,12 @@ export class BoardCollaboration {
         const before = this.changeCount;
         for (const record of records) {
             record.applied = true;
-            try { Y.applyUpdate(this.doc, new Uint8Array(record.update), this.restoredOrigin); }
-            catch (error) { console.warn('[Pending updates] unreadable record', error); }
+            // Earlier versions stored a single update instead of a list.
+            try { for (const update of [].concat(record.update)) Y.applyUpdate(this.doc, update, this.restoredOrigin); }
+            catch (error) {
+                record.applied = false;                // stays on this device
+                console.warn('[Pending updates] unreadable record', error);
+            }
         }
         if (this.changeCount === before) {
             if (!this.hasUnconfirmed) this._markConfirmed();       // everything had already arrived
@@ -415,22 +417,10 @@ export class BoardCollaboration {
                         const syncDecoder = Y.createDecoder(bytes.subarray(payloadOffset));
                         const subtype = Y.readVarUint(syncDecoder);
                         const payload = Y.readVarUint8Array(syncDecoder);
-                        const response = Y.createEncoder();
                         if (subtype === SYNC_STEP1) {
-                            this.confirmedVector = payload;
-                            const missing = Y.encodeStateAsUpdate(this.doc, payload);
-                            Y.writeVarUint(response, 0);
-                            Y.writeVarUint(response, SYNC_STEP2);
-                            Y.writeVarUint8Array(response, missing);
-                            if (this.role !== 'viewer' && missing.byteLength > 2) {
-                                // The server acks a SYNC_STEP2 only when it changes
-                                // the document; an empty one (<= 2 bytes) is a no-op
-                                // and never acked, so count only non-empty ones.
-                                this.pendingAcks++;
-                                this.status = 'saving';
-                                this.app.cloudBoards?.renderStatus();
-                            }
+                            this._sendOutbox(payload);
                         } else if (subtype === SYNC_STEP2 || subtype === SYNC_UPDATE) {
+                            this.app.cloudBoards?.flushBeforeRemoteChange?.(this);
                             this.isApplyingRemote = true;
                             try { Y.applyUpdate(this.doc, payload, this.remoteOrigin); }
                             finally { this.isApplyingRemote = false; }
@@ -439,17 +429,14 @@ export class BoardCollaboration {
                             throw new Error('收到未知的同步訊息。');
                         }
                         decoder.pos = payloadOffset + syncDecoder.pos;
-                        if (this.role !== 'viewer' && subtype === SYNC_STEP1) {
-                            Y.writeVarUint(response, 0);
-                            Y.writeVarUint(response, SYNC_STEP1);
-                            Y.writeVarUint8Array(response, Y.encodeStateVector(this.doc));
-                        }
-                        if (Y.length(response) > 1) this.socket?.send(Y.toUint8Array(response));
                         if (subtype === SYNC_STEP2) receivedState = true;
                     } else if (type === 1) {
                         this.presence?.receive(JSON.parse(new TextDecoder().decode(Y.readVarUint8Array(decoder))));
                     } else if (type === 2) {
-                        if (this.pendingAcks > 0) this.pendingAcks--;
+                        if (this.pendingAcks > 0) {
+                            this.pendingAcks--;
+                            this.outbox.shift();
+                        }
                         this.status = this.pendingAcks > 0 ? 'saving' : 'saved';
                         if (this.pendingAcks === 0) {
                             this._markConfirmed();
@@ -479,7 +466,7 @@ export class BoardCollaboration {
     _markSynced() {
         if (this.synced) return;
         this.synced = true;
-        this.protocolFailures = 0;
+        if (!this.hasUnconfirmed) this.protocolFailures = 0;
         this.everSynced = true;
         this.status = this.pendingAcks > 0 ? 'saving' : 'saved';
         this.app.cloudBoards?.onConnectionSynced?.();
@@ -488,7 +475,8 @@ export class BoardCollaboration {
         if (this.elementsMap.size === 0 && this.seedData && Array.isArray(this.seedData.elements)) {
             const camera = this.seedData.camera;
             if (isValidCamera(camera) && !this.metaMap.has('camera')) {
-                this.doc.transact(() => this.metaMap.set('camera', toShared(this.seedData.camera)), this.initialOrigin);
+                const { x, y, zoom } = camera;
+                this.doc.transact(() => this.metaMap.set('camera', new Y.Map(Object.entries({ x, y, zoom }))), this.initialOrigin);
             }
             if (this._applyLocalData(this.seedData.elements)) this.seedData = null;
         }
@@ -504,7 +492,7 @@ export class BoardCollaboration {
         this.preferredCamera = null;
         if (!isValidCamera(camera)) {
             if (!sharedCamera) return false;
-            camera = toPlain(sharedCamera);
+            camera = sharedCamera.toJSON();
             if (!isValidCamera(camera)) throw new Error('白板視角資料無效。');
         }
         this.app.camera.x = camera.x;
@@ -519,82 +507,81 @@ export class BoardCollaboration {
     syncLocalState() {
         if (this.role === 'viewer') return false;
         if (!this.everSynced) {
-            this.localDirty = true;
+            this.localDirty = this.app.elements.length > 0;
             return false;
         }
+        let synchronized = false;
         try {
-            const synchronized = this._syncLocalState();
-            if (synchronized) this.localDirty = false;
-            return synchronized;
+            synchronized = this._syncLocalState();
         } catch (error) {
-            this.status = 'error';
-            this.app.cloudBoards?.renderStatus(error.message || '白板同步失敗。請先匯出資料。');
-            return false;
+            this._reportInvalid(error.message || '白板同步失敗。請先匯出資料。');
         }
+        this.localDirty = !synchronized;
+        return synchronized;
     }
 
     _syncLocalState() {
         const present = new Set();
         const changed = [];
         let unchangedBytes = 0;
-        for (const element of this.app.elements) {
-            if (element._live) continue;           // freehand stroke or new note still being made
-            if (this.app._elementEdit?.element === element) {
-                present.add(element.id);           // a preview: sent when the editor is confirmed
+        // Without the freehand stroke or new note that is still being made.
+        const elements = elementsInPaintOrder(this.app.elements).filter(element => !element._live);
+        const positions = stackingPositions(elements.map(element => element.id), this._sharedPositions());
+        for (const element of elements) {
+            if (this.app._elementEdit?.element === element || this.app._textEditing === element) {
+                present.add(element.id);           // a preview: sent when the editor is closed
                 continue;
             }
             const data = element.serialize();
+            data.zIndex = positions.get(element.id);
             if (present.has(data.id)) return this._reportInvalid('白板物件 ID 無效或重複。');
             present.add(data.id);
             // Most changes touch one element: skip everything the shared document already holds.
             const json = JSON.stringify(data);
             const known = this.syncedElements.get(data.id);
             if (known?.json === json) unchangedBytes += known.bytes;
-            else changed.push({ data, json, bytes: new TextEncoder().encode(json).byteLength });
+            else changed.push({ data, json, bytes: byteLength(json) });
         }
         if (!this._validateElements(changed.map(item => item.data),
             { totalCount: present.size, baseBytes: unchangedBytes })) return false;
+        this.syncError = '';
 
         if (this.startNewUndoStep) {
             this.undoManager.stopCapturing();
             this.startNewUndoStep = false;
         }
-        const batches = [];
-        let batch = [];
-        let batchBytes = 0;
-        for (const item of changed) {
-            if (batch.length && (batch.length >= MAX_UPDATE_BATCH_ELEMENTS || batchBytes + item.bytes > MAX_UPDATE_BATCH_BYTES)) {
-                batches.push(batch);
-                batch = [];
-                batchBytes = 0;
-            }
-            batch.push(item.data);
-            batchBytes += item.bytes;
-        }
-        if (batch.length) batches.push(batch);
-        for (const part of batches) this._syncElementBatch(part, false, this.localOrigin);
-        for (const { data, json, bytes } of changed) this.syncedElements.set(data.id, { json, bytes });
-
         // An element this version cannot display is missing from the canvas, but the user never deleted it.
         const obsolete = [...this.elementsMap.keys()]
             .filter(id => !present.has(id) && !this.unrenderableIds.has(id));
-        for (let index = 0; index < obsolete.length; index += 1000) {
-            const ids = obsolete.slice(index, index + 1000);
-            this.doc.transact(() => ids.forEach(id => this.elementsMap.delete(id)), this.localOrigin);
+        this._commit([
+            ...toBatches(changed).map(batch => () => batch.forEach(item => this._writeElement(item.data))),
+            ...toBatches(obsolete.map(id => ({ id, bytes: this.syncedElements.get(id)?.bytes ?? MAX_UPDATE_BATCH_BYTES })))
+                .map(batch => () => batch.forEach(item => this.elementsMap.delete(item.id)))
+        ]);
+        for (const { data, json, bytes } of changed) this.syncedElements.set(data.id, { json, bytes });
+        for (const id of obsolete) {
+            this._rememberDeleted(id);
+            this.syncedElements.delete(id);
         }
-        for (const id of obsolete) this.syncedElements.delete(id);
         this.app.cloudBoards?.renderStatus();
         return true;
     }
 
+    /** Stays until the board can be synchronized again, whatever happens to the connection meanwhile. */
     _reportInvalid(message) {
-        this.status = 'error';
-        this.app.cloudBoards?.renderStatus(message);
+        this.syncError = message;
+        this.app.cloudBoards?.renderStatus();
         return false;
     }
 
-    _validateElements(elements, { totalCount = elements.length, baseBytes = 0 } = {}) {
-        if (totalCount > MAX_ELEMENTS) return this._reportInvalid('白板元素數量超出雲端上限。請匯出 JSON。');
+    _validateElements(elements, options) {
+        const problem = BoardCollaboration.problemWith(elements, options);
+        return !problem || this._reportInvalid(problem);
+    }
+
+    /** Why the cloud would not take these elements, or ''. */
+    static problemWith(elements, { totalCount = elements.length, baseBytes = 0 } = {}) {
+        if (totalCount > MAX_ELEMENTS) return '白板元素數量超出雲端上限。請匯出 JSON。';
         const ids = new Set();
         let bytes = baseBytes;
         try {
@@ -610,44 +597,53 @@ export class BoardCollaboration {
                 bytes += size;
             }
         } catch (error) {
-            return this._reportInvalid(error.message || '白板資料無法轉換。');
+            return error.message || '白板資料無法轉換。';
         }
-        if (bytes > MAX_BOARD_BYTES) {
-            return this._reportInvalid('白板資料超出雲端大小上限。請匯出 JSON。');
-        }
-        return true;
+        return bytes > MAX_BOARD_BYTES ? '白板資料超出雲端大小上限。請匯出 JSON。' : '';
     }
 
     _applyLocalData(elements) {
         if (!this._validateElements(elements)) return false;
-        let batch = [];
-        let batchBytes = 0;
-        for (const data of elements) {
-            const size = new TextEncoder().encode(JSON.stringify(data)).byteLength;
-            if (batch.length && (batch.length >= MAX_UPDATE_BATCH_ELEMENTS || batchBytes + size > MAX_UPDATE_BATCH_BYTES)) {
-                this._syncElementBatch(batch, true, this.initialOrigin);
-                batch = [];
-                batchBytes = 0;
-            }
-            batch.push(data);
-            batchBytes += size;
+        const items = elementsInPaintOrder(elements)
+            .map((data, index) => ({ data: { ...data, zIndex: index }, bytes: byteLength(JSON.stringify(data)) }));
+        for (const batch of toBatches(items)) {
+            this.doc.transact(() => batch.forEach(item => this._writeElement(item.data)), this.initialOrigin);
         }
-        if (batch.length) this._syncElementBatch(batch, true, this.initialOrigin);
-        this._onElementsChanged([{ path: [], target: this.elementsMap, changes: { keys: new Map(elements.map(item => [item.id, { action: 'add' }])) }, transaction: { origin: this.remoteOrigin } }]);
         return true;
     }
 
-    _syncElementBatch(elements, onlyAddMissing = false, origin = this.localOrigin) {
-        this.doc.transact(() => {
-            for (const data of elements) {
-                const current = this.elementsMap.get(data.id);
-                if (!(current instanceof Y.Map)) {
-                    this.elementsMap.set(data.id, toShared(data));
-                } else if (!onlyAddMissing) {
-                    reconcile(current, data);
-                }
-            }
-        }, origin);
+    /**
+     * Write one command to the shared document. A large one takes several updates, and undoing it takes as many again:
+     * each part is an undo entry of its own, and `undo()` takes back all those with the same `step`.
+     */
+    _commit(parts) {
+        if (parts.length > 1) this.undoStep = {};
+        for (const part of parts) {
+            if (this.undoStep) this.undoManager.stopCapturing();
+            this.doc.transact(part, this.localOrigin);
+        }
+        this.undoStep = null;
+    }
+
+    _writeElement(data) {
+        const current = this.elementsMap.get(data.id);
+        if (current instanceof Y.Map) {
+            writeElement(current, data);
+            return;
+        }
+        const shared = new Y.Map();
+        this.elementsMap.set(data.id, shared);
+        writeElement(shared, data);
+    }
+
+    /** Where every element of the shared document is stacked (see js/core/ElementOrder.js). */
+    _sharedPositions() {
+        const positions = new Map();
+        for (const [id, shared] of this.elementsMap.entries()) {
+            const position = shared.get('zIndex');
+            if (Number.isFinite(position)) positions.set(id, position);
+        }
+        return positions;
     }
 
     _onElementsChanged(events) {
@@ -662,7 +658,6 @@ export class BoardCollaboration {
             const targetIds = event.path?.length
                 ? [String(event.path[0])]
                 : [...(event.changes?.keys?.keys?.() || [])].map(String);
-            // Adding or deleting anything renumbers the stacking order of its neighbours.
             const onlyOrder = event.path?.length === 1 && event.changes?.keys?.size === 1 && event.changes.keys.has('zIndex');
             for (const id of targetIds) {
                 changedIds.add(id);
@@ -673,19 +668,15 @@ export class BoardCollaboration {
         if (!changedIds.size) return;
 
         for (const id of changedIds) {
+            const shared = this.elementsMap.get(id);
+            if (!shared) this._rememberDeleted(id);
             this.syncedElements.delete(id);
             this.unrenderableIds.delete(id);
-            const shared = this.elementsMap.get(id);
             let currentIndex = this.app.elements.findIndex(element => element.id === id);
             if (!shared) {
                 if (currentIndex >= 0) {
                     const current = this.app.elements[currentIndex];
-                    if (remoteChangedIds.has(id)) {
-                        this._cancelTransformForElement(current);
-                        this.app._dismissPendingDialogsForElement?.(current);
-                        this.app._cancelInlineEditForElement?.(current);
-                    }
-                    if (this.app._textEditing === current) this.app._finishTextEditing(true);
+                    if (remoteChangedIds.has(id)) this._interruptEditing(current);
                     currentIndex = this.app.elements.indexOf(current);
                     if (currentIndex >= 0) this.app.elements.splice(currentIndex, 1);
                     this.app.selectionManager.selectedElements = this.app.selectionManager.selectedElements
@@ -693,49 +684,30 @@ export class BoardCollaboration {
                 }
                 continue;
             }
-            if (currentIndex >= 0 && !contentChangedIds.has(id)) {
-                // Must not interrupt someone who is dragging or editing this element.
-                const zIndex = shared.get('zIndex');
-                if (Number.isFinite(zIndex)) this.app.elements[currentIndex].zIndex = zIndex;
-                continue;
-            }
+            // A new place in the stack must not interrupt someone who is dragging or editing this element.
+            if (currentIndex >= 0 && !contentChangedIds.has(id)) continue;
             // One malformed shared element must not abort the whole update.
-            let incoming;
+            let incoming, state;
             try {
-                const data = toPlain(shared);
-                const scratch = {
-                    elements: [], camera: { x: 0, y: 0, zoom: 1 },
-                    history: { clear() {} }, selectionManager: { clear() {} }, renderer: { markDirty() {} }
-                };
-                Serializer.loadJSONData(scratch, { elements: [data] }, {
-                    preserveExternalConnections: true
-                });
-                incoming = scratch.elements[0];
+                incoming = buildElement(readElement(shared));
+                state = incoming.serialize();
             } catch (error) {
                 console.warn(`Skipping invalid shared whiteboard element "${id}".`, error);
                 this.unrenderableIds.add(id);
                 continue;
             }
-            if (!incoming) continue;
             if (currentIndex >= 0 && this.app.elements[currentIndex].type === incoming.type) {
                 const current = this.app.elements[currentIndex];
                 if (remoteChangedIds.has(id)) {
                     this._cancelTransformForElement(current);
                     if (this.app._mergeRemoteIntoEditor?.(current, incoming)) continue;
-                    this.app._dismissPendingDialogsForElement?.(current);
-                    this.app._cancelInlineEditForElement?.(current);
-                    if (this.app._textEditing === current) this.app._finishTextEditing(true, true);
+                    this._interruptEditing(current);
                 }
-                current.deserialize(incoming.serialize());
+                current.deserialize(state);
             } else {
                 if (currentIndex >= 0) {
                     const current = this.app.elements[currentIndex];
-                    if (remoteChangedIds.has(id)) {
-                        this._cancelTransformForElement(current);
-                        this.app._dismissPendingDialogsForElement?.(current);
-                        this.app._cancelInlineEditForElement?.(current);
-                    }
-                    if (this.app._textEditing === current) this.app._finishTextEditing(true);
+                    if (remoteChangedIds.has(id)) this._interruptEditing(current);
                     currentIndex = this.app.elements.indexOf(current);
                     if (currentIndex >= 0) this.app.elements.splice(currentIndex, 1);
                     this.app.selectionManager.selectedElements = this.app.selectionManager.selectedElements
@@ -743,10 +715,14 @@ export class BoardCollaboration {
                 }
                 this.app.elements.push(incoming);
             }
+            // What loading changed (a default, a rounded size) is no edit by this user.
+            state.zIndex = shared.get('zIndex');
+            const json = JSON.stringify(state);
+            this.syncedElements.set(id, { json, bytes: byteLength(json) });
         }
         this.app.selectionManager.selectedElements = this.app.selectionManager.selectedElements
             .filter(element => !element.locked && this.app.elements.includes(element));
-        this.app.elements.sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
+        sortByPosition(this.app.elements, this._sharedPositions());
         this.app.layerManager._reindex();
         this.app.propertyPanel.update();
         this.app.layerPanel.update();
@@ -755,6 +731,14 @@ export class BoardCollaboration {
         this.app.renderer.markDirty();
         this.app._autosave();
         this.app.cloudBoards?.updateUndoControls();
+    }
+
+    /** Someone else deleted this element or changed what is being edited in it. */
+    _interruptEditing(element) {
+        this._cancelTransformForElement(element);
+        this.app._dismissPendingDialogsForElement?.(element);
+        this.app._cancelInlineEditForElement?.(element);
+        if (this.app._textEditing === element) this.app._closeTextEditorForRemote();
     }
 
     _cancelTransformForElement(element) {
@@ -770,20 +754,62 @@ export class BoardCollaboration {
         }
     }
 
-    undo() {
+    undo() { this._stepBack('undo'); }
+
+    redo() { this._stepBack('redo'); }
+
+    _stepBack(action) {
         if (this.role === 'viewer') return;
         if (this.app.cloudBoards &&
             !this.app.cloudBoards._flushPendingLocalChange(this)) return;
-        this.undoManager.undo();
+        const stack = this.undoManager[`${action}Stack`];
+        const step = stack[stack.length - 1]?.meta.get('step');
+        if (step) {
+            // Yjs passes over an entry that has nothing left to change; it must not reach the command before this one.
+            const earlier = stack.splice(0, stack.findIndex(item => item.meta.get('step') === step));
+            this.undoStep = step;
+            while (stack.length) this._stepOnce(action);
+            this.undoStep = null;
+            stack.unshift(...earlier);
+        } else this._stepOnce(action);
         this.app.cloudBoards?.updateUndoControls();
     }
 
-    redo() {
-        if (this.role === 'viewer') return;
-        if (this.app.cloudBoards &&
-            !this.app.cloudBoards._flushPendingLocalChange(this)) return;
-        this.undoManager.redo();
-        this.app.cloudBoards?.updateUndoControls();
+    /**
+     * Yjs brings a deleted element back without the fields someone else changed at that moment. The server refuses such
+     * an element, so what is missing is added from the last known version, in the same update.
+     */
+    _stepOnce(action) {
+        const unreadable = new Set(this.unrenderableIds);
+        this.heldUpdates = [];
+        try {
+            this.undoManager[action]();
+            const incomplete = [...this.unrenderableIds].filter(id => !unreadable.has(id));
+            if (incomplete.length) this.doc.transact(() => {
+                for (const id of incomplete) {
+                    const known = this.deletedElements.get(id);
+                    if (known) this._writeElement(JSON.parse(known.json));
+                    else this.elementsMap.delete(id);
+                }
+            }, this.restoredOrigin);
+        } finally {
+            const updates = this.heldUpdates;
+            this.heldUpdates = null;
+            if (updates.length) this._publish(updates.length > 1 ? Y.mergeUpdates(updates) : updates[0]);
+        }
+    }
+
+    _rememberDeleted(id) {
+        const known = this.syncedElements.get(id);
+        if (!known) return;
+        this.deletedBytes += known.bytes - (this.deletedElements.get(id)?.bytes ?? 0);
+        this.deletedElements.delete(id);
+        this.deletedElements.set(id, known);
+        for (const [oldest, { bytes }] of this.deletedElements) {
+            if (this.deletedBytes <= MAX_BOARD_BYTES) break;
+            this.deletedElements.delete(oldest);
+            this.deletedBytes -= bytes;
+        }
     }
 
     async flush(timeoutMs = 12000) {
@@ -814,11 +840,12 @@ export class BoardCollaboration {
 
     /** Never send these edits again: the server refused them or access is gone. */
     discardPending() {
-        this.hasUnconfirmed = false;
+        this.outbox = [];
         clearTimeout(this.savePendingTimer);
         this.savePendingTimer = null;
-        const keys = this.unsentRecords.map(record => record.key);
-        this.unsentRecords = [];
+        // Records that were never applied (opened as a viewer) are not part of what was refused.
+        const keys = this.unsentRecords.filter(record => record.applied).map(record => record.key);
+        this.unsentRecords = this.unsentRecords.filter(record => !record.applied);
         this.pendingUpdates?.remove([...keys, this.pendingUpdates.key]);
     }
 

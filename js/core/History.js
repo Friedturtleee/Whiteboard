@@ -1,6 +1,10 @@
 /**
  * History — undo/redo via Command Pattern.
  */
+/** Identifies an object on the board: one that another tab brought back is a new instance with the same id. */
+const keyOf = el => el.id ?? el;
+const keysOnBoard = app => new Set(app.elements.map(keyOf));
+
 export class History {
     constructor(app) {
         this.app = app;
@@ -112,8 +116,9 @@ export class History {
                         ? app.elements.length + index
                         : originalIndices[index]
                 })).sort((a, b) => a.index - b.index);
+                const present = keysOnBoard(app);
                 for (const entry of entries) {
-                    if (app.elements.includes(entry.el)) continue;
+                    if (present.has(keyOf(entry.el))) continue;
                     const index = Math.max(0, Math.min(entry.index, app.elements.length));
                     app.elements.splice(index, 0, entry.el);
                 }
@@ -153,8 +158,9 @@ export class History {
         this.push({
             description: 'Delete',
             undo() {
+                const present = keysOnBoard(app);
                 for (const c of copies) {
-                    if (!app.elements.includes(c.el)) app.elements.splice(c.idx, 0, c.el);
+                    if (!present.has(keyOf(c.el))) app.elements.splice(c.idx, 0, c.el);
                 }
                 app.layerManager._reindex();
                 if (app.selectionManager?.selectedElements) {

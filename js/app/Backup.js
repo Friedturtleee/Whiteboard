@@ -3,10 +3,10 @@
  * automatically as JSON files in a folder of the user's choice (Chrome, Edge), or as one downloaded file.
  * Installed onto App.prototype (see installAppModules in ./index.js).
  */
-import { isLargeBoardNote } from '../core/AutosaveStore.js';
 import { withStore } from '../core/BrowserDatabase.js';
 import { MAX_BACKUP_BYTES, backupFileName, createBackup, isBackupText, readBackup, textKey } from '../core/BackupFile.js';
 import { Serializer } from '../core/Serializer.js';
+import { readBoard, writeLargeBoard } from '../core/StoredBoard.js';
 import { i18n } from '../ui/I18n.js';
 import { bindModal, dialogHeader } from '../ui/Modal.js';
 
@@ -14,7 +14,14 @@ const SETTINGS_KEY = 'backup-folder';
 const IS_SAFARI = typeof navigator !== 'undefined' && /^((?!chrome|chromium|android|crios|fxios|edg).)*safari/i.test(navigator.userAgent ?? '');
 const BACKUP_DELAY_MS = 4000, BACKUP_INTERVAL_MS = 15_000;
 const LAST_DOWNLOAD_KEY = 'wb_last_backup';
+const MAX_LISTED_PROBLEMS = 5;
+const STOPPED_MESSAGES = {
+    paused: '自動備份已暫停。請點左上角的白板名稱，開啟「備份與還原」繼續。',
+    failed: '自動備份失敗，請確認資料夾還在，並重新選擇。'
+};
 
+/** The tabs share one folder: `run` waits until no other tab, or earlier call, works on it. */
+const inTurn = run => navigator.locks.request('cp-whiteboard-backup', run);
 const canPickFolder = () => typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function';
 const make = (tag, className, text) => {
     const element = document.createElement(tag);
@@ -30,17 +37,23 @@ export class BackupModule {
         this._backupState = 'off';         // 'off' | 'on' | 'paused' (needs the user's permission again) | 'failed'
         if (!canPickFolder()) return;
         try {
-            this._backup = (await withStore('settings', 'readonly', store => store.get(SETTINGS_KEY))) || null;
+            this._backup = await this._savedBackup();
             if (!this._backup) return;
             this._backupState = await this._backup.handle.queryPermission({ mode: 'readwrite' }) === 'granted' ? 'on' : 'paused';
         } catch (error) {
             console.warn('[Backup]', error);
-            this._backupState = this._backup ? 'failed' : 'off';
+            if (!this._backup) return;     // the settings cannot be read; most people have no automatic backup
+            this._backupState = 'failed';
         }
         if (this._backupState === 'on') this._scheduleBackup();
-        else this._toast('自動備份已暫停。請點左上角的白板名稱，開啟「備份與還原」繼續。', 7000);
+        else this._toast(STOPPED_MESSAGES[this._backupState], 7000);
         this._updateBoardName();
     }
+
+    /** The settings all tabs share, or null without an automatic backup. */
+    async _savedBackup() { return (await withStore('settings', 'readonly', store => store.get(SETTINGS_KEY))) || null; }
+
+    async _saveBackup(backup) { await withStore('settings', 'readwrite', store => store.put({ ...backup, key: SETTINGS_KEY })); }
 
     /** Ask the browser not to evict the boards when the disk runs full. Firefox would show a question, so not there. */
     _requestPersistentStorage() {
@@ -53,14 +66,12 @@ export class BackupModule {
 
     /** The stored JSON of a local board, or null when it is empty. */
     async _localBoardText(id) {
+        const key = this.localBoards.keyOf(id);
         const onScreen = id === this.localBoards.currentId && !this.cloudBoards?.isCloudBoard && !this.restoring;
-        if (onScreen && !this.autosaveStore.isLocked(this.autosaveKey)) return JSON.stringify(this._buildSnapshot());
-        const key = this.localBoards.keyOf(id), text = localStorage.getItem(key);
-        if (!text) return null;
-        let data;
-        try { data = JSON.parse(text); } catch { return null; }
-        if (isLargeBoardNote(data)) return (await withStore('snapshots', 'readonly', store => store.get(key)))?.text ?? null;
-        return Array.isArray(data?.elements) ? text : null;
+        // What another tab saved since is newer than the screen.
+        if (onScreen && !this.autosaveStore.isLocked(key) && !this._unseenSave(key)) return JSON.stringify(this._buildSnapshot());
+        const text = await readBoard(key);
+        try { return Array.isArray(JSON.parse(text)?.elements) ? text : null; } catch { return null; }
     }
 
     async _allLocalBoards() {
@@ -80,7 +91,7 @@ export class BackupModule {
         if (result.ok) return board;
         try {
             if (result.reason !== 'quota') throw result.error;
-            await withStore('snapshots', 'readwrite', store => store.put({ key, text, savedAt: Date.now() }));
+            await writeLargeBoard(key, text);
             if (!this.autosaveStore.markLarge(key)) throw new Error('瀏覽器儲存空間不足，無法新增白板。');
             return board;
         } catch (error) {
@@ -112,16 +123,21 @@ export class BackupModule {
             try {
                 if (file.size > MAX_BACKUP_BYTES) throw new TypeError('檔案超過 200 MB。');
                 for (const { title, data } of readBackup(await file.text(), file.name.replace(/\.json$/i, ''))) {
-                    // Build it off-canvas first: a board that cannot be opened must not be added.
-                    Serializer.loadJSONData({
-                        elements: [], camera: { x: 0, y: 0, zoom: 1 }, history: { clear() {} }, selectionManager: { clear() {} }, renderer: { markDirty() {} }
-                    }, data);
-                    last = await this._storeNewBoard(this._freeBoardTitle(title), data);
-                    restored++;
+                    try {
+                        // Build it off-canvas first, by the rules it will be opened with: one that cannot be opened must not be added.
+                        Serializer.loadJSONData({
+                            elements: [], camera: { x: 0, y: 0, zoom: 1 }, history: { clear() {} }, selectionManager: { clear() {} }, renderer: { markDirty() {} }
+                        }, data, { saved: true });
+                        last = await this._storeNewBoard(this._freeBoardTitle(title), data);
+                        restored++;
+                    } catch (error) { problems.push(`${title || file.name}: ${i18n.t(error.message)}`); }
                 }
             } catch (error) { problems.push(`${file.name}: ${i18n.t(error.message)}`); }
         }
-        if (problems.length) this._toast(problems.slice(0, 3).join('\n'), 'error', 8000);
+        if (problems.length) {
+            const more = problems.length - MAX_LISTED_PROBLEMS;
+            this._toast(['沒有還原：', ...problems.slice(0, MAX_LISTED_PROBLEMS), ...(more > 0 ? [`… +${more}`] : [])].join('\n'), 'error', 12000);
+        }
         if (!restored) return 0;
         this._toast(`已還原 ${restored} 張白板，可從左上角切換。`, 4000);
         this._updateBoardName();
@@ -146,8 +162,10 @@ export class BackupModule {
             if (error.name !== 'AbortError') this._toast('無法使用這個資料夾，請換一個。', 'error', 5000);
             return;
         }
-        this._backup = { handle, files: {}, savedAt: 0 };
+        const backup = this._backup = { handle, files: {}, savedAt: 0 };
         this._backupState = 'on';
+        try { await inTurn(() => this._saveBackup(backup)); }
+        catch (error) { this._backupFailed(error); return; }
         await this._runBackup({ all: true });
     }
 
@@ -162,8 +180,11 @@ export class BackupModule {
     async _stopBackup() {
         this._backup = null;
         this._backupState = 'off';
-        await withStore('settings', 'readwrite', store => store.delete(SETTINGS_KEY)).catch(() => {});
         this._updateBoardName();
+        this._refreshBackupDialog?.();
+        const forget = () => withStore('settings', 'readwrite', store => store.delete(SETTINGS_KEY)).catch(() => {});
+        await forget();
+        await inTurn(forget);              // a run in another tab stores the settings when it ends
     }
 
     /** Called after every save of a local board. */
@@ -176,15 +197,30 @@ export class BackupModule {
         }, wait);
     }
 
-    /** Write every board that changed since the last time. One run at a time. */
+    /** Write every board that changed since the last time. */
     async _runBackup({ all = false } = {}) {
-        if (this._backupState !== 'on' || this._backupRunning) return;
-        this._backupRunning = true;
-        this._backupRanAt = Date.now();
-        const { handle, files } = this._backup, backup = this._backup;
+        if (this._backupState !== 'on' || this._backupWaiting) return;
+        this._backupWaiting = true;
+        await inTurn(() => {
+            this._backupWaiting = false;
+            this._backupRanAt = Date.now();
+            return this._writeBackup(all);
+        });
+        this._updateBoardName();
+        this._refreshBackupDialog?.();
+    }
+
+    async _writeBackup(all) {
+        let backup = this._backup;
+        const isCurrent = () => backup === this._backup;            // not when it was stopped or got another folder meanwhile
         try {
+            const saved = await this._savedBackup();                // with the files that other tabs wrote
+            if (!isCurrent()) return;
+            backup = this._backup = saved;
+            if (!saved) { this._backupState = 'off'; return; }      // stopped in another tab
+            const { handle, files } = backup;
             for (const { id, title, text } of await this._allLocalBoards()) {
-                if (backup !== this._backup) return;                // stopped or changed meanwhile
+                if (!isCurrent()) return;
                 const known = files[id], key = textKey(`${title}\n${text}`);
                 if (known?.key === key && !all) continue;
                 const name = await this._backupNameFor(handle, title, known?.name, files);
@@ -195,14 +231,11 @@ export class BackupModule {
                 if (known && known.name !== name) await handle.removeEntry(known.name).catch(() => {});
                 files[id] = { name, key };
             }
+            if (!isCurrent()) return;
             backup.savedAt = Date.now();
-            await withStore('settings', 'readwrite', store => store.put({ ...backup, key: SETTINGS_KEY }));
+            await this._saveBackup(backup);
         } catch (error) {
-            this._backupFailed(error);
-        } finally {
-            this._backupRunning = false;
-            this._updateBoardName();
-            this._refreshBackupDialog?.();
+            if (isCurrent()) this._backupFailed(error);
         }
     }
 
@@ -224,12 +257,9 @@ export class BackupModule {
 
     _backupFailed(error) {
         console.warn('[Backup]', error);
-        const paused = error?.name === 'NotAllowedError';
-        if (this._backupState === 'on') {
-            this._toast(paused ? '自動備份已暫停。請點左上角的白板名稱，開啟「備份與還原」繼續。'
-                : '自動備份失敗，請確認資料夾還在，並重新選擇。', 'error', 8000);
-        }
-        this._backupState = paused ? 'paused' : 'failed';
+        const state = error?.name === 'NotAllowedError' ? 'paused' : 'failed';
+        if (this._backupState === 'on') this._toast(STOPPED_MESSAGES[state], 'error', 8000);
+        this._backupState = state;
         this._updateBoardName();
     }
 

@@ -6,7 +6,8 @@
  * scroll position survive), which keeps boards with thousands of strokes fast.
  */
 import { elementsInFrontOrder } from '../core/ElementOrder.js';
-import { LayerNumbers, buildLayerRows, layerName, layerType, strokeGroupName } from '../core/LayerNames.js';
+import { isImeKey } from '../core/InputMethod.js';
+import { LayerNumbers, buildLayerRows, customLayerName, layerName, layerType, strokeGroupName } from '../core/LayerNames.js';
 import { i18n } from './I18n.js';
 
 const OPEN_KEY = 'wb_layers_open';
@@ -333,12 +334,13 @@ export class LayerPanel {
 
     /** Give `el` a name of its own; an empty name goes back to the automatic one. */
     rename(el, value) {
-        const next = value.trim().slice(0, 1024) || el.shapeType || el.type;
-        const previous = el.label;
-        if (next === previous || value.trim() === this.nameOf(el)) return;
-        const apply = label => { el.label = label; this.app._refreshUI(); };
-        apply(next);
-        this.app.history.push({ description: 'Rename', undo: () => apply(previous), redo: () => apply(next) });
+        const name = value.trim().slice(0, 1024);
+        if (name === this.nameOf(el) || (!name && !customLayerName(el))) return;
+        const before = { label: el.label, labelIsCustom: el.labelIsCustom };
+        const after = { label: name || el.shapeType || el.type, labelIsCustom: Boolean(name) };
+        const apply = label => { Object.assign(el, label); this.app._refreshUI(); };
+        apply(after);
+        this.app.history.push({ description: 'Rename', undo: () => apply(before), redo: () => apply(after) });
     }
 
     _startRename(row) {
@@ -363,13 +365,15 @@ export class LayerPanel {
             entry.parts.name.replaceChildren();
             if (commit) this.rename(el, value);
             this.update();
-            this._nodes.get(row.key)?.node.focus({ preventScroll: true });
         };
-        input.addEventListener('blur', () => finish(true));
+        input.addEventListener('blur', () => finish(true));     // the focus belongs to whatever was clicked
         input.addEventListener('keydown', event => {
             event.stopPropagation();
-            if (event.isComposing) return;
-            if (event.key === 'Enter' || event.key === 'Escape') { event.preventDefault(); finish(event.key === 'Enter'); }
+            if (isImeKey(event)) return;
+            if (event.key !== 'Enter' && event.key !== 'Escape') return;
+            event.preventDefault();
+            finish(event.key === 'Enter');
+            this._nodes.get(row.key)?.node.focus({ preventScroll: true });
         });
     }
 
@@ -436,6 +440,7 @@ export class LayerPanel {
         const list = this._list;
         list.addEventListener('pointerdown', event => {
             this._suppressClick = false;
+            this._drag = null;
             const node = event.target.closest('.layer-item');
             if (!node || event.button || this._readOnly || event.target.closest('button, input')) return;
             if (event.pointerType === 'touch' && !event.target.closest('.layer-grip')) return;
@@ -448,6 +453,8 @@ export class LayerPanel {
             const drag = this._drag;
             if (!drag || drag.id !== event.pointerId) return;
             if (drag.gap === null) {
+                // Let go outside the list, which the list does not hear about before it has the pointer.
+                if (!event.buttons) { this._drag = null; return; }
                 if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < DRAG_START_PX) return;
                 list.setPointerCapture(event.pointerId);
                 list.classList.add('dragging');

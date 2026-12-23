@@ -190,6 +190,7 @@ CP WhiteBoard (檢查中...)|CP WhiteBoard (checking…)
 Safari 會刪除七天沒有使用的網站資料，請記得下載備份。|Safari deletes the data of sites you have not used for seven days, so download a backup now and then.
 選擇備份檔或匯出的 JSON。會新增白板，不會蓋掉現有的。|Choose a backup or an exported JSON. Boards are added; nothing is replaced.
 這不是有效的 JSON 檔案。|This is not a valid JSON file.
+沒有還原：|Not restored:
 這個檔案不是白板備份。|This file is not a whiteboard backup.
 檔案超過 200 MB。|The file is larger than 200 MB.
 唯讀白板：雙擊圖或矩陣，可以自己逐步看演算法。|Read-only board: double-click a graph or matrix to step through an algorithm yourself.
@@ -304,7 +305,11 @@ Clerk 公開金鑰格式錯誤。|Invalid Clerk publishable key.
 目前沒有有效的分享連結。|No active share links.
 目前沒有受邀成員。|No invited members.
 發生未知錯誤。|An unknown error occurred.
-舊帳號修改尚未同步。請先匯出 JSON，再返回本機白板。確定返回？|Changes from the previous account are unsynced. Export JSON before returning to the local board. Return?
+有些修改沒有同步到雲端，離開後就會消失。|Some changes are not in the cloud and will be lost when you leave.
+「確定」：先下載 JSON，再決定是否離開。|OK: download a JSON file first, then decide whether to leave.
+「取消」：留在這張白板。|Cancel: stay on this board.
+確認 JSON 檔案已存好。要離開並放棄沒有同步的修改嗎？|Make sure the JSON file is saved. Leave and give up the unsynced changes?
+已改開其他白板，沒有另存到雲端。|Another board was opened, so nothing was saved to the cloud.
 修改尚未同步。請恢復連線或匯出後，再返回本機白板。|Changes are unsynced. Reconnect or export before returning to the local board.
 同步資料格式無效。|Invalid sync data format.
 收到未知的同步訊息。|Received an unknown sync message.
@@ -319,9 +324,9 @@ Clerk 公開金鑰格式錯誤。|Invalid Clerk publishable key.
 連線中或已中斷|Connecting or disconnected
 輸入協作房間編號：|Enter a collaboration room ID:
 使用相同編號即可共同編輯。|Use the same ID to collaborate.
-JSON 檔案不存在或超過 25 MB。|JSON file is missing or exceeds 25 MB.
+檔案超過 25 MB，請改用「備份與還原」開啟。|The file is larger than 25 MB. Open it with “Back up and restore”.
 JSON 檔案格式錯誤，缺少物件清單。|Invalid JSON file: item list is missing.
-JSON 檔案超過 10,000 個物件上限。|JSON file exceeds the 10,000-item limit.
+檔案超過 10,000 個物件，請改用「備份與還原」開啟。|The file has more than 10,000 objects. Open it with “Back up and restore”.
 JSON 檔案含無效的白板物件。|JSON file contains an invalid board item.
 不支援的白板物件類型：|Unsupported board item type:
 白板物件位置或尺寸無效。|Invalid board item position or size.
@@ -381,8 +386,6 @@ N 須大於 0。|N must be greater than 0.
 上移|Move up
 下移|Move down
 （無堆疊資訊）|(No stack information)
-自動存檔解析失敗：|Autosave data could not be parsed:
-無法還原自動存檔：|Could not restore autosave:
 請先匯出或清除舊帳號的復原草稿，再使用其他帳號。|Export or clear the previous account's recovery draft before using another account.
 請先匯出或清除舊帳號的復原草稿，再切換白板。|Export or clear the previous account's recovery draft before switching boards.
 無法載入雲端清單|Could not load cloud boards
@@ -458,6 +461,13 @@ Enter 完成 · Shift + Enter 換行 · Esc 取消|Enter to finish · Shift+Ente
 自動存檔已損毀，原始資料已備份。|The autosave is corrupt. The original data has been backed up.
 自動存檔已損毀，且無法建立備份（原資料仍保留在瀏覽器中）。|The autosave is corrupt and could not be backed up (the original data is still in the browser).
 為避免覆蓋，自動儲存已暫停。|Autosave is paused to avoid overwriting it.
+有些物件無法讀取，已略過。|Some objects could not be read and were left out.
+原始存檔已備份。|The original save has been backed up.
+請點右下角的「未儲存」下載原始資料。|Click “Unsaved” at the bottom right to download the original data.
+損毀的自動存檔讀不出來，也沒有備份，覆寫後就無法復原。仍要覆寫嗎？|The corrupt autosave cannot be read and has no backup; overwriting it cannot be undone. Overwrite it anyway?
+自動存檔的原始資料沒有備份，正在下載成檔案 whiteboard-original.json。確認檔案存好後，要覆寫自動存檔嗎？|The original autosave has no backup and is being downloaded as whiteboard-original.json. Once that file is safe, overwrite the autosave?
+另一個分頁也改了同一個物件，兩個版本都已保留。|Another tab changed the same object; both versions were kept.
+這張白板的自動存檔損毀，畫面上的內容已另存成新白板。|This board's autosave is corrupt; what is on screen was saved as a new board.
 存檔損毀，已備份。是否從空白白板開始？|The autosave is corrupt and has been backed up. Start from a blank board?
 「確定」：從空白開始並恢復自動儲存。|OK: start blank and resume autosave.
 「取消」：維持暫停，原始資料不會被覆寫。|Cancel: stay paused; the original data will not be overwritten.
@@ -657,6 +667,7 @@ Markdown 無法顯示，請檢查內容。|This Markdown cannot be shown. Check 
 父節點陣列含循環，無法構成樹。|The parent array contains a cycle, so it is not a tree.
 這是一串數值，請改用「由數值建立」。|This is a list of values. Build a tree from values instead.
 這是一串數值，請改選 BST、AVL、紅黑樹或二元樹。|This is a list of values. Choose BST, AVL, Red-black or Binary tree.
+先修正輸入的錯誤，才能在畫布上修改這張圖。|Correct the input before changing this graph on the board.
 第一個值是根節點，不可為空。|The first value is the root and cannot be empty.
 空節點不能再有子節點。|An empty node cannot have children.
 更多|More
@@ -686,6 +697,102 @@ Trie 最多 400 個節點。|A trie can have up to 400 nodes.
 並查集最多 128 個元素。|Disjoint sets can have up to 128 elements.
 最多 500 次合併。|Up to 500 unions are supported.
 輸入太長。|The input is too long.
+每列資料數量不同，請先選取要貼上的格子。|The rows have different lengths. Select the cells to paste into first.
+貼上範圍超出矩陣，已保留原值。|The pasted data does not fit in the matrix. Original values retained.
+圖片無法顯示|The image cannot be shown
+圖片載入中…|Loading image…
+SVG 過大，無法顯示|The SVG is too large to show
+SVG 載入中…|Loading SVG…
+更新被伺服器拒絕|Update rejected by the server
+同步資料持續無效，已停止自動重連；請先匯出白板 JSON。|Sync data is still invalid, so reconnecting has stopped. Export the board as JSON first.
+JSON 檔案格式錯誤。|Invalid JSON file.
+無法讀取檔案。|Could not read the file.
+匯入會取代目前白板的所有內容，且無法復原。要繼續嗎？|Importing replaces everything on this board and cannot be undone. Continue?
+已取消匯入。|Import cancelled.
+匯入失敗。|Import failed.
+沒有可匯入的內容。|There is nothing to import.
+匯入內容沒有任何物件。|The import contains no objects.
+匯入物件超過 10,000 個上限。|The import exceeds the 10,000-item limit.
+匯入結果格式錯誤。|The import result is invalid.
+取代整個白板時只能匯入一份白板 JSON。|Only one board JSON can be imported when replacing the whole board.
+白板 JSON 沒有任何物件。|The board JSON contains no objects.
+不是有效的白板 JSON。|This is not a valid board JSON.
+沒有可匯入的圖片。|There is no image to import.
+圖片無法解碼。|The image could not be decoded.
+無法解碼圖片。|Could not decode the image.
+圖片尺寸無效。|The image size is invalid.
+圖片檔案超過 20 MB。|The image file is larger than 20 MB.
+此環境無法讀取圖片。|Images cannot be read here.
+圖片缺少 dataUrl。|The image has no dataUrl.
+不是有效的 SVG。|This is not a valid SVG.
+SVG 檔案超過 2 MB。|The SVG file is larger than 2 MB.
+沒有可匯入的 Markdown。|There is no Markdown to import.
+Markdown 原始內容不得超過 1 MB。|Markdown source must be 1 MB or less.
+沒有可匯入的文字。|There is no text to import.
+文字不得超過 1 MB。|Text must be 1 MB or less.
+文字檔超過 1 MB。|The text file is larger than 1 MB.
+HTML 中沒有可匯入的內容。|There is nothing to import in the HTML.
+HTML 匯入需要匯入服務。|HTML can only be imported through the import service.
+JSON 檔案超過 25 MB。|The JSON file is larger than 25 MB.
+檔案無效。|The file is invalid.
+未知|unknown
+名稱|Name
+匯入選項格式錯誤。|The import options are invalid.
+匯入選項過多。|Too many import options.
+匯入類型格式錯誤。|The import type is invalid.
+匯入資料格式錯誤。|The import data is invalid.
+匯入資料缺少 kind。|The import data has no kind.
+匯入資料缺少 text。|The import data has no text.
+匯入資料缺少 json。|The import data has no json.
+匯入資料缺少 html。|The import data has no html.
+匯入資料缺少檔案。|The import data has no file.
+不支援的訊息類型。|Unsupported message type.
+Importer 必須是物件。|An importer must be an object.
+Importer id 格式錯誤。|The importer id is invalid.
+Importer 需要 detect() 與 parse()。|An importer needs detect() and parse().
+Importer 數量過多。|Too many importers.
+Importer 沒有傳回結果。|The importer returned no result.
+Importer 結果缺少 elements。|The importer result has no elements.
+若要建立單一數值節點或 BST，請切換為「數值列表」模式。|To build a single value or a BST, switch to “Value list” mode.
+自動模式會把每行一個整數視為父節點陣列；若這是要建樹的數值（如 BST），請切換為「數值列表」模式。|Automatic mode reads one integer per line as a parent array. If these are values for a tree (such as a BST), switch to “Value list” mode.
+樹的輸入數值過多。|Tree input contains too many values.
+樹的輸入資料無法還原。|Tree source cannot be restored.
+樹的節點修改指向不存在的節點。|Tree node override points to an unknown node.
+樹的邊權修改指向不存在的邊。|Tree edge-weight override points to an unknown edge.
+樹的節點修改無效。|Saved tree node overrides are invalid.
+樹的節點修改位置無效。|Saved tree node override path is invalid.
+樹的邊權修改無效。|Saved tree edge-weight overrides are invalid.
+樹的邊權修改位置無效。|Saved tree edge-weight override path is invalid.
+樹的輸入模式無效。|Saved tree input mode is invalid.
+樹的編號方式無效。|Saved tree numbering is invalid.
+自動存檔沒有物件清單。|Autosave does not contain an elements array.
+瀏覽器裡沒有這張白板的存檔。|IndexedDB has no saved board.
+瀏覽器資料庫被其他分頁占用。|IndexedDB is blocked.
+瀏覽器資料庫存取失敗。|IndexedDB transaction failed.
+登入已失效，請重新登入。|Unauthorized.
+雲端登入尚未設定。|Authentication is not configured.
+雲端尚未設定允許的網址。|Authentication origins are not configured.
+雲端儲存尚未設定。|Cloud board storage is not configured.
+這個網址不能使用雲端功能。|Origin is not allowed.
+雲端服務無法完成這個操作。|The request could not be completed.
+雲端不支援這個操作。|Method not allowed.
+找不到這個白板。|Board not found.
+找不到這個項目。|Not found.
+只有擁有者可以這麼做。|Owner access is required.
+白板數量已達上限。|Board limit reached.
+白板清單的位置無效。|Board list offset is invalid.
+送出的資料過大。|Request body is too large.
+送出的資料格式錯誤。|Invalid JSON body.
+白板已刪除，但內容尚未清除完畢。請再刪除一次。|Board access is revoked, but stored content cleanup failed. Retry deletion to finish cleanup.
+請輸入有效的電子郵件。|Enter a valid email address.
+找不到已驗證這個電子郵件的帳號。|No account with that verified email was found.
+權限只能是編輯者或檢視者。|Role must be editor or viewer.
+擁有者不需要加入成員。|The owner does not need a member entry.
+找不到這位成員，請先用電子郵件加入。|Member not found. Add members by verified email first.
+成員人數已達上限。|Board member limit reached.
+分享連結無效或已過期。|Share link is invalid or expired.
+分享連結的期限須為 1 到 90 天。|Link expiry must be between 1 and 90 days.
+分享連結數量已達上限。|Active share link limit reached.
 `.trim().split("\n");
 const TRADITIONAL_TO_ENGLISH = new Map(translationLines.map(line => {
     const split = line.indexOf("|");
@@ -695,9 +802,27 @@ const ENGLISH_TO_TRADITIONAL = new Map(
     [...TRADITIONAL_TO_ENGLISH].map(([traditional, english]) => [english, traditional])
 );
 
+/** Messages that end in a reason or a name; the reason is translated as well. */
+const PREFIXES = [
+    ["匯入失敗：", "Import failed: "],
+    ["無法開啟上次的雲端白板：", "Could not open your last cloud board: "],
+    ["無法開啟分享白板：", "Could not open shared board: "],
+    ["樹的資料無效：", "Saved tree data is invalid: "],
+    ["未知的圖輸入格式：", "Unknown graph input format: "],
+    ["不支援的白板物件類型：", "Unsupported board item type: "],
+    ["不支援的檔案類型：", "Unsupported file type: "],
+    ["不支援的匯入類型：", "Unsupported import type: "],
+    ["未知的匯入類型：", "Unknown import type: "],
+    ["Importer 已存在：", "Importer already exists: "]
+];
+
 function translateLine(value, locale) {
     const dictionary = locale === "zh-TW" ? ENGLISH_TO_TRADITIONAL : TRADITIONAL_TO_ENGLISH;
     if (dictionary.has(value)) return dictionary.get(value);
+    for (const pair of PREFIXES) {
+        const [from, to] = locale === "zh-TW" ? [pair[1], pair[0]] : pair;
+        if (value.startsWith(from) && value.length > from.length) return to + translateLine(value.slice(from.length), locale);
+    }
     let match;
     // "<known label> <number>", e.g. numbered layer names such as "矩形 2" / "Rectangle 2".
     if ((match = value.match(/^(.+) (\d+)$/)) && dictionary.has(match[1])) return dictionary.get(match[1]) + " " + match[2];
@@ -733,8 +858,6 @@ function translateLine(value, locale) {
         if ((match = value.match(/^未同步草稿：(.+)$/))) return "Unsynced draft: " + match[1];
         if ((match = value.match(/^確定清除「(.+)」的未同步草稿？此操作無法復原。$/))) return "Clear unsynced draft “" + match[1] + "”? This cannot be undone.";
         if (value.startsWith("無法載入雲端清單（") && value.endsWith("）。仍可下載本機草稿。")) return "Could not load cloud boards (" + translateLine(value.slice("無法載入雲端清單（".length, -"）。仍可下載本機草稿。".length), locale) + "). The local draft is still available to download.";
-        if (value.startsWith("無法開啟上次的雲端白板：")) return "Could not open your last cloud board: " + translateLine(value.slice("無法開啟上次的雲端白板：".length), locale);
-        if (value.startsWith("無法開啟分享白板：")) return "Could not open shared board: " + translateLine(value.slice("無法開啟分享白板：".length), locale);
         if (value.includes("；新白板的清理尚未完成：")) {
             const parts = value.split("；新白板的清理尚未完成：");
             return translateLine(parts[0], locale) + "; cleanup of the new board is still pending: " + translateLine(parts[1], locale);
@@ -751,7 +874,6 @@ function translateLine(value, locale) {
         if ((match = value.match(/^(\d+) 個節點無法從根到達$/))) return match[1] + (match[1] === "1" ? " node is" : " nodes are") + " unreachable from the root.";
         if ((match = value.match(/^(\d+) 個節點無法連通。$/))) return match[1] + (match[1] === "1" ? " node is" : " nodes are") + " disconnected.";
         if ((match = value.match(/^有 (\d+) 個節點無法連通。$/))) return match[1] + (match[1] === "1" ? " node is" : " nodes are") + " disconnected.";
-        if ((match = value.match(/^節點數不可超過 (\d+)$/))) return "Node limit: " + match[1] + ".";
         if ((match = value.match(/^第 (\d+) 行：(.+) 須為非負整數。$/))) return "Line " + match[1] + ": " + (match[2] === "鄰居數" ? "neighbor count" : match[2]) + " must be a non-negative integer.";
         if ((match = value.match(/^第 (\d+) 行：(.+) 超出安全範圍。$/))) return "Line " + match[1] + ": " + (match[2] === "鄰居數" ? "neighbor count" : match[2]) + " is out of range.";
         if ((match = value.match(/^已下載 (\d+) 張白板。$/))) return "Downloaded " + match[1] + (match[1] === "1" ? " board." : " boards.");
@@ -760,7 +882,7 @@ function translateLine(value, locale) {
         if ((match = value.match(/^已忽略第 (\d+) 行起的資料$/))) return "Ignored the data from line " + match[1];
         if ((match = value.match(/^還差 (\d+) 條邊$/))) return match[1] + (match[1] === "1" ? " edge" : " edges") + " to go";
         if ((match = value.match(/^第 (\d+) 行鄰居數宣告 (\d+)，實際有 (\d+) 個。$/))) return "Line " + match[1] + " declares " + match[2] + (match[2] === "1" ? " neighbor but has " : " neighbors but has ") + match[3] + (match[3] === "1" ? " neighbor." : " neighbors.");
-        if ((match = value.match(/^第 (\d+) 行：(.+)$/)) && dictionary.has(match[2])) return "Line " + match[1] + ": " + dictionary.get(match[2]);
+        if ((match = value.match(/^第 (\d+) 行：(.+)$/))) return "Line " + match[1] + ": " + translateLine(match[2], locale);
         if ((match = value.match(/^父節點陣列須有且僅有一個根節點；目前為 (\d+) 個。$/))) return "Parent array must have exactly one root; found " + match[1] + ".";
         if ((match = value.match(/^樹須有且僅有一個根節點；目前為 (\d+) 個。$/))) return "Tree must have exactly one root; found " + match[1] + ".";
         if ((match = value.match(/^節點 (.+) 有多個父節點或重複邊。$/))) return "Node " + match[1] + " has multiple parents or duplicate edges.";
@@ -768,14 +890,12 @@ function translateLine(value, locale) {
         if ((match = value.match(/^樹邊資料上限為 (\d+) 行。$/))) return "Tree edge data limit: " + match[1] + " rows.";
         if ((match = value.match(/^正在建立雲端白板「(.+)」$/))) return "Creating cloud board “" + match[1] + "”";
         if ((match = value.match(/^雲端服務回應 (\d+)$/))) return "Cloud service returned " + match[1];
-        if (value.startsWith("匯入失敗：")) return "Import failed: " + value.slice("匯入失敗：".length);
-        if (value.startsWith("自動存檔解析失敗：")) return "Autosave data could not be parsed: " + value.slice("自動存檔解析失敗：".length);
-        if (value.startsWith("無法還原自動存檔：")) return "Could not restore autosave: " + value.slice("無法還原自動存檔：".length);
-        if (value.startsWith("未知的圖輸入格式：")) return "Unknown graph input format: " + value.slice("未知的圖輸入格式：".length);
-        if (value.startsWith("不支援的白板物件類型：")) return "Unsupported board item type: " + value.slice("不支援的白板物件類型：".length);
-        if (value.startsWith("無法清除暫存：")) return "Could not clear the cache: " + value.slice("無法清除暫存：".length);
         if ((match = value.match(/^偵測到 (\d+) 份損毀自動儲存的備份。$/))) return "Found " + match[1] + (match[1] === "1" ? " backup of a corrupted autosave." : " backups of corrupted autosaves.");
         if ((match = value.match(/^清空 (\d+) 個有內容的儲存格？（可用 Ctrl\+Z 復原）$/))) return "Clear " + match[1] + " non-empty " + (match[1] === "1" ? "cell" : "cells") + "? (Undo with Ctrl+Z.)";
+        if ((match = value.match(/^一次最多匯入 (\d+) 項。$/))) return "Up to " + match[1] + " items can be imported at once.";
+        if ((match = value.match(/^無法解析為(.+)：需要一列或一欄數值。$/))) return "Could not read a " + translateLine(match[1], locale) + ": expected one row or column of values.";
+        if ((match = value.match(/^(.+)必須是字串。$/))) return translateLine(match[1], locale) + " must be a string.";
+        if ((match = value.match(/^(.+)超過大小上限。$/))) return translateLine(match[1], locale) + " exceeds the size limit.";
         if ((match = value.match(/^(.+) 需介於 (\S+) ～ (\S+)（含物件(寬|高)度）$/))) return translateLine(match[1], locale) + " must be between " + match[2] + " and " + match[3] + " (including the object " + (match[4] === "寬" ? "width" : "height") + ").";
         if ((match = value.match(/^(.+) 需介於 (\S+) ～ (\S+) 度$/))) return translateLine(match[1], locale) + " must be between " + match[2] + " and " + match[3] + " degrees.";
         if ((match = value.match(/^(.+) 需介於 (\S+) ～ (\S+)$/))) return translateLine(match[1], locale) + " must be between " + match[2] + " and " + match[3] + ".";
@@ -797,11 +917,6 @@ function translateLine(value, locale) {
         if ((match = value.match(/^Edit values in (\d+) selected cells?$/))) return "編輯選取的 " + match[1] + " 格內容";
         if ((match = value.match(/^(.+) content$/))) return translateLine(match[1], locale) + "內容";
         if ((match = value.match(/^Selected (\d+) cells?$/))) return "已選取 " + match[1] + " 格";
-        if (value.startsWith("Import failed: ")) return "匯入失敗：" + value.slice("Import failed: ".length);
-        if (value.startsWith("Autosave data could not be parsed: ")) return "自動存檔解析失敗：" + value.slice("Autosave data could not be parsed: ".length);
-        if (value.startsWith("Could not restore autosave: ")) return "無法還原自動存檔：" + value.slice("Could not restore autosave: ".length);
-        if (value.startsWith("Unknown graph input format: ")) return "未知的圖輸入格式：" + value.slice("Unknown graph input format: ".length);
-        if (value.startsWith("Unsupported board item type: ")) return "不支援的白板物件類型：" + value.slice("Unsupported board item type: ".length);
         if ((match = value.match(/^Cloud service returned (\d+)$/))) return "雲端服務回應 " + match[1];
         if ((match = value.match(/^Header declares (\d+) edges?, but (\d+) rows? (?:was|were) found\.$/))) return "標頭宣告 " + match[1] + " 條邊，實際有 " + match[2] + " 行。";
         if ((match = value.match(/^Weight on line (\d+) must be a finite number\.$/))) return "第 " + match[1] + " 行權重須為有限數值。";
@@ -825,11 +940,8 @@ function translateLine(value, locale) {
         if ((match = value.match(/^Neighbor IDs on line (\d+) must be safe integers\.$/))) return "第 " + match[1] + " 行鄰居編號須為安全整數。";
         if ((match = value.match(/^Neighbor IDs on line (\d+) must be between (\d+) and (\d+)\.$/))) return "第 " + match[1] + " 行鄰居編號須介於 " + match[2] + " 至 " + match[3] + "。";
         if ((match = value.match(/^Unsynced draft: (.+)$/))) return "未同步草稿：" + match[1];
-        if ((match = value.match(/^Clear unsynced draft “(.+)”? This cannot be undone\.$/))) return "確定清除「" + match[1] + "」的未同步草稿？此操作無法復原。";
         if ((match = value.match(/^(\d+) nodes? (?:are|is) unreachable from the root\.$/))) return "有 " + match[1] + " 個節點無法從根節點到達。";
         if (value.startsWith("Could not load cloud boards (") && value.endsWith("). The local draft is still available to download.")) return "無法載入雲端清單（" + translateLine(value.slice("Could not load cloud boards (".length, -"). The local draft is still available to download.".length), locale) + "）。仍可下載本機草稿。";
-        if (value.startsWith("Could not open your last cloud board: ")) return "無法開啟上次的雲端白板：" + translateLine(value.slice("Could not open your last cloud board: ".length), locale);
-        if (value.startsWith("Could not open shared board: ")) return "無法開啟分享白板：" + translateLine(value.slice("Could not open shared board: ".length), locale);
         if (value.includes("; cleanup of the new board is still pending: ")) {
             const parts = value.split("; cleanup of the new board is still pending: ");
             return translateLine(parts[0], locale) + "；新白板的清理尚未完成：" + translateLine(parts[1], locale);
@@ -837,8 +949,14 @@ function translateLine(value, locale) {
         if ((match = value.match(/^(\d+)\. Expires (.+)$/))) return match[1] + ". 到期 " + match[2];
         if ((match = value.match(/^Line (\d+): (.+) must be a non-negative integer\.$/))) return "第 " + match[1] + " 行：" + (match[2] === "neighbor count" ? "鄰居數" : match[2]) + " 須為非負整數。";
         if ((match = value.match(/^Line (\d+): (.+) is out of range\.$/))) return "第 " + match[1] + " 行：" + (match[2] === "neighbor count" ? "鄰居數" : match[2]) + " 超出安全範圍。";
+        if ((match = value.match(/^Line 1 will become ([\d ]+)$/))) return "第一行會改為 " + match[1];
+        if ((match = value.match(/^Ignored the data from line (\d+)$/))) return "已忽略第 " + match[1] + " 行起的資料";
+        if ((match = value.match(/^(\d+) edges? to go$/))) return "還差 " + match[1] + " 條邊";
+        if ((match = value.match(/^Downloaded (\d+) boards?\.$/))) return "已下載 " + match[1] + " 張白板。";
+        if ((match = value.match(/^Restored (\d+) boards?; switch at the top left\.$/))) return "已還原 " + match[1] + " 張白板，可從左上角切換。";
         if ((match = value.match(/^Node IDs on line (\d+) must be between (\d+) and (\d+)\.$/))) return "第 " + match[1] + " 行節點編號須介於 " + match[2] + " 至 " + match[3] + "。";
         if ((match = value.match(/^Line (\d+) declares (\d+) neighbors? but has (\d+) neighbors?\.$/))) return "第 " + match[1] + " 行鄰居數宣告 " + match[2] + "，實際有 " + match[3] + " 個。";
+        if ((match = value.match(/^Line (\d+): (.+)$/))) return "第 " + match[1] + " 行：" + translateLine(match[2], locale);
         if ((match = value.match(/^Adjacency list must contain (\d+) non-empty rows?\.$/))) return "鄰接列表須有 " + match[1] + " 行非空資料。";
         if ((match = value.match(/^For N=(\d+), provide (\d+) edges?\.$/))) return "N=" + match[1] + " 時，需提供 " + match[2] + " 條邊。";
         if ((match = value.match(/^Node limit: (\d+)\.$/))) return "節點數上限為 " + match[1] + "。";
@@ -847,9 +965,13 @@ function translateLine(value, locale) {
         if ((match = value.match(/^Node (.+) has multiple parents or duplicate edges\.$/))) return "節點 " + match[1] + " 有多個父節點或重複邊。";
         if ((match = value.match(/^Parent ID for node (.+) is out of range\.$/))) return "節點 " + match[1] + " 的父節點編號超出範圍。";
         if ((match = value.match(/^Creating cloud board “(.+)”$/))) return "正在建立雲端白板「" + match[1] + "」";
-        if (value.startsWith("Could not clear the cache: ")) return "無法清除暫存：" + value.slice("Could not clear the cache: ".length);
         if ((match = value.match(/^Found (\d+) backups? of (?:a )?corrupted autosaves?\.$/))) return "偵測到 " + match[1] + " 份損毀自動儲存的備份。";
         if ((match = value.match(/^Clear (\d+) non-empty cells?\? \(Undo with Ctrl\+Z\.\)$/))) return "清空 " + match[1] + " 個有內容的儲存格？（可用 Ctrl+Z 復原）";
+        if ((match = value.match(/^Up to (\d+) items can be imported at once\.$/))) return "一次最多匯入 " + match[1] + " 項。";
+        if ((match = value.match(/^Could not read a (.+): expected one row or column of values\.$/))) return "無法解析為" + translateLine(match[1], locale) + "：需要一列或一欄數值。";
+        if ((match = value.match(/^Title must be 1 to (\d+) characters\.$/))) return "名稱長度須為 1–" + match[1] + " 個字元。";
+        if ((match = value.match(/^(.+) must be a string\.$/))) return translateLine(match[1], locale) + "必須是字串。";
+        if ((match = value.match(/^(.+) exceeds the size limit\.$/))) return translateLine(match[1], locale) + "超過大小上限。";
         if ((match = value.match(/^(.+) must be between (\S+) and (\S+) \(including the object (width|height)\)\.$/))) return translateLine(match[1], locale) + " 需介於 " + match[2] + " ～ " + match[3] + "（含物件" + (match[4] === "width" ? "寬" : "高") + "度）";
         if ((match = value.match(/^(.+) must be between (\S+) and (\S+) degrees\.$/))) return translateLine(match[1], locale) + " 需介於 " + match[2] + " ～ " + match[3] + " 度";
         if ((match = value.match(/^(.+) must be between (\S+) and (\S+)\.$/))) return translateLine(match[1], locale) + " 需介於 " + match[2] + " ～ " + match[3];

@@ -2,7 +2,8 @@
  * Names and rows of the layer list, without any DOM.
  *
  * A layer is called, in this order: the name the user gave it (`element.label`), the first words of a text
- * or Markdown element, or its type plus a running number (矩形 2). Ids never show up in a name.
+ * or Markdown element, or its type plus a running number (矩形 2). Ids never show up in a name, unless the user
+ * typed something like one (`element.labelIsCustom`, set since names are typed in the layer list).
  *
  * Type names carry both languages here because the interface translator skips layer names (they may be the
  * user's own words).
@@ -50,7 +51,8 @@ const TYPE_AND_ID = /^[a-z]+\s*#\s*[0-9a-f-]{4,}$/i;
 export function customLayerName(el) {
     if (typeof el.label !== 'string') return '';
     const label = el.label.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\ufeff\ufffd]+/g, ' ').trim();
-    if (!label || DEFAULT_LABELS.has(label.toLowerCase())) return '';
+    if (el.labelIsCustom) return label;
+    if (DEFAULT_LABELS.has(label.toLowerCase())) return '';
     return UUID.test(label) || MACHINE_NAME.test(label) || TYPE_AND_ID.test(label) ? '' : label;
 }
 

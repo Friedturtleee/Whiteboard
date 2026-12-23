@@ -152,7 +152,7 @@ export class ImportService {
             return { kind: 'image', dataUrl, mime, ...base };
         }
         if (mime === 'application/json' || /\.json$/i.test(name)) {
-            if (size > IMPORT_LIMITS.maxJsonLength) throw importError('JSON 檔案超過 25 MB。');
+            if (size > IMPORT_LIMITS.maxJsonLength) throw importError('檔案超過 25 MB，請改用「備份與還原」開啟。');
             const text = await readText(file);
             let json;
             try { json = JSON.parse(text); } catch { throw importError('JSON 檔案格式錯誤。'); }
@@ -402,6 +402,8 @@ export class ImportService {
         if (app.elements.length > 0 && !(await confirm('匯入會取代目前白板的所有內容，且無法復原。要繼續嗎？'))) {
             throw importError('已取消匯入。');
         }
+        if (await app._mayOverwriteDamagedSave?.() === false) throw importError('已取消匯入。');
+        app._keepOpenEdits?.();          // an editor closed later would put its object on the new board
         app._skipAutosave = true;
         try {
             Serializer.loadJSONData(app, board);

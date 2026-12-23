@@ -23,24 +23,25 @@ npm run test:browser
   - 自己的 JS／CSS 一律以 `檔名?v=發布時間` 載入（`<head>` 第一段 script：用頁面的 Last-Modified 產生 import map 與 preload），因為 Cloudflare 會讓瀏覽器保留檔案 4 小時。**import 不要自己加 `?v=`**，同一個檔案會變成兩份。新增、刪除或改名 `js/` 的檔案後執行 `node tools/module-list.mjs`（`upload-to-github.cmd` 也會執行），新增 CSS 則加進 `STYLES`；`tests/page-files.test.js` 會檢查。
   - 圖示字型只下載 `icon_names` 列出的圖示，用到新圖示要按字母順序加進去。文字物件專用的字型由 `js/core/WebFonts.js` 用到才下載。
   - 啟動失敗時先自動重新下載所有檔案一次，仍失敗才顯示錯誤畫面；啟動後的錯誤只顯示提示，不蓋住白板。
+  - `window.__whiteboard` 必須在 `new App()` 之後才設定，載入流程以它判斷啟動完成。啟動後 `index.html` 才把 `WHITEBOARD_FILES` 送給 `sw.js`，整批檔案到齊後一次換成新的離線版本；不要改回逐檔取代。跨網域的樣式與字型要加 `crossorigin`，否則 `sw.js` 看不到狀態碼，就不會保存。`404.html` 會出現在任何深度的網址，連結必須以 `/` 開頭。
 - `js/app.js`：`App` 主控制器。建立所有 manager/UI 元件，負責指標／鍵盤事件分派與元素建立流程。其餘功能拆在 `js/app/`（見下方「App 模組與工具」）。
-- `js/app/`：以 mixin 方式安裝到 `App.prototype` 的功能模組——`CameraView`（縮放動畫、滾輪、雙指）、`DataEditor`（側邊編輯器的共用流程與矩陣／堆疊／佇列）、`StructureEditor`（圖／樹編輯器與畫布上的節點操作）、`MarkdownEditor`（Markdown 側欄編輯器，文字操作在 `js/core/MarkdownEditing.js`）、`ElementDialogs`（關閉目前的編輯器）、`InlineEditing`（畫布上的文字與儲存格編輯器）、`MatrixCells`（儲存格選取、導覽、剪貼簿）、`MatrixMarks`（儲存格標記，存在 `highlights`）、`Settings`、`Autosave`；共用常數在 `constants.js`。
-- `js/app/`：以 mixin 方式安裝到 `App.prototype` 的功能模組——`CameraView`（縮放動畫、滾輪、雙指）、`DataEditor`（側邊編輯器的共用流程與矩陣／堆疊／佇列）、`StructureEditor`（圖／樹編輯器與畫布上的節點操作）、`MarkdownEditor`（Markdown 側欄編輯器，文字操作在 `js/core/MarkdownEditing.js`）、`ElementDialogs`（關閉目前的編輯器）、`InlineEditing`（畫布上的文字與儲存格編輯器）、`MatrixCells`（儲存格選取、導覽、剪貼簿）、`LineConnections`（線段／箭頭的吸附、跟隨與脫離；端點停在節點圓周）、`SequenceKeys`（堆疊／佇列項目的鍵盤操作）、`Settings`、`Autosave`；共用常數在 `constants.js`。
+- `js/app/`：以 mixin 方式安裝到 `App.prototype` 的功能模組——`CameraView`（縮放動畫、滾輪、雙指）、`DataEditor`（側邊編輯器的共用流程與矩陣／堆疊／佇列）、`StructureEditor`（圖／樹編輯器與畫布上的節點操作）、`MarkdownEditor`（Markdown 側欄編輯器，文字操作在 `js/core/MarkdownEditing.js`）、`ElementDialogs`（關閉目前的編輯器）、`InlineEditing`（畫布上的文字與儲存格編輯器）、`MatrixCells`（儲存格選取、導覽、剪貼簿）、`MatrixMarks`（儲存格標記，存在 `highlights`）、`MatrixSums`（矩陣的前綴和與差分，以 BigInt 精確計算，含小數）、`ObjectCommands`（複製、貼上、再製與刪除整個物件）、`LineConnections`（線段／箭頭的吸附、跟隨與脫離；端點停在節點圓周）、`SequenceKeys`（堆疊／佇列項目的鍵盤操作）、`Settings`、`Autosave`；共用常數在 `constants.js`。
 - `js/tools/`：可插拔畫布工具（`ToolRegistry`）。畫筆 `PenTool`、橡皮擦 `EraserTool` 在這裡；新工具實作 `pointerDown/Move/Up/cancel` 後 `app.tools.register()` 即可，不必改 `app.js`。
 - `js/import/`：匯入系統（貼上、拖放、匯入視窗、`window.CPWhiteboard` 與 postMessage 橋接），見 [匯入 API](import-api.md)。
 - `js/canvas/Renderer.js`：dirty flag + `requestAnimationFrame` 繪圖循環；按照 `zIndex` 畫元素，再畫選取視覺效果。內容很多時，平移與縮放改由 `js/canvas/SceneCache.js` 移動上一張完整畫面，再分段重畫清晰版；停下 200 ms 後一定直接重畫一次。改變內容要呼叫 `markDirty()`，只改視角時呼叫 `requestFrame()`。
 - `js/core/`：共用模型與狀態管理（元素基底、選取、圖層、變形、歷史紀錄、序列化）。
 - `js/elements/`：一般形狀、文字、Markdown、筆跡、矩陣、Stack、Queue、Mermaid。
-- `js/graph/`：圖與樹（以邊或父節點表示）的解析（`StructureInput.js`）、版面配置、繪製與元素狀態；逐步示範的演算法是純函式：圖在 `Algorithms.js`、矩陣在 `GridAlgorithms.js`，由 `js/ui/AlgorithmPlayer.js` 播放（顏色放在元素的 `overlay`，不存檔）；`js/tree/`：由數值建立的樹（BST／AVL／紅黑樹／層序二元樹）與舊存檔。
-- `js/graph/`：圖與樹（以邊或父節點表示）的解析（`StructureInput.js`）、版面配置、繪製與元素狀態；`js/tree/`：由數值建立的樹（BST／AVL／紅黑樹／層序二元樹）與舊存檔。線段樹、二元堆積、樹狀陣列、Trie、並查集由 `js/graph/StructureGenerators.js` 產生一般的 `GraphElement`，輸入與選項存在 `source`；在畫布上手動改名、改權重或加邊後就清除 `source`，成為一般的圖。
+- `js/graph/`：圖與樹（以邊或父節點表示）的解析（`StructureInput.js`）、版面配置、繪製與元素狀態；`js/tree/`：由數值建立的樹（BST／AVL／紅黑樹／層序二元樹）與舊存檔。逐步示範的演算法是純函式：圖在 `Algorithms.js`、矩陣在 `GridAlgorithms.js`，由 `js/ui/AlgorithmPlayer.js` 播放（顏色放在元素的 `overlay`，不存檔）。線段樹、二元堆積、樹狀陣列、Trie、並查集由 `js/graph/StructureGenerators.js` 產生一般的 `GraphElement`，輸入與選項存在 `source`；在畫布上手動改名、改權重或加邊後就清除 `source`，成為一般的圖。
 - `js/import/`：匯入系統（貼上、拖放、「匯入」對話框、`window.CPWhiteboard` 與 Chrome 插件用的 `postMessage` bridge）；importer 可註冊擴充。格式與安全限制見 [匯入 API](import-api.md)。
 - `js/ui/`：畫布外的介面。
   - `Toolbar.js`：左側九個按鈕（手機為底部列）。圖形與矩陣類是群組按鈕，`data-tool` 為最後使用的工具，其餘在 `Flyout.js` 選單；4 與 5 都是「圖 / 樹」（`graph`）。切換到繪圖工具會清除選取。
   - `ToolOptions.js`：工具列旁的「下一個物件」選項（色彩、粗細、透明度），設定值定義在 `ToolSettings.js`。`PropertyPanel.js` 只處理已選取的物件，沒有選取時隱藏。兩者都由 `propertyPanel.update()` 更新。
   - `palette.js`：唯一的預設色票、最近使用的自訂色與色碼轉換；`ColorPalette.js` 是色票元件。元素的 `color` 直接存色碼，改色票不會影響既有白板。
-  - `LayerPanel.js`：圖層列表，入口是 `update()`；只渲染可見的列，收合時只更新數量。名稱、編號與筆跡分組的純邏輯在 `js/core/LayerNames.js`。使用者取的名稱存在 `element.label`；編號只在本次開啟期間固定，不會存檔。
+  - `PropertyEdit.js`：屬性面板的每一種修改都經過它：`preview()` 可呼叫多次，`commit()` 只留一個復原步驟，`cancel()` 完全還原；面板不直接改物件欄位。筆跡的外框由點算出，移動或縮放要改點。
+  - 快捷鍵的字母用 `ShortcutKey.js` 的 `shortcutKey(event)` 比對，否則非拉丁字母的鍵盤會失效；文字欄位的 keydown 用 `isImeKey()`（`js/core/InputMethod.js`）排除輸入法按鍵，只看 `isComposing` 在 Safari 不夠。
+  - `LayerPanel.js`：圖層列表，入口是 `update()`；只渲染可見的列，收合時只更新數量。名稱、編號與筆跡分組的純邏輯在 `js/core/LayerNames.js`。使用者取的名稱存在 `element.label`，並設 `labelIsCustom`（之後不再套用隱藏機器名稱的規則）；編號只在本次開啟期間固定，不會存檔。
   - `SidePanel.js`：所有編輯器共用的側欄外殼；`DataTextArea.js`：有行號與錯誤行標示的輸入框。
-  - `I18n.js`：預設語言跟隨瀏覽器（任何 zh 為繁體中文，其餘英文），設定中選過語言後以 `wb_language` 為準。Clerk 的登入視窗不翻譯（`FOREIGN_UI`），它用自己的語言檔 `js/vendor/clerk-zh-TW.js`。
+  - `I18n.js`：預設語言跟隨瀏覽器（任何 zh 為繁體中文，其餘英文），設定中選過語言後以 `wb_language` 為準。Clerk 的登入視窗不翻譯（`FOREIGN_UI`），它用自己的語言檔 `js/vendor/clerk-zh-TW.js`。「前綴：原因」這類訊息的前綴寫進 `PREFIXES`，原因會跟著翻譯；`tests/panels.test.js` 會檢查程式與雲端服務的訊息兩種語言都有。
 - `css/`：`colors.css` 是設計 token（觸控與手機尺寸也由 token 調整）；`main.css` 是整體基礎；`toolbar.css`、`panels.css` 是主要 UI；`side-panel.css`、`data-editor.css` 是編輯側欄；`arrange.css` 是對齊按鈕；`markdown.css` 是 Markdown 內容排版與編輯側欄。
 - `tests/regression.test.js`：Node 原生測試，放資料解析、模型、幾何與 undo/redo 回歸案例。
 - `test.js`：Puppeteer 瀏覽器 smoke/regression 測試。
@@ -69,12 +70,12 @@ index.html → App(js/app.js)
 
 - `core/Element.js`：所有元素共用的 id、bounds、旋轉座標、連接埠、樣式與基本 `serialize/deserialize`。
 - `core/SelectionManager.js`：選取陣列是 `selectedElements`；提供 `select`、`toggleSelect`、`addToSelection`、`clear` 等方法，沒有 `remove()`。
-- `core/History.js`：命令式 undo/redo。新增自訂歷史時，undo 與 redo 都要完整恢復模型、畫面依賴資料及相關連接線；push/undo/redo 也會排程自動儲存。若命令拋錯，命令應留在原堆疊，方便診斷／重試。
-- `core/Transform.js`：拖曳、縮放、旋轉、線端點操作的起始快照與完成資訊；App 在完成操作後建立 History 命令。拖曳與矩形類縮放可吸附到其他物件（`update()` 的 `snap` 參數；設定 `snapGuides`，按住 Alt／Ctrl 暫停）：對齊目標在手勢開始時收集一次，略過手寫筆跡與已連接的線；純幾何在 `core/Snapping.js`，輔助線由 `Renderer._drawGuides()` 畫。
+- `core/History.js`：命令式 undo/redo。新增自訂歷史時，undo 與 redo 都要完整恢復模型、畫面依賴資料及相關連接線；push/undo/redo 也會排程自動儲存。若命令拋錯，命令應留在原堆疊，方便診斷／重試。交給 `pushAdd()` 的陣列不要同時當成 `selectedElements`（選取會直接改它）。復原時以 id 找物件，因為跟隨別的分頁後，畫面上可能是另一個同 id 的物件。
+- `core/Transform.js`：拖曳、縮放、旋轉、線端點操作的起始快照與完成資訊；App 在完成操作後建立 History 命令。拖曳與矩形類縮放可吸附到其他物件（`update()` 的 `snap` 參數；設定 `snapGuides`，按住 Alt／Ctrl 暫停）：對齊目標在手勢開始時收集一次，略過手寫筆跡與已連接的線；純幾何在 `core/Snapping.js`，輔助線由 `Renderer._drawGuides()` 畫。縮放時 `onResize()` 可自行決定最後的寬高，位置一律由 `_anchorResized()` 計算，元素不要自己修正 x/y。拖曳中的大小以 `withinReach()` 限制，不會做出載入時被拒絕的尺寸。
 - `app/Arrange.js`：屬性面板的對齊／均分按鈕。`app/ImageExport.js`：匯出 PNG 與複製成圖片，有選取時只輸出選取的物件；兩者共用 `Serializer.js` 的 `renderElements()`。
-- `core/LayerManager.js`：圖層順序與 `zIndex` 重排，並建立對應歷史紀錄。
-- `core/Serializer.js`：JSON 匯入會先驗證並建立完整的新元素集合，成功後才取代目前畫布；成功匯入會清除舊歷史，避免 undo 操作到舊畫布。`core/WhiteboardElementValidation.js` 提供匯入與 Worker 共用的元素 schema 驗證；匯入限制為 25 MB、10,000 個元素、每筆跡 100,000 點，並限制座標和尺寸以避免資源耗盡。
-- `canvas/Camera.js`、`Grid.js`、`HitTest.js`：鏡頭座標、格線與共用命中測試。
+- `core/LayerManager.js`：圖層順序與 `zIndex` 重排，並建立對應歷史紀錄；四個移動方法可傳入一個或多個物件，多個物件整塊移動。`selectedElements` 是點選的順序，需要上下層順序時用 `_selectionInBoardOrder()`。
+- `core/Serializer.js`：JSON 匯入會先驗證並建立完整的新元素集合，成功後才取代目前畫布；成功匯入會清除舊歷史，避免 undo 操作到舊畫布。`core/WhiteboardElementValidation.js` 提供匯入與 Worker 共用的元素 schema 驗證；匯入限制為 25 MB、10,000 個元素、每筆跡 100,000 點，並限制座標和尺寸以避免資源耗盡。自己存的白板（自動存檔、備份）以 `saved: true` 載入：不限物件數，讀不出來的物件略過並回報數量，壞掉的視角忽略。畫布操作不能做出載入時會被拒絕的資料，上限從 `WhiteboardElementValidation.js` 匯入。
+- `canvas/Camera.js`、`Grid.js`、`HitTest.js`：鏡頭座標、格線與共用命中測試。畫面最小縮放是 `MIN_VIEW_ZOOM`；`MIN_CAMERA_ZOOM` 是存檔與雲端接受的下限，伺服器也在用，不要調高。
 
 ### 新增一種白板元素時
 
@@ -92,15 +93,26 @@ index.html → App(js/app.js)
 
 - 新功能請放在 `js/app/<Feature>.js`（class 方法會被 `installAppModules()` 複製到 `App.prototype`，同名方法重複定義會在載入時直接拋錯）或 `js/tools/`，不要再讓 `app.js` 變長。
 - 指標事件順序：`_onPointerDown` 先處理平移／右鍵，接著交給 `app.tools.pointerDown()`；被工具接手的手勢之後的 move/up 都只會送到該工具，`_cancelPointerInteraction()`（雙指縮放、失去 capture）會呼叫工具的 `cancel()`。
+- 手指按下就會完成的動作（放置文字、Markdown、圖、樹，替節點上色，關閉開著的面板）要經過 `_holdPress()` 等手指放開，因為第二根手指可能把它變成雙指縮放；新增這類工具時加進 `PLACING_TOOLS`（`js/app/CameraView.js`）。觸控筆操作時忽略手指。
+- 取代整張白板之前先呼叫 `_keepOpenEdits()`，否則還開著的編輯器會把舊物件放進新白板。復原／重做按鈕走 `_stepHistory()`，會先確認開著的編輯器。在畫布上修改正在編輯的元素時呼叫 `_joinOpenEdit(element)`，回傳 `true` 表示已併入那次編輯，不要再寫入歷史。
+- 連接點：`getConnectionPorts()` 與 `findNearestConnectionPort()` 必須一起覆寫。線是否跟著別的物件由 `connectedLines()`（`js/core/Transform.js`）判斷；刪除物件時不清掉連接資料，復原後線會重新接上。
 - `Renderer` 的 live layer：畫筆繪製、拖曳／縮放／旋轉時，其他元素先畫進離屏 bitmap，每幀只重畫正在變動的元素。若某個互動期間會改變「其他」元素的外觀，需呼叫 `renderer.endLiveLayer()` 或避免使用 live layer。
 - 畫筆點為 `{ x, y, p? }`，`p` 是觸控筆壓力（0..1，滑鼠／觸控沒有）。外框由 `js/vendor/perfect-freehand.js`（MIT）產生並依幾何指紋快取成 `Path2D`。
 
 - 匯入的物件放在畫面中央附近的空位（`js/core/FreeSpot.js`），不會疊在既有物件上；拖放則放在游標處。
 - 筆跡外框以第一個點為原點快取，平移不會重新計算。
-- 本機自動存檔：`js/core/AutosaveStore.js`（localStorage，約 5 MB）；放不下的大白板改存 IndexedDB（`js/core/BrowserDatabase.js`），localStorage 只留一筆指向它的記錄，讀回前載入畫面不會關閉。
-- 備份與還原：`js/app/Backup.js` 與 `js/core/BackupFile.js`。支援 File System Access 的瀏覽器把每張改過的白板寫進使用者選的資料夾（一張一個 JSON，不覆寫不是自己建立的檔案，白板刪除後檔案保留）；其他瀏覽器下載全部白板。還原只會新增白板。
+- 本機自動存檔：`js/core/AutosaveStore.js`（localStorage，約 5 MB）；放不下的大白板由 `js/core/StoredBoard.js` 分成每段 30,000 字存進 IndexedDB（Chrome 在重新整理時會丟掉超過 64 KB 的單筆寫入；舊版存成一整筆，仍可讀取），localStorage 只留一筆指向它的記錄。讀寫與刪除都經過這個檔案；`withStore()` 的寫入會立刻 `commit()`，所以一次交易的所有請求要同步發出。存檔損毀又沒有備份時，自動儲存維持暫停，要覆寫（點「未儲存」或匯入 JSON）都先經過 `_mayOverwriteDamagedSave()`；切換或新增白板時，畫面上新增的內容另存成新白板。
+- 同一張白板開在多個分頁：`js/app/OtherTabs.js` 的 `_synced` 記住這個分頁最後讀到或寫入的內容（`text`），以及它載入後在這裡的樣子（`own`；載入時程式自己會調整文字大小、線的端點，不能當成使用者的修改）。儲存前發現別的分頁存過，就用 `js/core/BoardMerge.js` 逐一物件合併；兩邊都改了同一個物件時，另一邊的版本存成副本。每次存檔帶有 `save: { id, after }`（`after` 是它接續的存檔，由新到舊）：兩個分頁同時存檔時，被蓋掉的一方會從 `_synced.previous` 重新合併。程式自己調整物件時包在 `_adjustBoard()` 裡。正在編輯的物件被別的分頁改過時，合併等編輯結束；物件被換掉後清除復原紀錄。寫入本機存檔一律走 `_writeAutosave()`，否則會蓋掉別的分頁。
+- 備份與還原：`js/app/Backup.js` 與 `js/core/BackupFile.js`。支援 File System Access 的瀏覽器把每張改過的白板寫進使用者選的資料夾（一張一個 JSON，不覆寫不是自己建立的檔案，白板刪除後檔案保留）；其他瀏覽器下載全部白板。還原只會新增白板，一張失敗不影響其他張。自動備份的設定（含檔案清單）以 IndexedDB 為準，所有分頁共用；每次執行在 `navigator.locks` 裡重新讀取，修改設定也要排隊。
 - Clerk 登入：以自己的 router 載入，登入登出都不重新整理頁面；用 Google 等方式登入會離開再回來，由 `CloudBoards._resumeSignIn()` 接續。
 - 雲端同步：`js/network/CloudBoards.js`（帳號、清單、切換白板、狀態）、`SharePanel.js`（分享）、`BoardCollaboration.js`（Yjs 連線）、`PendingUpdates.js`（伺服器尚未確認的修改，存在瀏覽器的 IndexedDB，下次開啟該白板時補送）、`Presence.js`（協作者頭像與游標；ID 由伺服器指派，沒有其他人在場時不送訊息，唯讀訪客只能看）。`js/vendor/yjs.js` 是 Yjs 13.6.31 與 lib0 0.2.117 的單檔打包，版本必須與 `server/package.json` 相同；重新產生：以 esbuild 打包一個 `export * from 'yjs'` 並匯出 `lib0/encoding` 的 `createEncoder, writeVarUint, writeVarUint8Array, toUint8Array, length` 與 `lib0/decoding` 的 `createDecoder, readVarUint, readVarUint8Array, hasContent` 的檔案（`--bundle --format=esm --minify`）。
+  - 共享格式在 `js/core/SharedElement.js`（瀏覽器與伺服器共用）：必須互相吻合的欄位（尺寸、矩陣內容、圖的節點與邊等）放在同一個 `content` 鍵，兩人同時修改時整份取一人的版本；只有「不論其他欄位是什麼都合法」的欄位才能列進 `FIELDS`，新欄位自動屬於 `content`。10 萬字以內的文字與 Markdown 逐字合併。欄位沒有值時寫成 `null`，不可刪除鍵。
+  - 共享文件的 `zIndex` 是固定位置（可以是小數），由 `js/core/ElementOrder.js` 的 `stackingPositions()` 決定，只有真正移動的物件會改變；本機的 `zIndex` 只是索引，不可直接寫進共享文件。
+  - 寫入共享文件一律經過 `_commit()`，每批最多 2 MB（伺服器拒收超過 5 MB 的訊息）；同一指令的多批以相同的 `step` 一次復原。尚未確認的更新依序留在 `outbox`。套用別人的修改前先寫入本機剛做的修改（`flushBeforeRemoteChange()`），拖曳途中除外。
+  - 協作者改了正在編輯的物件時由 `_mergeRemoteIntoEditor()` 合併，無法合併的文字存成副本；新的畫布內編輯器要在 `_inlineEdit` 提供 `value` 與 `reopen`。
+  - 切換白板以 `boardOpenRevision` 決定誰有效，每個 `await` 之後都要確認。失敗後用 `_restoreAccess()` 還原唯讀狀態，不要先記住舊值。離開雲端白板一律經過 `_mayLeave()`。`connection.status` 只描述連線；雲端不收的內容記在 `syncError`，`localDirty` 表示畫面上有內容還沒進入共享文件。送上雲端前用 `BoardCollaboration.problemWith(elements)` 檢查。
+  - 伺服器對欄位的限制不可比 `validateWhiteboardElement` 嚴格，否則使用者會被踢出白板；上限改 `WhiteboardElementValidation.js` 匯出的常數，兩邊共用。伺服器只接受讀得到的 Yjs 內容（`rejectHiddenContent()`），可見內容上限 25 MB，資料庫裡的文件壓縮後上限 50 MB。房間信任 `X-Whiteboard-*` 標頭，所以 `handleWebSocket()` 不可轉送訪客的請求標頭。
+  - 測試：`tests/collaboration.test.js`、`tests/cloud-limits.test.js` 在 Node 執行真正的 `WhiteboardRoom` 與多個用戶端，新增物件類型時在 `STATES` 加入幾種合法狀態；真正的 Worker 環境用 `server/e2e.mjs`。
 
 ## 元素與資料結構
 
@@ -112,9 +124,11 @@ index.html → App(js/app.js)
 - `StackElement`、`QueueElement`：陣列式資料結構，共享 `core/DataTokens.js` 的 token 規則。
 - `GraphElement`：所有以邊或父節點表示的圖與樹。`parseStructure()`（`js/graph/StructureInput.js`，純函式）自動判斷格式、編號起點、有向與帶權，回傳資料或帶行號的錯誤。`layout`（`auto`／`tree`／`general`）決定畫成有根樹或一般圖，`rootId` 為使用者指定的根（`null` 為自動），`eulerTour` 顯示進出時間，`inputFormat` 為指定的格式；這些欄位都可省略，沒有 `layout` 的舊存檔保留原本的位置。
   - 文字與畫面是同一份資料：畫布上改名、改權重、加邊後一律呼叫 `syncText()` 重寫 `inputText`（含空白或符號的名稱加雙引號）。節點 `id` 不隨改名變動，因為連接線以 `node_<id>` 對應；重複而無法寫進文字的名稱只留在節點的 `label`。
+  - `parseStructure()` 對含 `null`／`none`／`nil` 的數值列表加上 `levelOrder: true`（層序二元樹）。文字本身指定的根由 `setStructure()` 寫入 `rootId`，`readStructureState()` 不會把它當成使用者選的根。修改格式判斷前，用大量輸入比較新舊結果。
+  - 演算法的權重全是整數時用 `BigInt`（不能和 `Infinity` 或一般數字相加，排序不能用相減）；每一步都保存整張圖，步數可能很多的演算法要設上限（`MAX_UPDATE_STEPS`）。
   - `relayout()` 會丟掉手動拖曳的位置；只改權重或標籤時 `setStructure()` 不會移動節點。
-- `TreeElement`：由數值建立的樹；`inputMode` 為 `values` 或 `level`（層序，`null` 表示空節點）。其他模式只為讀取舊存檔，第一次修改時由 `treeToGraph()` 換成同 id 的 `GraphElement`，復原會換回來。`TreeElement.deserialize()` 會重建節點物件，所以不要讓跨越重建的歷史命令只捕捉舊 node object；需使用路徑或可重建的識別方式。
-- 資料編輯器：`_openElementEditor()`（`js/app/DataEditor.js`）負責預覽、確認（一步復原）與取消（完全還原），新元素在確認時才寫入歷史。新的資料編輯器只需提供 `mount`、`update`、`draft`。
+- `TreeElement`：由數值建立的樹；`inputMode` 為 `values` 或 `level`（層序，`null` 表示空節點）。其他模式只為讀取舊存檔，第一次修改時由 `treeToGraph()` 換成同 id 的 `GraphElement`，復原會換回來。`TreeElement.deserialize()` 會重建節點物件，所以不要讓跨越重建的歷史命令只捕捉舊 node object；需使用路徑或可重建的識別方式。`TreeParser.listText()`（去掉個數行與 `root =`）只能用在新的輸入，讀舊存檔的 `buildFromText()` 不可使用。
+- 資料編輯器：`_openElementEditor()`（`js/app/DataEditor.js`）負責預覽、確認（一步復原）與取消（完全還原），新元素在確認時才寫入歷史。新的資料編輯器只需提供 `mount`、`update`、`draft`；可另外提供 `reload(edit)`，把畫布上的修改讀回輸入框。
 - `PenElement`：自由筆跡幾何存在 `points`；移動／縮放 undo 必須同步點座標，而不只是 element bounds。
 - `MarkdownElement`：Marked／KaTeX／highlight.js 產生 HTML，`MarkdownLayout` 讓瀏覽器排版一次後讀回每段文字、框線與公式的位置，直接以 Canvas 文字繪製（不是點陣圖）。使用者只控制寬度，高度永遠跟隨內容（`autoHeight`、`reflow()`）；`width / renderWidth` 是縮放比例，舊白板多半小於 1。
 - `ImageElement`：只存 `data:image/(png|jpeg|webp|gif);base64` 圖片（約 5 MB 上限，匯入時大圖會縮小重編碼），不載入遠端網址；縮放固定比例（`keepAspectRatio`）。
@@ -122,7 +136,7 @@ index.html → App(js/app.js)
 
 ### 輸入佔位符規則
 
-`core/DataTokens.js` 將全形／表意空格 `\u3000` 視為「明確空欄位」；一般 ASCII 空格、tab、逗號是分隔符，不代表空欄位。不要改成會把保留佔位符字串誤認成空值的 sentinel 比較。修改矩陣或 Stack/Queue 解析時，補上開頭、結尾、連續空欄及字面上類似 sentinel 的資料測試。
+`core/DataTokens.js` 將全形／表意空格 `\u3000` 視為「明確空欄位」；一般 ASCII 空格、tab、逗號是分隔符，不代表空欄位。不要改成會把保留佔位符字串誤認成空值的 sentinel 比較。修改矩陣或 Stack/Queue 解析時，補上開頭、結尾、連續空欄及字面上類似 sentinel 的資料測試。匯入時不要用 `trim()`，改用 `js/import/textUtils.js` 的 `trimRow()`／`trimRowEnd()`；含全形空格的文字一律視為沒有大小標頭。每段貼上的文字都會跑過所有匯入器的 `detect()`，正規表示式必須是線性時間。
 
 ### Markdown 能力與渲染路徑
 
@@ -130,9 +144,9 @@ index.html → App(js/app.js)
 - 流程：`MarkdownElement.renderToHTML()`（跳脫原始 HTML、只留安全 URL、KaTeX 前處理會先保護程式碼）→ `MarkdownLayout.layoutMarkdown()`（離屏容器 `.md-render-container`，樣式在 `css/markdown.css`）→ 繪圖指令清單 → `paintMarkdown()`。沒有第二條渲染路徑。
 - `MarkdownLayout` 只讀取文字、顏色、背景、框線、圓角、透明度、底線／刪除線、KaTeX 的 SVG、核取方塊與圖片；陰影、漸層、transform 與 `::before` 之類不會畫出來。計算後樣式依「標籤＋class 路徑」快取，所以不要用 `:nth-child` 之類的選擇器改變顏色或框線（表格的 `td + td` 已特別處理）。
 - 元素的 `color` 用於所有未指定顏色的文字，繪製時才套用，改色不必重排。
-- 網頁字型或圖片較晚載入時會自動重排。讀取存檔後，高度差在 3% 內會保留原值，避免不同電腦的字型造成無意義的同步。
+- 網頁字型或圖片較晚載入時會自動重排；每則筆記自己保留用到的圖片（`_images`），只重排正在等圖片的筆記。讀取存檔後，高度差在 3% 內會保留原值，避免不同電腦的字型造成無意義的同步。
 - 外部圖片只以匿名 CORS 載入，載入失敗時顯示替代文字，因此 PNG 匯出不會被污染。
-- 編輯器：`js/app/MarkdownEditor.js`，純文字操作在 `js/core/MarkdownEditing.js`（可在 Node 測試）。文字一律用 `document.execCommand('insertText')` 改，瀏覽器的 Ctrl+Z 才有效。一次編輯只有一個復原步驟；本機會自動儲存輸入中的內容，雲端白板則在完成時才送出（`_sharedDraft`；新筆記用 `_live`）。
+- 編輯器：`js/app/MarkdownEditor.js`，純文字操作在 `js/core/MarkdownEditing.js`（可在 Node 測試）。文字一律用 `document.execCommand('insertText')` 改，瀏覽器的 Ctrl+Z 才有效。`scanLines()` 逐行告知是否在程式碼區塊內，略過程式碼一律用它。編輯面板要等 `click` 才因為點了別的按鈕而關閉，用 `pointerdown` 會讓按鈕移位而收不到點擊。一次編輯只有一個復原步驟；本機會自動儲存輸入中的內容，雲端白板則在完成時才送出（`_sharedDraft`；新筆記用 `_live`）。
 - 為安全起見，原始 HTML 會被 escape，連結／圖片 URL 僅允許安全 scheme；不要為了支援任意 HTML 而移除這些限制。Mermaid 目前是獨立的 SVG 圖片元素；未使用的 Mermaid runtime 不載入，避免擴大 CDN 攻擊面。
 
 ## 修改慣例與高風險點
@@ -148,6 +162,7 @@ index.html → App(js/app.js)
 ## 部署邊界
 
 - 前端靜態資產位於 repository 根目錄（`index.html`、`js/`、`css/`）；`CNAME` 記錄自訂網域。repository 內沒有 Pages build workflow/config，因此只看 Git push 不能證明靜態網站已部署；應在實際託管平台確認該 commit 的部署狀態，必要時比對線上資產。
+- `upload-to-github.cmd` 遇到未完成的合併或衝突標記會停止，所以專案檔案不要有以 `<<<<<<< ` 或 `>>>>>>> ` 開頭的行。`dev-server.mjs` 只回應 localhost、127.0.0.1 與 [::1]，並以磁碟上的實際路徑檢查封鎖的資料夾。
 - Worker 設定位於 `server/wrangler.toml`，Worker 名稱為 `whiteboard-server`，入口 `server/src/index.js`。D1 migration 在 `server/migrations/`；D1 binding、Clerk secret、ticket secret、精確 CORS/authorized parties 與前端公開設定步驟見 `server/DEPLOYMENT.md`。
 - `server/src/auth.mjs` 驗證 Clerk Bearer token 並限制 authorized parties；`server/src/api.mjs` 執行 board owner/member ACL、唯讀分享連結與單次 WebSocket ticket。Worker WebSocket 每個訊息重查 ACL，Durable Object 另以 alarm 檢查休眠後連線；不依賴記憶體 socket Map。尚未完成實際部署設定和雙使用者驗收時，不可稱為 production-ready。
 - Worker 若使用手動 Wrangler 部署，Git push 不會自動發布 Worker；只有 Cloudflare Workers Builds 已連接此 repository/branch 時，push 才會觸發 Worker build。部署 Worker 可能影響線上服務，沒有使用者明確要求時只檢查、不部署。

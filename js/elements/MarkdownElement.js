@@ -9,6 +9,7 @@
  *   width / renderWidth  scale of the note (boards saved by older versions are usually below 1)
  */
 import { Element } from '../core/Element.js';
+import { scanLines } from '../core/MarkdownEditing.js';
 import { i18n } from '../ui/I18n.js';
 import { layoutMarkdown, paintMarkdown, canLayoutMarkdown, getFontEpoch } from './MarkdownLayout.js';
 
@@ -17,8 +18,10 @@ const MIN_RENDER_WIDTH = 80;
 const MAX_RENDER_WIDTH = 10_000;
 /** Above this, a drag-resize reflows once at the end instead of on every pointer move. */
 const LIVE_REFLOW_BUDGET_MS = 40;
-const MAX_CACHE_ENTRIES = 300;
 const MAX_IMAGES = 64;
+/** Enough for one long note; a smaller cache would drop every entry before it is needed again. */
+const MAX_FORMULAS = 2_000;
+const MAX_CODE_BLOCKS = 300;
 const SPECIAL_IMAGE_SCHEME = /^(?:mailto|tel):/i;
 
 /** Languages offered by the editor; also the candidates for auto-detection of untagged code. */
@@ -37,10 +40,10 @@ export const normalizeCodeLanguage = name => {
 };
 
 /** Small first-in-first-out cache: retyping one line must not re-highlight or re-typeset the rest. */
-function cached(cache, key, create) {
+function cached(cache, limit, key, create) {
     if (cache.has(key)) return cache.get(key);
     const value = create();
-    if (cache.size >= MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
+    if (cache.size >= limit) cache.delete(cache.keys().next().value);
     cache.set(key, value);
     return value;
 }
@@ -49,11 +52,11 @@ const highlightCache = new Map();
 
 /**
  * External images are fetched with anonymous CORS only, so they can never taint the canvas;
- * one that is refused or still loading is shown as its alt text.
+ * one that is refused or still loading is shown as its alt text. The oldest leave this cache first,
+ * but every note keeps the ones it shows (`_images`), so a relayout never loads them again.
  */
 const images = new Map();
-function resolveImage(url) {
-    if (!url || SPECIAL_IMAGE_SCHEME.test(url) || typeof Image === 'undefined') return null;
+function loadImage(url) {
     let entry = images.get(url);
     if (!entry) {
         entry = { image: new Image(), ready: false };
@@ -62,14 +65,12 @@ function resolveImage(url) {
         entry.image.crossOrigin = 'anonymous';
         entry.image.onload = () => {
             entry.ready = entry.image.naturalWidth > 0 && entry.image.naturalHeight > 0;
-            imageEpoch++;
             window.appInstance?.renderer.markDirty();
         };
         entry.image.src = url;
     }
-    return entry.ready ? entry.image : null;
+    return entry;
 }
-let imageEpoch = 0;
 
 function exceedsRenderLineLimit(text, limit) {
     let lines = 1;
@@ -95,6 +96,18 @@ function safeMarkdownURL(rawURL) {
     return url;
 }
 
+/** Tabs become spaces up to the next multiple of four, because canvas text has no tabs. */
+function expandTabs(code) {
+    if (!code.includes('\t')) return code;
+    let column = 0, out = '';
+    for (const char of code) {
+        const width = char === '\t' ? 4 - column % 4 : 1;
+        out += char === '\t' ? ' '.repeat(width) : char;
+        column = char === '\n' ? 0 : column + width;
+    }
+    return out;
+}
+
 export class MarkdownElement extends Element {
     static MAX_SOURCE_LENGTH = 1_000_000;
     static MAX_RENDER_LINES = 2_000;
@@ -107,6 +120,7 @@ export class MarkdownElement extends Element {
         this.renderWidth = 420;
         this.autoHeight = true;          // Transform / HitTest: only the width can be dragged
         this._layout = null;
+        this._images = new Map();        // URL → image of the last layout
         this._layoutCost = 0;
         this._renderLimitNotice = false;
         this._resizeScale = 0;           // > 0 while a resize is in progress
@@ -183,7 +197,7 @@ export class MarkdownElement extends Element {
         html = MarkdownElement._highlightCodeBlocks(html);
 
         // 5. Insert the formulas; a display formula is a block, so line breaks around it go away
-        return html.replace(/(<br>\s*)?\uE000KATEX_(\d+)(D?)\uE001(\s*<br>)?|<[^>]*>/g,
+        return html.replace(/(<br>\s*)?\uE000KATEX_(\d+)(D?)\uE001(\s*<br>)?|<[^<>]*>/g,
             (match, before, index, display, after) => {
                 if (index === undefined) return toSource(match);
                 const formula = katexOutputs[Number(index)];
@@ -192,19 +206,15 @@ export class MarkdownElement extends Element {
             });
     }
 
-    /** Limit `>` blockquote nesting to maxDepth. */
+    /** Limit `>` blockquote nesting to maxDepth. Inside fenced code only the `>` before the fence are quotes. */
     static _limitBlockquoteDepth(md, maxDepth) {
-        return md.split('\n').map(line => {
-            const match = line.match(/^((?:>\s*)+)/);
-            if (match) {
-                const depth = (match[1].match(/>/g) || []).length;
-                if (depth > maxDepth) {
-                    const content = line.replace(/^(?:>\s*)+/, '');
-                    return '> '.repeat(maxDepth) + content;
-                }
-            }
-            return line;
-        }).join('\n');
+        const lines = [];
+        scanLines(md, (line, offset, fence) => {
+            const quotes = line.match(/^(?:>\s*)*/)[0].match(/>\s*/g) || [];
+            if (fence) quotes.length = Math.min(quotes.length, fence.prefix.split('>').length - 1);
+            lines.push(quotes.length > maxDepth ? '> '.repeat(maxDepth) + line.slice(quotes.join('').length) : line);
+        });
+        return lines.join('\n');
     }
 
     /** Extract and render LaTeX. Protects fenced/inline code (also an unfinished fence) and "\\$". */
@@ -215,14 +225,17 @@ export class MarkdownElement extends Element {
         const slots = [];
         const protect = value => { slots.push(value); return `\uFFFCCD${slots.length - 1}\uFFFC`; };
         let text = md
-            .replace(/^[ \t>*+-]*(```+(?=[^`\n]*$)|~~~+)[^\n]*(?:\n[\s\S]*?(?:\n[ \t>]*\1[`~]*[ \t]*$|(?![\s\S]))|(?![\s\S]))/gm, protect)
-            .replace(/(`+)(?!`)[^\n]*?[^`\n]\1(?!`)/g, protect)
+            .replace(/^(?:[ \t>*+-]|\d{1,9}[.)])*(```+(?=[^`\n]*$)|~~~+)[^\n]*(?:\n[\s\S]*?(?:\n[ \t>]*\1[`~]*[ \t]*$|(?![\s\S]))|(?![\s\S]))/gm, protect)
+            // A run of backticks without a partner is skipped as a whole, or a long one would be tried from every position.
+            .replace(/(`+)(?!`)(?:([^\n]*?[^`\n])\1(?!`))?/g, (match, mark, code) => code ? protect(match) : match)
             .replace(/\\\$/g, protect);
 
-        const render = (tex, display) => {
-            const html = cached(formulaCache, (display ? 'D' : 'I') + tex, () => {
+        const restore = value => value.replace(/\uFFFCCD(\d+)\uFFFC/g, (match, index) => slots[Number(index)] ?? match);
+        const render = (protectedTex, display) => {
+            const tex = restore(protectedTex);
+            const html = cached(formulaCache, MAX_FORMULAS, (display ? 'D' : 'I') + tex, () => {
                 try {
-                    return katex.renderToString(tex, {
+                    return katex.renderToString(tex.trim(), {
                         displayMode: display, throwOnError: false, output: 'html', strict: 'ignore', maxSize: 100, errorColor: '#ee7b84'
                     });
                 } catch { return null; }
@@ -236,12 +249,11 @@ export class MarkdownElement extends Element {
         };
         // $$…$$, then $…$ (not next to a space, so "$5 and $6" stays text).
         text = text
-            .replace(/\$\$([\s\S]+?)\$\$/g, (match, tex) => render(tex.trim(), true) ?? match)
+            .replace(/\$\$([\s\S]+?)\$\$/g, (match, tex) => render(tex, true) ?? match)
             .replace(/(^|[^$])\$(?!\$|\s)([^$\n]*[^$\s])\$(?!\$|\d)/g,     // no lookbehind: Safari before 16.4 rejects the whole file
                 (match, before, tex) => { const html = render(tex, false); return html == null ? match : before + html; });
 
-        text = text.replace(/\uFFFCCD(\d+)\uFFFC/g, (match, index) => slots[Number(index)] ?? match);
-        return { text, katexOutputs };
+        return { text: restore(text), katexOutputs };
     }
 
     /** Highlight fenced code; tagged blocks also get a language label. Tabs become spaces (canvas text has no tabs). */
@@ -250,24 +262,14 @@ export class MarkdownElement extends Element {
             /<pre><code(?: class="language-([^"]+)")?>([\s\S]*?)<\/code><\/pre>/g,
             (match, tag, code) => {
                 const language = tag ? normalizeCodeLanguage(tag) : '';
-                const source = code.replace(/\n$/, '')
-                    .replace(/^[^\n]*\t[^\n]*/gm, line => {
-                        let column = 0, out = '';
-                        for (const char of line) {
-                            const step = char === '\t' ? 4 - column % 4 : 1;
-                            out += char === '\t' ? ' '.repeat(step) : char;
-                            column += step;
-                        }
-                        return out;
-                    });
-                const body = cached(highlightCache, `${language}\n${source}`, () => {
-                    if (typeof hljs === 'undefined' || language === 'text') return source;
-                    const plain = source.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
-                        .replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+                const source = expandTabs(code.replace(/\n$/, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+                    .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&'));
+                const body = cached(highlightCache, MAX_CODE_BLOCKS, `${language}\n${source}`, () => {
+                    if (typeof hljs === 'undefined' || language === 'text') return escapeHTML(source);
                     try {
-                        if (!language) return hljs.highlightAuto(plain, CODE_LANGUAGES.map(([id]) => id).filter(id => id !== 'text')).value;
-                        return hljs.getLanguage(language) ? hljs.highlight(plain, { language }).value : source;
-                    } catch { return source; }
+                        if (!language) return hljs.highlightAuto(source, CODE_LANGUAGES.map(([id]) => id).filter(id => id !== 'text')).value;
+                        return hljs.getLanguage(language) ? hljs.highlight(source, { language }).value : escapeHTML(source);
+                    } catch { return escapeHTML(source); }
                 });
                 const label = tag ? `<span class="md-code-language">${LANGUAGE_NAMES.get(language) || tag}</span>` : '';
                 return `<pre>${label}<code class="hljs${language ? ` language-${language}` : ''}">${body}</code></pre>`;
@@ -296,11 +298,19 @@ export class MarkdownElement extends Element {
         if (!canLayoutMarkdown()) return null;
         const hasText = Boolean(this.markdownText?.trim());
         const current = this._layout;
-        const epoch = getFontEpoch() + imageEpoch;
+        const epoch = getFontEpoch();
         if (current && current.text === this.markdownText && current.width === this.renderWidth &&
-            current.fontSize === this.fontSize && current.epoch === epoch) return current;
+            current.fontSize === this.fontSize && current.epoch === epoch &&
+            !current.waiting.some(entry => entry.ready)) return current;
         if (current && this._resizeScale && this._layoutCost > LIVE_REFLOW_BUDGET_MS) return current;
         const started = performance.now();
+        const images = new Map();
+        const resolveImage = url => {
+            if (!url || SPECIAL_IMAGE_SCHEME.test(url) || typeof Image === 'undefined') return null;
+            const entry = this._images.get(url) || loadImage(url);
+            images.set(url, entry);
+            return entry.ready ? entry.image : null;
+        };
         const options = { width: this.renderWidth, fontSize: this.fontSize, maxHeight: MAX_LAYOUT_HEIGHT, resolveImage };
         let layout = null, notice = '';
         if (hasText) {
@@ -318,8 +328,10 @@ export class MarkdownElement extends Element {
         this._renderLimitNotice = Boolean(notice);
         if (notice) layout = layoutMarkdown(`<p>${escapeHTML(notice)}</p>`, options);
         layout ||= { ops: [], tasks: [], height: this.fontSize * 1.6 + 12 };
-        Object.assign(layout, { text: this.markdownText, width: this.renderWidth, fontSize: this.fontSize, epoch });
+        const waiting = [...images.values()].filter(entry => !entry.ready);
+        Object.assign(layout, { text: this.markdownText, width: this.renderWidth, fontSize: this.fontSize, epoch, waiting });
         this._layout = layout;
+        this._images = images;
         this._layoutCost = performance.now() - started;
         this._adoptHeight(layout.height * this.scale);
         return layout;

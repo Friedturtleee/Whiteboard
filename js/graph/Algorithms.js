@@ -12,6 +12,8 @@
  */
 export const MAX_ALGORITHM_NODES = 300;
 export const MAX_ALGORITHM_EDGES = 2000;
+/** Every step holds a whole picture. Bellman-Ford can need nodes × edges of them, all others stay below this. */
+const MAX_UPDATE_STEPS = 2000;
 
 export const ALGORITHMS = [
     { id: 'bfs', zh: 'BFS 廣度優先', en: 'BFS', needsStart: true },
@@ -65,9 +67,16 @@ function adjacency({ nodes, edges, directed }) {
     return out;
 }
 
-const weightOf = edge => edge.w === undefined || edge.w === null || edge.w === '' ? 1 : Number(edge.w);
-const badWeight = edges => edges.find(edge => !Number.isFinite(weightOf(edge)));
-const round = value => Number(value.toPrecision(12));
+const WHOLE_NUMBER = /^[+-]?\d+$/;
+const weightText = edge => String(edge.w ?? '') || '1';
+const badWeight = edges => edges.find(edge => !Number.isFinite(Number(weightText(edge))));
+/** The weights as numbers – BigInt when all are whole, so that sums stay exact – and the zero to start from. */
+function readWeights(edges) {
+    const texts = edges.map(weightText);
+    return texts.every(text => WHOLE_NUMBER.test(text)) ? { weights: texts.map(text => BigInt(text)), zero: 0n } : { weights: texts.map(Number), zero: 0 };
+}
+const add = (a, b) => typeof a === 'bigint' ? a + b : Number((a + b).toPrecision(15));
+const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const INF = '∞';
 
 const RUN = {
@@ -128,15 +137,16 @@ const RUN = {
     },
 
     dijkstra(graph, rec) {
-        const negative = graph.edges.find(edge => weightOf(edge) < 0);
+        const { weights, zero } = readWeights(graph.edges);
+        const negative = graph.edges[weights.findIndex(weight => weight < 0)];
         if (negative) return { error: t(`邊 ${negative.u}–${negative.v} 的權重是負的，Dijkstra 不適用，請改用 Bellman-Ford。`, `Edge ${negative.u}–${negative.v} has a negative weight; use Bellman–Ford instead of Dijkstra.`) };
-        const next = adjacency(graph), { start, nodes, edges } = graph;
+        const next = adjacency(graph), { start, nodes } = graph;
         const dist = new Map(nodes.map(id => [id, Infinity])), via = new Map(), done = new Set();
         const order = new Map(nodes.map((id, index) => [id, index]));
         const waiting = () => nodes.filter(id => !done.has(id) && dist.get(id) < Infinity)
-            .sort((a, b) => dist.get(a) - dist.get(b) || order.get(a) - order.get(b));
+            .sort((a, b) => compare(dist.get(a), dist.get(b)) || order.get(a) - order.get(b));
         const showHeap = () => rec.show('優先佇列', 'Priority queue', waiting().map(id => `${id} (${dist.get(id)})`));
-        dist.set(start, 0);
+        dist.set(start, zero);
         for (const id of nodes) rec.note(id, id === start ? 0 : INF);
         rec.node(start, 'open'); showHeap();
         rec.step(t(`dist[${start}] = 0，其他都是 ∞。`, `dist[${start}] = 0, everything else is ∞.`));
@@ -146,7 +156,7 @@ const RUN = {
             rec.step(t(`取出距離最小的 ${u}，dist = ${dist.get(u)} 已確定。`, `Take ${u}, the closest one: dist = ${dist.get(u)} is final.`));
             for (const { to, index } of next.get(u)) {
                 if (done.has(to)) continue;
-                const candidate = round(dist.get(u) + weightOf(edges[index])), old = dist.get(to);
+                const candidate = add(dist.get(u), weights[index]), old = dist.get(to);
                 if (candidate >= old) {
                     rec.step(t(`經過 ${u} 到 ${to} 是 ${candidate}，沒有比 ${old} 短。`, `Reaching ${to} through ${u} costs ${candidate}, not better than ${old}.`), { edge: index });
                     continue;
@@ -164,20 +174,22 @@ const RUN = {
     },
 
     bellman(graph, rec) {
-        const { start, nodes, edges, directed } = graph;
+        const { start, nodes, edges, directed } = graph, { weights, zero } = readWeights(edges);
         const arcs = edges.flatMap((edge, index) => directed || edge.u === edge.v
             ? [{ from: edge.u, to: edge.v, index }]
             : [{ from: edge.u, to: edge.v, index }, { from: edge.v, to: edge.u, index }]);
         const dist = new Map(nodes.map(id => [id, Infinity])), via = new Map();
-        dist.set(start, 0);
+        dist.set(start, zero);
+        let updates = 0;
         for (const id of nodes) rec.note(id, id === start ? 0 : INF);
         rec.node(start, 'done');
         rec.step(t(`dist[${start}] = 0，其他都是 ∞。最多做 ${nodes.length - 1} 輪。`, `dist[${start}] = 0, everything else is ∞. At most ${nodes.length - 1} rounds.`));
         for (let turn = 1; turn <= nodes.length; turn++) {
             let changed = 0;
             for (const { from, to, index } of arcs) {
-                const candidate = round(dist.get(from) + weightOf(edges[index])), old = dist.get(to);
-                if (!(candidate < old)) continue;
+                if (dist.get(from) === Infinity) continue;
+                const candidate = add(dist.get(from), weights[index]), old = dist.get(to);
+                if (candidate >= old) continue;
                 if (turn === nodes.length) {
                     rec.node(to, 'no'); rec.edge(index, 'no');
                     rec.step(t(`第 ${turn} 輪 dist[${to}] 還能更小：有負環，最短路不存在。`, `Round ${turn} still improves dist[${to}]: there is a negative cycle, so no shortest path exists.`));
@@ -188,7 +200,9 @@ const RUN = {
                 if (via.has(to)) rec.edge(via.get(to), null);
                 via.set(to, index);
                 rec.node(to, 'done'); rec.note(to, candidate);
-                rec.step(t(`第 ${turn} 輪：dist[${to}] ${old === Infinity ? INF : old} → ${candidate}（經過 ${from}）。`, `Round ${turn}: dist[${to}] ${old === Infinity ? INF : old} → ${candidate} (through ${from}).`), { edge: index, node: to });
+                updates++;
+                if (updates <= MAX_UPDATE_STEPS) rec.step(t(`第 ${turn} 輪：dist[${to}] ${old === Infinity ? INF : old} → ${candidate}（經過 ${from}）。`, `Round ${turn}: dist[${to}] ${old === Infinity ? INF : old} → ${candidate} (through ${from}).`), { edge: index, node: to });
+                else if (updates === MAX_UPDATE_STEPS + 1) rec.step(t('更新太多，後面的不再逐一顯示，下一步就是結果。', 'Too many updates to show one by one: the next step is the result.'));
                 if (to !== start) rec.edge(index, 'edge');
             }
             if (!changed) {
@@ -200,14 +214,14 @@ const RUN = {
     },
 
     kruskal(graph, rec) {
-        const { nodes, edges } = graph;
+        const { nodes, edges } = graph, { weights, zero } = readWeights(edges);
         const parent = new Map(nodes.map(id => [id, id]));
         const find = id => { while (parent.get(id) !== id) { parent.set(id, parent.get(parent.get(id))); id = parent.get(id); } return id; };
         const order = edges.map((edge, index) => index).filter(index => edges[index].u !== edges[index].v)
-            .sort((a, b) => weightOf(edges[a]) - weightOf(edges[b]) || a - b);
-        const name = index => `${edges[index].u}–${edges[index].v} (${weightOf(edges[index])})`;
+            .sort((a, b) => compare(weights[a], weights[b]) || a - b);
+        const name = index => `${edges[index].u}–${edges[index].v} (${weights[index]})`;
         const showRest = at => rec.show('剩下的邊（由小到大）', 'Edges left, lightest first', order.slice(at).map(name));
-        let total = 0, taken = 0;
+        let total = zero, taken = 0;
         showRest(0);
         rec.step(t('把所有邊依權重由小到大排序。', 'Sort all edges by weight.'));
         for (let at = 0; at < order.length && taken < nodes.length - 1; at++) {
@@ -219,7 +233,7 @@ const RUN = {
                 continue;
             }
             parent.set(find(u), find(v));
-            total = round(total + weightOf(edges[index]));
+            total = add(total, weights[index]);
             taken++;
             rec.node(u, 'done'); rec.node(v, 'done');
             rec.step(t(`選 ${name(index)}，目前總和 ${total}。`, `Take ${name(index)}; total so far ${total}.`), { edge: index });

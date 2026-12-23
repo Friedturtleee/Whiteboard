@@ -1,8 +1,16 @@
 const MAX_IMPORTED_TEXT_LENGTH = 1_000_000;
 const MAX_IMPORTED_SVG_LENGTH = 2_000_000;
 const MAX_IMPORTED_PEN_POINTS = 100_000;
-const MAX_WORLD_COORDINATE = 100_000_000;
-const MAX_ELEMENT_DIMENSION = 10_000_000;
+export const MAX_WORLD_COORDINATE = 100_000_000;
+export const MAX_ELEMENT_DIMENSION = 10_000_000;
+/** Largest cell of a matrix, stack or queue. */
+export const MAX_CELL_SIZE = 10_000;
+/** Largest text in a stack or queue. */
+export const MAX_ITEM_FONT_SIZE = 500;
+/** Most marked cells of a matrix, stack or queue. */
+export const MAX_MARKS = 10_000;
+/** Longest name of a tree node in its changed values ("r.0.1"). */
+export const MAX_TREE_PATH_LENGTH = 12_000;
 const MAX_TEXT_BASE_DIMENSION = 1_000_000_000;
 // ≈ 5 MB of decoded image data (kept in sync with ImageElement).
 const MAX_IMPORTED_IMAGE_DATA_URL_LENGTH = 7_000_000;
@@ -23,7 +31,7 @@ function isValidHighlightMap(value, keyPattern = /^[\w,-]{1,32}$/) {
     if (value === undefined) return true;
     if (typeof value !== 'object' || Array.isArray(value)) return false;
     const entries = Object.entries(value);
-    return entries.length <= 10000 && entries.every(([key, color]) =>
+    return entries.length <= MAX_MARKS && entries.every(([key, color]) =>
         keyPattern.test(key) && typeof color === 'string' && color.length <= 256);
 }
 
@@ -34,7 +42,7 @@ function isValidTreeOverrideMap(value, kind, hasSource) {
     if (entries.length && !hasSource) return false;
     if (entries.length > 2000) return false;
     return entries.every(([path, item]) => {
-        if (path.length > 12000 || !(kind === 'edge'
+        if (path.length > MAX_TREE_PATH_LENGTH || !(kind === 'edge'
             ? /^r(?:\.\d+)+$/.test(path)
             : /^r(?:\.\d+)*$/.test(path))) return false;
         if (kind === 'node') {
@@ -87,7 +95,7 @@ export function validateWhiteboardElement(ed) {
         ['color', 'fillColor'].some(field => ed[field] !== undefined &&
             (typeof ed[field] !== 'string' || ed[field].length > 256)) ||
         (ed.label !== undefined && (typeof ed.label !== 'string' || ed.label.length > 1024)) ||
-        ['hidden', 'locked'].some(field => ed[field] !== undefined && typeof ed[field] !== 'boolean')) {
+        ['hidden', 'locked', 'labelIsCustom'].some(field => ed[field] !== undefined && typeof ed[field] !== 'boolean')) {
         throw new TypeError('白板物件樣式資料無效。');
     }
     if (ed.id !== undefined && (typeof ed.id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(ed.id))) {
@@ -114,7 +122,7 @@ export function validateWhiteboardElement(ed) {
                 row.some(value => !isSafeDisplayValue(value))) ||
             (ed.inputText !== undefined &&
                 (typeof ed.inputText !== 'string' || ed.inputText.length > MAX_IMPORTED_TEXT_LENGTH)) ||
-            (ed.cellSize !== undefined && (!Number.isFinite(ed.cellSize) || ed.cellSize <= 0 || ed.cellSize > 10000)) ||
+            (ed.cellSize !== undefined && (!Number.isFinite(ed.cellSize) || ed.cellSize <= 0 || ed.cellSize > MAX_CELL_SIZE)) ||
             (ed.fontSize !== undefined && (!Number.isFinite(ed.fontSize) || ed.fontSize <= 0 || ed.fontSize > 500)) ||
             !isValidHighlightMap(ed.highlights, /^\d+,\d+$/)) {
             throw new TypeError('矩陣尺寸或儲存格資料無效。');
@@ -125,10 +133,10 @@ export function validateWhiteboardElement(ed) {
             (ed.inputText !== undefined &&
                 (typeof ed.inputText !== 'string' || ed.inputText.length > MAX_IMPORTED_TEXT_LENGTH)) ||
             (ed.type === 'queue' && ed.cellWidth !== undefined &&
-                (!Number.isFinite(ed.cellWidth) || ed.cellWidth <= 0 || ed.cellWidth > 10000)) ||
+                (!Number.isFinite(ed.cellWidth) || ed.cellWidth <= 0 || ed.cellWidth > MAX_CELL_SIZE)) ||
             (ed.type === 'stack' && ed.cellHeight !== undefined &&
-                (!Number.isFinite(ed.cellHeight) || ed.cellHeight <= 0 || ed.cellHeight > 10000)) ||
-            (ed.fontSize !== undefined && (!Number.isFinite(ed.fontSize) || ed.fontSize <= 0 || ed.fontSize > 500)) ||
+                (!Number.isFinite(ed.cellHeight) || ed.cellHeight <= 0 || ed.cellHeight > MAX_CELL_SIZE)) ||
+            (ed.fontSize !== undefined && (!Number.isFinite(ed.fontSize) || ed.fontSize <= 0 || ed.fontSize > MAX_ITEM_FONT_SIZE)) ||
             (ed.maxDisplay !== undefined && (!Number.isSafeInteger(ed.maxDisplay) || ed.maxDisplay < 1 || ed.maxDisplay > 100)) ||
             !isValidHighlightMap(ed.highlights)) {
             throw new TypeError('Stack／Queue 資料無效或超過上限。');

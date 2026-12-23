@@ -32,7 +32,7 @@ export function boardDataFromJson(json) {
  */
 export function validateBoardElements(elements, types) {
     if (!Array.isArray(elements) || elements.length === 0) throw importError('白板 JSON 沒有任何物件。');
-    if (elements.length > MAX_ELEMENTS) throw importError('JSON 檔案超過 10,000 個物件上限。');
+    if (elements.length > MAX_ELEMENTS) throw importError('檔案超過 10,000 個物件，請改用「備份與還原」開啟。');
     const ids = new Set();
     return elements.map(data => {
         if (!data || typeof data !== 'object' || Array.isArray(data)) throw importError('JSON 檔案含無效的白板物件。');

@@ -107,8 +107,7 @@ export class ShapeElement extends Element {
 
     containsPoint(wx, wy, camera) {
         if (this.shapeType === 'line' || this.shapeType === 'arrow') {
-            const tol = 6 / (camera?.zoom || 1);
-            if (tol <= 0) return false;
+            const tol = (Number(this.strokeWidth) || 0) / 2 + 5 / (camera?.zoom || 1);
             const tolSquared = tol * tol;
             let lx = wx, ly = wy;
             if (this.rotation) {
@@ -145,6 +144,11 @@ export class ShapeElement extends Element {
         // Lines and arrows are connectors — they don't expose ports
         if (this.shapeType === 'line' || this.shapeType === 'arrow') return [];
         return super.getConnectionPorts();
+    }
+
+    findNearestConnectionPort(wx, wy, maxDistance) {
+        if (this.shapeType === 'line' || this.shapeType === 'arrow') return null;
+        return super.findNearestConnectionPort(wx, wy, maxDistance);
     }
 
     getEndpointWorld(index) {

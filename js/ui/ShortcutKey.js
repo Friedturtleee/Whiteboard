@@ -1,0 +1,9 @@
+/**
+ * The key a shortcut is compared with, in lower case so that Caps Lock does not switch shortcuts off.
+ * A layout without Latin letters (Russian, Greek, Zhuyin…) types something else, so there the place of the
+ * key on the keyboard counts. Where the key does type a Latin letter, that letter wins (AZERTY, Dvorak).
+ */
+export function shortcutKey({ key, code = '' }) {
+    const isLatin = key.length === 1 && key <= '~';
+    return (!isLatin && /^Key([A-Z])$/.exec(code)?.[1] || key).toLowerCase();
+}

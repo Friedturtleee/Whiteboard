@@ -123,7 +123,7 @@ test('dragging ignores hidden and off-screen objects, handwriting and lines atta
     const hidden = shape(0, 0), far = shape(0, 5000), pen = new PenElement(0, 0), line = shape(0, 0, 100, 100, 'line');
     hidden.hidden = true;
     Object.assign(pen, { x: 0, y: 0, width: 50, height: 50, points: [{ x: 0, y: 0 }, { x: 50, y: 50 }] });
-    line.connections = { p1: { elementId: 'a', portId: 'center' }, p2: null };
+    line.connections = { p1: { elementId: far.id, portId: 'center' }, p2: null };
     const moving = shape(300, 300, 80, 40);
     const app = board(hidden, far, pen, line, moving);
     app.selectionManager.selectedElements = [moving];

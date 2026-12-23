@@ -13,7 +13,7 @@ import { StackElement } from '../../elements/StackElement.js';
 import { QueueElement } from '../../elements/QueueElement.js';
 import { parsePastedMatrixRows, formatDataToken, isTabularMatrixInput } from '../../core/DataTokens.js';
 import { importError, IMPORT_LIMITS } from '../ImportInput.js';
-import { inputText, splitWhitespace, isIntegerToken, isNumberToken } from '../textUtils.js';
+import { inputText, splitWhitespace, isIntegerToken, isNumberToken, trimRow, trimRowEnd } from '../textUtils.js';
 
 const MAX_ROWS = 200, MAX_COLS = 200, MAX_CELLS = 10000, MAX_ITEMS = 10000;
 const GRID_CHAR_LINE = /^[^\s,"\u3000]{2,200}$/u;
@@ -38,18 +38,19 @@ function pad(rows) {
  */
 export function analyzeMatrixText(source) {
     if (typeof source !== 'string' || !source.trim() || source.length > IMPORT_LIMITS.maxTextLength) return null;
-    const normalized = source.replace(/\r\n?/g, '\n').replace(/^\n+|\s+$/g, '');
+    const normalized = trimRowEnd(source.replace(/\r\n?/g, '\n').replace(/^\n+/, ''));
     const tabular = isTabularMatrixInput(normalized);
-    const lines = normalized.split('\n').filter(line => tabular || line.trim());
+    const lines = normalized.split('\n').filter(line => tabular || trimRow(line));
     if (!lines.length || lines.length > MAX_ROWS + 1) return null;
-    const rows = tabular ? parsePastedMatrixRows(normalized) : lines.map(line => parsePastedMatrixRows(line.trim())[0] || []);
+    const rows = tabular ? parsePastedMatrixRows(normalized) : lines.map(line => parsePastedMatrixRows(trimRow(line))[0] || []);
     if (rows.some(row => row.length > MAX_COLS + 1)) return null;
 
-    const header = splitWhitespace(lines[0]);
+    // U+3000 means the text comes from the matrix editor, which writes no header.
+    const header = normalized.includes('\u3000') ? [] : splitWhitespace(lines[0]);
     // "R C" + R rows of C values, or a character grid with an "H W" header.
     if (!tabular && header.length === 2 && header.every(isIntegerToken)) {
         const r = Number(header[0]), c = Number(header[1]);
-        const body = lines.slice(1).map(line => line.trim());
+        const body = lines.slice(1).map(trimRow);
         if (r > 0 && c > 0 && body.length === r) {
             const tokenRows = rows.slice(1);
             if (tokenRows.every(row => row.length === c) && fits(tokenRows)) return { rows: tokenRows, confidence: 0.85 };
@@ -66,7 +67,7 @@ export function analyzeMatrixText(source) {
     }
     // Character grid without a header (e.g. AtCoder "#..#" maps).
     if (!tabular && rows.length >= 2 && rows.every(row => row.length === 1)) {
-        const body = lines.map(line => line.trim());
+        const body = lines.map(trimRow);
         const width = graphemes(body[0]).length;
         if (width >= 2 && body.every(line => GRID_CHAR_LINE.test(line) && graphemes(line).length === width) &&
             !body.every(line => isNumberToken(line))) {
@@ -81,6 +82,8 @@ export function analyzeMatrixText(source) {
     const numeric = allNumeric(rows);
     // Words separated by spaces are prose, not a table (commas still mean CSV).
     const shortCells = rows.every(row => row.every(cell => String(cell).length <= 12));
+    // Chinese paragraphs start with full-width spaces that touch the text.
+    const indented = /^\u3000+\S/m.test(normalized);
     // "a,b,c" (no spaces inside cells) reads as CSV; "hello world, again" does not.
     const delimited = /,/.test(normalized) && normalized.split(/[,\n]/).every(cell => !/\S\s+\S/.test(cell.trim()));
     if (rows.length === 1) {
@@ -92,7 +95,7 @@ export function analyzeMatrixText(source) {
         // Pairs and triples of integers are usually edges; keep matrix as the alternative.
         const edgeLike = width <= 3 && rows.every(row => row.slice(0, 2).every(isIntegerToken));
         if (edgeLike) return { rows, confidence: 0.55 };
-        return { rows, confidence: numeric ? 0.7 : shortCells ? 0.4 : 0.1 };
+        return { rows, confidence: numeric ? 0.7 : shortCells && !indented ? 0.4 : 0.1 };
     }
     return { rows: pad(rows), confidence: numeric ? 0.15 : 0.03 };
 }

@@ -3,6 +3,7 @@
  * Installed onto App.prototype (see installAppModules in ./index.js).
  */
 import { layoutCanvasCellText, getNodeTextBounds } from '../core/CanvasTextFit.js';
+import { isImeKey } from '../core/InputMethod.js';
 import { TextElement } from '../elements/TextElement.js';
 import { MAX_DATA_STRUCTURE_INPUT_LENGTH, inlineDataInputLength } from './constants.js';
 
@@ -85,6 +86,16 @@ export class InlineEditingModule {
         this._textEditorViewportOffset = nextCrop;
     }
 
+    _styleTextEditor(overlay, el) {
+        overlay.style.fontFamily = el.fontFamily;
+        overlay.style.color = el.getEffectiveColor(el.color);
+        overlay.style.opacity = el.opacity;
+        overlay.style.caretColor = el.color || 'var(--text-primary)';
+        overlay.style.fontWeight = el.isBold ? 'bold' : 'normal';
+        overlay.style.fontStyle = el.isItalic ? 'italic' : 'normal';
+        overlay.style.textDecoration = el.isUnderline ? 'underline' : 'none';
+    }
+
     _startTextEditing(el) {
         const overlay = document.getElementById('text-edit-overlay');
         if (!overlay) return;
@@ -97,21 +108,14 @@ export class InlineEditingModule {
         overlay.className = 'text-element-editor';
         overlay.style.display = 'block';
 
-        overlay.style.fontFamily = el.fontFamily;
         overlay.style.textAlign = 'left';
         overlay.style.whiteSpace = 'pre';
-        overlay.style.color = el.getEffectiveColor(el.color);
-        overlay.style.opacity = el.opacity;
         overlay.style.overflow = 'auto';
         overlay.style.overflowWrap = 'normal';
         overlay.style.wordBreak = 'normal';
         overlay.style.letterSpacing = '0px';
         overlay.style.fontKerning = 'auto';
-        overlay.style.caretColor = el.color || 'var(--text-primary)';
-
-        overlay.style.fontWeight = el.isBold ? 'bold' : 'normal';
-        overlay.style.fontStyle = el.isItalic ? 'italic' : 'normal';
-        overlay.style.textDecoration = el.isUnderline ? 'underline' : 'none';
+        this._styleTextEditor(overlay, el);
 
         overlay.value = el.text;
         overlay.maxLength = MAX_DATA_STRUCTURE_INPUT_LENGTH;
@@ -146,7 +150,7 @@ export class InlineEditingModule {
 
         overlay.onblur = () => this._finishTextEditing();
         overlay.onkeydown = event => {
-            if (event.isComposing) return;
+            if (isImeKey(event)) return;
             if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
                 event.preventDefault();
                 event.stopPropagation();
@@ -202,10 +206,7 @@ export class InlineEditingModule {
                 this.history.push({
                     description: 'Delete text',
                     undo: () => {
-                        if (!this.elements.includes(el)) {
-                            this.elements.splice(Math.max(0, Math.min(oldIndex, this.elements.length)), 0, el);
-                            this.layerManager._reindex();
-                        }
+                        if (!this._putBack(el, oldIndex)) return;
                         applyText(oldText);
                         this.selectionManager.select(el);
                     },
@@ -242,6 +243,43 @@ export class InlineEditingModule {
         this.propertyPanel?.update();
         this.renderer.markDirty();
         this._autosave();
+    }
+
+    /** A collaborator moved or restyled the text object being written in. Returns false when they changed its text. */
+    _mergeIntoTextEditor(incoming) {
+        if (incoming.text !== this._textEditOld) return false;
+        const el = this._textEditing, typed = el.text;
+        el.deserialize(incoming.serialize());
+        if (typed !== el.text) {
+            el.text = typed;
+            el.autoSize(this.ctx);
+        }
+        this._styleTextEditor(document.getElementById('text-edit-overlay'), el);
+        this._updateTextEditingOverlay();
+        return true;
+    }
+
+    /** A collaborator deleted the text object being written in, or changed its text too. */
+    _closeTextEditorForRemote() {
+        const el = this._textEditing;
+        const draft = el.text.trim() && el.text !== this._textEditOld ? el.serialize() : null;
+        this._finishTextEditing(true, true);
+        if (draft) this._keepDraftCopy(draft);
+    }
+
+    /** A collaborator changed the object one cell or node of which is being written: go on writing in the new version. */
+    _mergeIntoInlineEditor(incoming) {
+        const { element, overlay, value, cancel, reopen } = this._inlineEdit;
+        const { value: typed, selectionStart, selectionEnd } = overlay;
+        cancel();
+        element.deserialize(incoming.serialize());
+        reopen();
+        if (this._inlineEdit && typed !== value) {
+            overlay.value = typed;
+            overlay.setSelectionRange(selectionStart, selectionEnd);
+            overlay.oninput?.();
+        }
+        return true;
     }
 
     // ═════════════════════════════════════════════════════
@@ -387,15 +425,17 @@ export class InlineEditingModule {
         this._inlineEdit = {
             element: matrixEl,
             overlay,
+            value: overlay.value,
             finish: finishEdit,
-            cancel: () => finishEdit(true)
+            cancel: () => finishEdit(true),
+            reopen: () => this._editMatrixCell(matrixEl, row, col)
         };
 
         // The browser passes a FocusEvent to onblur; do not let it be treated
         // as the boolean cancellation flag accepted by finishEdit.
         overlay.onblur = () => finishEdit(false);
         overlay.onkeydown = (e) => {
-            if (e.isComposing) return;
+            if (isImeKey(e)) return;
             if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); overlay.blur(); }
             if (e.key === 'Escape') { e.preventDefault(); finishEdit(true); }
             // Tab to next cell
@@ -525,16 +565,18 @@ export class InlineEditingModule {
         this._inlineEdit = {
             element,
             overlay,
+            value: overlay.value,
             finish: finishEdit,
             cancel: () => {
                 cancelled = true;
                 overlay.value = oldText;
                 finishEdit();
-            }
+            },
+            reopen: () => this._editSequenceItem(element, index)
         };
         overlay.onblur = finishEdit;
         overlay.onkeydown = event => {
-            if (event.isComposing) return;
+            if (isImeKey(event)) return;
             if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault();
                 overlay.blur();
@@ -656,18 +698,23 @@ export class InlineEditingModule {
         this._inlineEdit = {
             element: treeEl,
             overlay,
+            value: overlay.value,
             finish: finishEdit,
             cancel: () => {
                 cancelled = true;
                 overlay.value = String(oldValue);
                 finishEdit();
+            },
+            reopen: () => {
+                const node = treeEl.getNodeAtPath(nodePath);
+                if (node) this._editTreeNodeValue(treeEl, node);
             }
         };
 
         overlay.oninput = updatePreview;
         overlay.onblur = finishEdit;
         overlay.onkeydown = (e) => {
-            if (e.isComposing) return;
+            if (isImeKey(e)) return;
             if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); overlay.blur(); }
             if (e.key === 'Escape') {
                 e.preventDefault();
@@ -800,18 +847,23 @@ export class InlineEditingModule {
         this._inlineEdit = {
             element: treeEl,
             overlay,
+            value: overlay.value,
             finish: finishEdit,
             cancel: () => {
                 cancelled = true;
                 overlay.value = oldWeight ?? '';
                 finishEdit();
+            },
+            reopen: () => {
+                const node = treeEl.getNodeAtPath(nodePath);
+                if (node) this._editTreeEdgeWeight(treeEl, node);
             }
         };
 
         overlay.oninput = updatePreview;
         overlay.onblur = finishEdit;
         overlay.onkeydown = event => {
-            if (event.isComposing) return;
+            if (isImeKey(event)) return;
             if (event.key === 'Enter') {
                 event.preventDefault();
                 overlay.blur();

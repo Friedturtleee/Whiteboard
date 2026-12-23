@@ -34,6 +34,17 @@ function hasOnlyFiniteNumericValues(values) {
     );
 }
 
+/** How a list in level order writes a missing child. */
+const isGap = token => /^(null|none|nil|#|-)$/i.test(token);
+
+const WHOLE_NUMBER = /^[+-]?\d+$/;
+/** Whole numbers above 2^53 may look equal as doubles, so those are compared exactly. */
+function isLess(a, b) {
+    const x = Number(a), y = Number(b);
+    if (x !== y || Number.isSafeInteger(x) || !WHOLE_NUMBER.test(a) || !WHOLE_NUMBER.test(b)) return x < y;
+    return BigInt(a) < BigInt(b);
+}
+
 export class TreeParser {
     /**
      * Auto-detect input format and parse accordingly.
@@ -613,10 +624,7 @@ export class TreeParser {
             const node = createNode(val);
             let cur = root;
             while (true) {
-                const numVal = Number(val);
-                const numCur = Number(cur.value);
-                const goLeft = numVal < numCur;
-                const idx = goLeft ? 0 : 1;
+                const idx = isLess(val, cur.value) ? 0 : 1;
                 // Ensure children array has slots
                 if (!cur.children[0]) cur.children[0] = null;
                 if (!cur.children[1]) cur.children[1] = null;
@@ -643,7 +651,6 @@ export class TreeParser {
      */
     static buildLevelOrder(tokens) {
         if (tokens.length > MAX_TREE_NODES * 2) return { error: '節點數上限為 ' + MAX_TREE_NODES + '。' };
-        const isGap = token => /^(null|none|nil|#|-)$/i.test(token);
         if (!tokens.length || isGap(tokens[0])) return { error: '第一個值是根節點，不可為空。' };
         const createNode = value => ({ value, children: [], parent: null, x: 0, y: 0, meta: {} });
         const root = createNode(tokens[0]);
@@ -664,6 +671,24 @@ export class TreeParser {
         }
         if (queue.length > MAX_TREE_NODES) return { error: '節點數上限為 ' + MAX_TREE_NODES + '。' };
         return { root, nodes: null };
+    }
+
+    /**
+     * The list alone, without what a problem writes around it: "root = [3,9,20]", or "5" above five values.
+     * In level order a first line can also be the root, with its (at most two) children in the second.
+     * What stays below a size becomes one line, so that its own first line is never taken for one.
+     */
+    static listText(text, mode = 'values') {
+        const list = String(text).replace(/^\s*[\w ]+=\s*(?=\[)/, '');
+        const [, size, rest] = /^\s*(\d+)[ \t]*\r?\n([^]*)$/.exec(list) || [];
+        if (size === undefined) return list;
+        const values = TreeParser.splitValues(rest);
+        const counts = [values.length];
+        if (mode === 'level') {
+            if (TreeParser.splitValues(rest.trim().split('\n', 1)[0]).length <= 2) return list;
+            counts.push(values.filter(token => !isGap(token)).length);
+        }
+        return counts.includes(Number(size)) ? rest.trim().replace(/\s*\n\s*/g, ' ') : list;
     }
 
     /** Split "5, 2 [8 1]" into its values. */
@@ -721,9 +746,7 @@ export class TreeParser {
 
         const insert = (node, val) => {
             if (!node) return createNode(val);
-            const numVal = Number(val);
-            const numNode = Number(node.value);
-            if (numVal < numNode) {
+            if (isLess(val, node.value)) {
                 node.children[0] = insert(node.children[0], val);
                 node.children[0].parent = node;
             } else {
@@ -851,11 +874,11 @@ export class TreeParser {
             let y = null, x = root;
             while (x !== NIL && x !== null) {
                 y = x;
-                x = Number(val) < Number(x.value) ? x.children[0] : x.children[1];
+                x = isLess(val, x.value) ? x.children[0] : x.children[1];
             }
             z.parent = y;
             if (!y) root = z;
-            else if (Number(val) < Number(y.value)) y.children[0] = z;
+            else if (isLess(val, y.value)) y.children[0] = z;
             else y.children[1] = z;
             z.children[0] = NIL;
             z.children[1] = NIL;

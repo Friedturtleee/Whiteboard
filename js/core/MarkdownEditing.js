@@ -4,10 +4,15 @@
  * text[from, to) with `insert`, then select [start, end) of the new text. null means "nothing to do".
  */
 export const INDENT = '    ';
-const LIST_ITEM = /^([ \t]*(?:>[ \t]?)*[ \t]*)(?:([-*+])|(\d{1,9})([.)]))([ \t]+)(\[[ xX]\][ \t]+)?/;
-const TASK_LINE = /^([ \t]*(?:>[ \t]?)*[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)\[([ xX])\][ \t]/;
+const LIST_ITEM = /^([ \t]*(?:>[ \t]*)*)(?:([-*+])|(\d{1,9})([.)]))([ \t]+)(\[[ xX]\][ \t]+)?/;
+const TASK_LINE = /^([ \t]*(?:>[ \t]*)*(?:[-*+]|\d{1,9}[.)])[ \t]+)\[([ xX])\][ \t]/;
+/** Quote, list, task and heading markers. */
+const LINE_MARKERS = /^[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?(?:#{1,6}[ \t]+)?/;
+/** The first or last line of a code block: markers, the fence and what follows it. */
+const FENCE = /^((?:[ \t>*+-]|\d{1,9}[.)])*)(?:(`{3,})([^`]*)|(~{3,})([^]*))$/;
 
-const lineStart = (text, index) => text.lastIndexOf('\n', index - 1) + 1;
+// lastIndexOf() reads a negative position as 0, so the first line needs its own answer.
+const lineStart = (text, index) => index > 0 ? text.lastIndexOf('\n', index - 1) + 1 : 0;
 const lineEnd = (text, index) => {
     const end = text.indexOf('\n', index);
     return end < 0 ? text.length : end;
@@ -21,18 +26,38 @@ function selectedLines(text, start, end) {
     return { from, to, lines: text.slice(from, to).split('\n') };
 }
 
+function readFence(line) {
+    const match = line.match(FENCE);
+    return match && { prefix: match[1], mark: match[2] || match[4], info: match[3] ?? match[5] };
+}
+
+const closesFence = (fence, line) => !line.info.trim() && line.mark[0] === fence.mark[0] && line.mark.length >= fence.mark.length;
+
+/** Visit every line with its offset and the fenced code block it belongs to (its fence lines included), or null. */
+export function scanLines(text, visit) {
+    let fence = null, offset = 0;
+    for (const line of text.split('\n')) {
+        const mark = readFence(line);
+        const closes = fence && mark && closesFence(fence, mark);
+        fence ||= mark;
+        visit(line, offset, fence);
+        if (closes) fence = null;
+        offset += line.length + 1;
+    }
+}
+
 /** The fenced code block around `index`: { open, contentStart, language, languageStart, languageEnd } or null. */
 export function fenceAt(text, index) {
     let fence = null, offset = 0;
     for (const line of text.split('\n')) {
         if (offset > index) break;
-        const match = line.match(/^([ \t>*+-]*)(`{3,}|~{3,})([^`]*)$/);
-        if (match && !fence) {
-            const languageStart = offset + match[1].length + match[2].length;
-            const language = match[3].trim().split(/\s/)[0] || '';
-            fence = { open: offset, mark: match[2], contentStart: offset + line.length + 1, language,
+        const mark = readFence(line);
+        if (mark && !fence) {
+            const languageStart = offset + mark.prefix.length + mark.mark.length;
+            const language = mark.info.trim().split(/\s/)[0] || '';
+            fence = { open: offset, mark: mark.mark, contentStart: offset + line.length + 1, language,
                 languageStart, languageEnd: offset + line.length };
-        } else if (match && !match[3].trim() && match[2][0] === fence.mark[0] && match[2].length >= fence.mark.length) {
+        } else if (mark && closesFence(fence, mark)) {
             if (index <= offset + line.length && index >= offset) return null;
             fence = null;
         }
@@ -41,34 +66,72 @@ export function fenceAt(text, index) {
     return fence && index >= fence.contentStart ? fence : null;
 }
 
-/** Bold, italic, code, inline math: wrap the selection, or unwrap it when it is wrapped already. */
-export function toggleWrap(text, start, end, mark) {
+/**
+ * The parts of a selection that marks can go around, as [from, to): one for each line, because emphasis ends with
+ * its block, and without the markers and spaces at its edges. Of several lines, those that are no plain text
+ * (code, formulas, tables, rules) are left out.
+ */
+function inlineParts(text, start, end) {
+    const { from, to, lines } = selectedLines(text, start, end);
+    const parts = [];
+    let isFormula = false;
+    scanLines(text, (line, offset, fence) => {
+        if (!fence && /^[ \t>]*\$\$[ \t]*$/.test(line)) isFormula = !isFormula;
+        if (offset < from || offset > to) return;
+        if (lines.length > 1 && (fence || isFormula || /^[ \t>]*\|/.test(line) || !/[\p{L}\p{N}]/u.test(line))) return;
+        const first = Math.max(start, offset + line.match(LINE_MARKERS)[0].length);
+        const selected = text.slice(first, Math.min(end, offset + line.length));
+        const content = selected.trim();
+        const at = first + selected.indexOf(content);
+        if (content) parts.push([at, at + content.length]);
+    });
+    return parts;
+}
+
+const wrap = (text, from, to, mark) =>
+    ({ from, to, insert: mark + text.slice(from, to) + mark, start: from + mark.length, end: to + mark.length });
+
+/** Take the marks inside or right outside [from, to) away; null when there are none. */
+function unwrap(text, from, to, mark) {
     const size = mark.length;
-    const selected = text.slice(start, end);
-    const single = mark.length === 1 && mark === '*';
-    const isWrapped = (from, to) => text.slice(from - size, from) === mark && text.slice(to, to + size) === mark &&
-        !(single && text[from - 2] === '*' && text[from - 3] !== '*');
-    if (isWrapped(start, end)) {
-        return { from: start - size, to: end + size, insert: selected, start: start - size, end: end - size };
+    const selected = text.slice(from, to);
+    const single = mark === '*';
+    if (text.slice(from - size, from) === mark && text.slice(to, to + size) === mark &&
+        !(single && text[from - 2] === '*' && text[from - 3] !== '*')) {
+        return { from: from - size, to: to + size, insert: selected, start: from - size, end: to - size };
     }
     if (selected.length >= size * 2 && selected.startsWith(mark) && selected.endsWith(mark) &&
         !(single && selected.startsWith('**') && !selected.startsWith('***'))) {
         const inner = selected.slice(size, -size);
-        return { from: start, to: end, insert: inner, start, end: start + inner.length };
+        return { from, to, insert: inner, start: from, end: from + inner.length };
     }
-    // Markers must touch the text, so spaces at the edges of the selection stay outside.
-    const lead = selected.length - selected.trimStart().length;
-    const tail = selected.trim() ? selected.length - selected.trimEnd().length : 0;
-    const from = selected.trim() ? start + lead : start, to = end - tail;
-    return { from, to, insert: mark + text.slice(from, to) + mark, start: from + size, end: to + size };
+    return null;
+}
+
+/** Bold, italic, code, inline math: wrap the selection, or unwrap it when all of it is wrapped already. */
+export function toggleWrap(text, start, end, mark) {
+    const parts = start === end ? [[start, end]] : inlineParts(text, start, end);
+    if (!parts.length) return null;
+    const unwrapped = parts.map(([from, to]) => unwrap(text, from, to, mark));
+    const edits = unwrapped.every(Boolean) ? unwrapped
+        : parts.filter((part, index) => !unwrapped[index]).map(([from, to]) => wrap(text, from, to, mark));
+    if (edits.length === 1) return edits[0];
+    const { from } = edits[0], { to } = edits[edits.length - 1];
+    let insert = '', at = from;
+    for (const edit of edits) {
+        insert += text.slice(at, edit.from) + edit.insert;
+        at = edit.to;
+    }
+    return { from, to, insert, start: from, end: from + insert.length };
 }
 
 /** Heading button: normal → ## → ### → # → normal, for the current line(s). */
 export function cycleHeading(text, start, end) {
     const { from, to, lines } = selectedLines(text, start, end);
-    const level = lines[0].match(/^(#{1,6})[ \t]+/)?.[1].length || 0;
+    const isSkipped = line => lines.length > 1 && !line.trim();
+    const level = lines.find(line => !isSkipped(line))?.match(/^(#{1,6})[ \t]+/)?.[1].length || 0;
     const next = { 0: '## ', 2: '### ', 3: '# ' }[level] ?? '';
-    const insert = lines.map(line => next + line.replace(/^#{1,6}[ \t]+/, '')).join('\n');
+    const insert = lines.map(line => isSkipped(line) ? line : next + line.replace(/^#{1,6}[ \t]+/, '')).join('\n');
     if (lines.length > 1) return { from, to, insert, start: from, end: from + insert.length };
     const caret = Math.max(from + next.length, end + insert.length - (to - from));
     return { from, to, insert, start: caret, end: caret };
@@ -151,14 +214,15 @@ export function insertBlock(text, start, end, block, select = [block.length, 0])
 }
 
 export function insertCode(text, start, end, language) {
-    const code = text.slice(start, end).replace(/^\n+|\n+$/g, '');
+    const code = text.slice(start, end).replace(/^\n+/, '').replace(/([^\n])\n+$/, '$1');
     const fence = '`'.repeat(Math.max(3, ...[...code.matchAll(/`{3,}/g)].map(match => match[0].length + 1)));
     const open = `${fence}${language}\n`;
     return insertBlock(text, start, end, `${open}${code}\n${fence}`, [open.length, code.length]);
 }
 
-export function insertTable(text, start, end) {
-    return insertBlock(text, start, end, '| 欄位 | 說明 |\n| --- | --- |\n|  |  |', [2, 2]);
+/** The table goes after the selection, which stays. */
+export function insertTable(text, start, end, [first, second]) {
+    return insertBlock(text, end, end, `| ${first} | ${second} |\n| --- | --- |\n|  |  |`, [2, first.length]);
 }
 
 export function insertMathBlock(text, start, end) {
@@ -181,17 +245,10 @@ export function insertLink(text, start, end) {
 /** Flip the n-th task-list checkbox. Returns an edit, or null when the source does not match `total` boxes. */
 export function toggleTask(text, index, total) {
     const boxes = [];
-    let offset = 0, fence = '';
-    for (const line of text.split('\n')) {
-        const mark = line.match(/^[ \t>*+-]*(`{3,}|~{3,})([^`]*)$/);
-        if (mark && !fence) fence = mark[1];
-        else if (mark && !mark[2].trim() && mark[1][0] === fence[0] && mark[1].length >= fence.length) fence = '';
-        else if (!fence) {
-            const task = line.match(TASK_LINE);
-            if (task) boxes.push({ at: offset + task[1].length + 1, checked: task[2] !== ' ' });
-        }
-        offset += line.length + 1;
-    }
+    scanLines(text, (line, offset, fence) => {
+        const task = !fence && line.match(TASK_LINE);
+        if (task) boxes.push({ at: offset + task[1].length + 1, checked: task[2] !== ' ' });
+    });
     const box = boxes[index];
     if (!box || boxes.length !== total) return null;
     return { from: box.at, to: box.at + 1, insert: box.checked ? ' ' : 'x', start: box.at + 1, end: box.at + 1 };
@@ -231,7 +288,7 @@ function convertNode(node) {
         // Codeforces wraps every line of a sample in its own <div>.
         for (const row of copy.querySelectorAll('div')) row.append('\n');
         const language = /(?:language|lang)-([\w+#-]+)/.exec(`${node.className} ${node.querySelector('code')?.className || ''}`)?.[1] || '';
-        const code = copy.textContent.replace(/\r/g, '').replace(/^\n+|\s+$/g, '');
+        const code = copy.textContent.replace(/\r/g, '').replace(/^\n+/, '').trimEnd();
         const fence = code.includes('```') ? '~~~~' : '```';
         return code ? `\n\n${fence}${language}\n${code}\n${fence}\n\n` : '';
     }
@@ -241,7 +298,7 @@ function convertNode(node) {
     }
     if (tag === 'TABLE') {
         const rows = [...node.querySelectorAll('tr')].map(row => [...row.children]
-            .map(cell => convertChildren(cell).replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|').trim()));
+            .map(cell => convertChildren(cell).replace(/\s+/g, space => space.includes('\n') ? ' ' : space).replace(/\|/g, '\\|').trim()));
         const columns = Math.max(0, ...rows.map(row => row.length));
         if (!columns) return '';
         const line = row => `| ${Array.from({ length: columns }, (_, index) => row[index] || '').join(' | ')} |`;
@@ -251,7 +308,9 @@ function convertNode(node) {
         let number = tag === 'OL' ? node.start || 1 : 0;
         const items = [...node.children].filter(item => item.tagName === 'LI').map(item => {
             const marker = tag === 'OL' ? `${number++}. ` : '- ';
-            return marker + convertChildren(item).trim().replace(/\n{2,}(?=\s*(?:[-*+]|\d+\.) )/g, '\n')
+            // No blank line before a nested list.
+            return marker + convertChildren(item).trim().replace(/\n{2,}(\s*)((?:[-*+]|\d+\.) )?/g,
+                (gap, space, nested) => nested ? '\n' + space.slice(space.lastIndexOf('\n') + 1) + nested : gap)
                 .replace(/\n(?=[^\n])/g, '\n' + ' '.repeat(marker.length));
         });
         return `\n\n${items.join('\n')}\n\n`;
@@ -291,8 +350,11 @@ function convertChildren(node) {
 /** Convert a parsed (inert) HTML document; '' when it has no formatting worth keeping (e.g. code from an IDE). */
 export function htmlToMarkdown(body) {
     if (!body?.querySelector?.(RICH_SELECTOR)) return '';
-    // Trim stray spaces, but leave fenced code exactly as it was.
-    return convertChildren(body).split(/(^(?:```|~~~~)[^\n]*\n[\s\S]*?\n(?:```|~~~~)$)/m)
-        .map((part, index) => index % 2 ? part : part.replace(/[ \t]+$/gm, '').replace(/^ (?! )/gm, '').replace(/\n{3,}/g, '\n\n'))
-        .join('').trim();
+    // Trim stray spaces and blank lines, but leave fenced code exactly as it was.
+    const lines = [];
+    scanLines(convertChildren(body), (line, offset, fence) => {
+        const tidy = fence ? line : line.replace(/(^|[^ \t])[ \t]+$/, '$1').replace(/^ (?! )/, '');
+        if (fence || tidy || lines[lines.length - 1]) lines.push(tidy);
+    });
+    return lines.join('\n').trim();
 }

@@ -6,6 +6,7 @@
  * A single point renders as a round dot. Supports colour, opacity and saturation like all elements.
  */
 import { Element } from '../core/Element.js';
+import { MAX_ELEMENT_DIMENSION } from '../core/WhiteboardElementValidation.js';
 import { getStroke } from '../vendor/perfect-freehand.js';
 
 export class PenElement extends Element {
@@ -25,12 +26,10 @@ export class PenElement extends Element {
             this.width = 0;
             this.height = 0;
         } else {
-            const right = this.x + this.width;
-            const bottom = this.y + this.height;
-            this.x = Math.min(this.x, wx);
-            this.y = Math.min(this.y, wy);
-            this.width = Math.max(right, wx) - this.x;
-            this.height = Math.max(bottom, wy) - this.y;
+            const left = Math.min(this.x, wx), width = Math.max(this.x + this.width, wx) - left;
+            const top = Math.min(this.y, wy), height = Math.max(this.y + this.height, wy) - top;
+            if (width > MAX_ELEMENT_DIMENSION || height > MAX_ELEMENT_DIMENSION) return false;      // could not be saved
+            Object.assign(this, { x: left, y: top, width, height });
         }
         const point = { x: wx, y: wy };
         if (Number.isFinite(pressure) && pressure > 0) point.p = Math.min(1, pressure);
@@ -234,8 +233,7 @@ export class PenElement extends Element {
     }
 
     containsPoint(wx, wy, camera) {
-        const tol = Math.max(this.strokeWidth / 2 + 3, 6) / (camera?.zoom || 1);
-        if (tol <= 0) return false;
+        const tol = this.strokeWidth / 2 + 5 / (camera?.zoom || 1);     // the ink itself and a little beside it
         const tolSquared = tol * tol;
         let lx = wx, ly = wy;
         if (this.rotation) {

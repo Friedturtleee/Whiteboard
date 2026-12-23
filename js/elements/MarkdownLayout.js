@@ -27,6 +27,13 @@ export const canLayoutMarkdown = () => typeof document !== 'undefined' && Boolea
 const visible = color => color && color !== 'transparent' && !/^rgba\(.*,\s*0\)$/.test(color);
 const paintColor = color => color === BASE_COLOR ? null : color;
 
+/** Narrow [start, end) past the spaces CSS collapses. Full-width and non-breaking spaces take up room, so they stay. */
+function trimSpaces(data, start, end) {
+    while (start < end && SPACE.test(data[start])) start++;
+    while (end > start && SPACE.test(data[end - 1])) end--;
+    return [start, end];
+}
+
 /** List markers are real elements: ::marker cannot be measured. */
 function addListMarkers(root) {
     for (const list of root.querySelectorAll('ul, ol')) {
@@ -162,8 +169,7 @@ class Collector {
     /** One stretch of text without forced breaks; it may still wrap onto several lines. */
     fragment(node, start, end, style, alpha, line) {
         const { data } = node;
-        while (start < end && SPACE.test(data[start])) start++;
-        while (end > start && SPACE.test(data[end - 1])) end--;
+        [start, end] = trimSpaces(data, start, end);
         if (start >= end) return;
         const { range } = this;
         range.setStart(node, start);
@@ -180,7 +186,7 @@ class Collector {
         for (let index = 0; index < rows.length; index++) {
             const to = index + 1 < rows.length ? this.rowStart(node, from + 1, end, rows[index + 1].top, from + length) : end;
             length = to - from;
-            let text = data.slice(from, to).trim();
+            let text = data.slice(...trimSpaces(data, from, to));
             if (!style.pre) text = text.replace(/[ \t\r\n\f]+/g, ' ');
             if (text) this.textRow(text, rows[index], style, alpha, line);
             from = to;

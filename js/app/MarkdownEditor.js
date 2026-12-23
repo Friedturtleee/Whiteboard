@@ -8,7 +8,10 @@
  */
 import { MarkdownElement, CODE_LANGUAGES, normalizeCodeLanguage } from '../elements/MarkdownElement.js';
 import { HitTest } from '../canvas/HitTest.js';
+import { isImeKey } from '../core/InputMethod.js';
 import { openSidePanel, getOpenSidePanel } from '../ui/SidePanel.js';
+import { isModalOpen } from '../ui/Modal.js';
+import { shortcutKey } from '../ui/ShortcutKey.js';
 import { i18n } from '../ui/I18n.js';
 import {
     applyEdit, continueLine, cycleHeading, fenceAt, htmlToMarkdown, indentLines, insertBlock, insertCode, insertLink,
@@ -20,6 +23,9 @@ const MIN_UPDATE_DELAY_MS = 30;
 const MAX_UPDATE_DELAY_MS = 500;
 const MAX_PASTED_HTML_LENGTH = 2_000_000;
 
+/** What the editor keeps of a text: the text field turns CRLF into LF, and blank lines around the note go away. */
+const cleanText = text => text.replace(/\r\n?/g, '\n').replace(/^(?:[ \t]*\n)+/, '').trimEnd();
+
 const inlineMath = (text, start, end) => toggleWrap(text, start, end, '$');
 /** [icon, label, command]; null = the code block button and its language list. */
 const TOOLS = [
@@ -30,7 +36,7 @@ const TOOLS = [
     ['format_list_numbered', '編號清單', (text, start, end) => toggleList(text, start, end, 'ordered')],
     ['checklist', '待辦清單', (text, start, end) => toggleList(text, start, end, 'task')],
     ['format_quote', '引用', (text, start, end) => toggleList(text, start, end, 'quote')],
-    ['table', '表格', insertTable],
+    ['table', '表格', (text, start, end) => insertTable(text, start, end, i18n.locale === 'zh-TW' ? ['欄位', '說明'] : ['Column', 'Notes'])],
     ['link', '連結 (Ctrl+K)', insertLink],
     ['function', '行內數學式 (Ctrl+M)', inlineMath],
     ['functions', '獨立數學式', insertMathBlock],
@@ -199,6 +205,7 @@ export class MarkdownEditorModule {
         const finish = () => {
             clearTimeout(updateTimer);
             document.removeEventListener('pointerdown', onPointerDown, true);
+            document.removeEventListener('click', onClick, true);
             document.removeEventListener('pointerup', onPointerUp, true);
             document.removeEventListener('keydown', onKeyDown, true);
             delete el._live;
@@ -217,7 +224,7 @@ export class MarkdownEditorModule {
 
         const confirm = () => {
             flush();
-            const text = textarea.value.replace(/^(?:[ \t]*\n)+|\s+$/g, '');
+            const text = cleanText(textarea.value);
             const present = isPresent();
             finish();
             if (!present) {
@@ -230,13 +237,13 @@ export class MarkdownEditorModule {
                 this.history.pushDelete(this, [el]);
                 this._deleteElement(el);
             } else {
-                const height = isNew ? 0 : originalState.height;
-                if (text !== el.markdownText) this._setMarkdownText(el, text);
+                const kept = !isNew && text === cleanText(originalText) ? originalText : text;
+                if (kept !== el.markdownText) this._setMarkdownText(el, kept);
                 if (isNew) {
                     dropSessionHistory();
                     this._pushCreation(el);
-                } else if (text !== originalText) {
-                    this._pushMarkdownEdit(el, { text: originalText, height }, { text, height: el.height });
+                } else if (kept !== originalText) {
+                    this._pushMarkdownEdit(el, { text: originalText, height: originalState.height }, { text, height: el.height });
                 }
                 this.selectionManager.select(el);
             }
@@ -339,16 +346,16 @@ export class MarkdownEditorModule {
                 Math.min(MAX_UPDATE_DELAY_MS, Math.max(MIN_UPDATE_DELAY_MS, el._layoutCost * 2)));
         });
         textarea.addEventListener('keydown', event => {
-            if (event.isComposing || event.keyCode === 229 || event.altKey) return;
+            if (isImeKey(event) || event.altKey) return;
             const modifier = event.ctrlKey || event.metaKey;
             if (event.key === 'Tab' && !modifier) {
                 event.preventDefault();
                 run((text, start, end) => indentLines(text, start, end, event.shiftKey));
             } else if (event.key === 'Enter' && !modifier && !event.shiftKey) {
                 if (run(continueLine)) event.preventDefault();
-            } else if (modifier && !event.shiftKey && SHORTCUTS[event.key.toLowerCase()]) {
+            } else if (modifier && !event.shiftKey && SHORTCUTS[shortcutKey(event)]) {
                 event.preventDefault();
-                run(SHORTCUTS[event.key.toLowerCase()]);
+                run(SHORTCUTS[shortcutKey(event)]);
             }
         });
         textarea.addEventListener('paste', event => {
@@ -372,22 +379,26 @@ export class MarkdownEditorModule {
         // ── The board stays usable ──────────────────
         let tap = null;
         const onPointerDown = event => {
-            if (panel.root.contains(event.target)) return;
-            if (event.target !== this.canvas) {
-                // Zooming keeps the editor open; any other control applies the text first.
-                if (!event.target.closest?.('#zoom-bar, #toast-region')) panel.confirm();
-                return;
-            }
+            if (event.target !== this.canvas) return;
             if (event.button === 1 || this._spaceHeld || this.toolbar.currentTool === 'pan') return;
             const { x, y } = this._worldPos(event);
             const hit = HitTest.hitTestAll(this.elements, x, y, this.camera);
             if (hit === el || (this.selectionManager.isSelected(el) && HitTest.hitTestHandles(el, x, y, this.camera))) return;
             if (!hit && event.button === 2) return;                       // right-drag pans
-            if (!hit && event.pointerType === 'touch') {                  // may become a pinch: decide on release
+            if (event.pointerType === 'touch') {                          // may become a pinch: decide on release
                 tap = tap ? null : { id: event.pointerId, x: event.clientX, y: event.clientY };
                 return;
             }
             panel.confirm();
+        };
+        /**
+         * Zooming keeps the editor open; any other control applies the text first. Not before the click: the top bar
+         * moves back when the panel closes, away from under a pressed button. A press that began in the panel and
+         * ended elsewhere (selecting text) is a click on the body.
+         */
+        const onClick = event => {
+            if (event.target === document.body || event.target === this.canvas || panel.root.contains(event.target)) return;
+            if (!event.target.closest?.('#zoom-bar, #toast-region')) panel.confirm();
         };
         const onPointerUp = event => {
             if (!tap || event.pointerId !== tap.id) return;
@@ -396,12 +407,13 @@ export class MarkdownEditorModule {
             if (moved < 10) panel.confirm();
         };
         const onKeyDown = event => {
-            if (event.key !== 'Escape' || event.isComposing || panel.root.contains(event.target)) return;
+            if (event.key !== 'Escape' || isImeKey(event) || panel.root.contains(event.target) || isModalOpen()) return;
             event.preventDefault();
             event.stopPropagation();
             panel.cancel();
         };
         document.addEventListener('pointerdown', onPointerDown, true);
+        document.addEventListener('click', onClick, true);
         document.addEventListener('pointerup', onPointerUp, true);
         document.addEventListener('keydown', onKeyDown, true);
 
@@ -421,9 +433,9 @@ export class MarkdownEditorModule {
         };
         /** A collaborator changed the text or deleted the note: never throw away what was written here. */
         const closeForRemote = () => {
-            const text = textarea.value.trimEnd();
+            const text = cleanText(textarea.value);
             const draft = { ...el.serialize(), markdownText: text };
-            const changed = Boolean(text.trim()) && text !== originalText.trimEnd();
+            const changed = Boolean(text) && text !== cleanText(originalText);
             finish();
             panel.close();
             if (changed) this._keepDraftCopy(draft);

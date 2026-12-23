@@ -4,6 +4,7 @@
 import { Element } from '../core/Element.js';
 import { formatDataToken, splitDataTokens } from '../core/DataTokens.js';
 import { drawCanvasCellText } from '../core/CanvasTextFit.js';
+import { MAX_CELL_SIZE, MAX_ITEM_FONT_SIZE } from '../core/WhiteboardElementValidation.js';
 
 const EMPTY_CELL = '\u3000';
 const isEmptyCell = value => value == null || value === '' || value === EMPTY_CELL;
@@ -66,7 +67,7 @@ export class StackElement extends Element {
         const count = Math.max(1, Math.min(this.items.length, this.maxDisplay));
         this.width = this.cellHeight + 16;
         this.height = count * this.cellHeight + 8 /*bottom*/ + 24 /*top for label*/;
-        this.fontSize = Math.max(10, Math.floor(this.cellHeight * 0.35));
+        this.fontSize = Math.max(10, Math.min(MAX_ITEM_FONT_SIZE, Math.floor(this.cellHeight * 0.35)));
     }
 
     /**
@@ -95,7 +96,7 @@ export class StackElement extends Element {
         const count = Math.max(1, Math.min(this.items.length, this.maxDisplay));
         const newCellW = Math.floor(newW - 16);
         const newCellH = Math.floor((newH - 32) / count); // 32 = 8 + 24
-        this.cellHeight = Math.max(20, Math.min(newCellW, newCellH));
+        this.cellHeight = Math.max(20, Math.min(MAX_CELL_SIZE, newCellW, newCellH));
         this._updateSize();
     }
 

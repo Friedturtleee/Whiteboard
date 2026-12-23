@@ -109,7 +109,7 @@ test('a board too large for localStorage leaves a note instead of a truncated or
     assert.deepEqual(JSON.parse(refused.text), large, 'the serialized board can be stored elsewhere');
     assert.match(data.get('board'), /old/, 'the previous snapshot stays until the large one is safe');
     assert.equal(store.markLarge('board'), true);
-    assert.deepEqual(store.load('board', () => assert.fail('nothing to restore here')), { status: 'large' });
+    assert.equal(store.load('board', () => assert.fail('nothing to restore here')).status, 'large');
     store.lock('board');
     assert.equal(store.markLarge('board'), false);
 });

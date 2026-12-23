@@ -67,19 +67,29 @@ export const imageImporter = {
     }
 };
 
+const SVG_PROLOGUE = /\s*(?:<\?[^>]*>|<!--[\s\S]*?-->|<!DOCTYPE[^>[]*(?:\[[^\]]*\]\s*)?>)/iy;
+/** The text from the root tag on. The XML declaration, comments and doctype before it are skipped one at a time:
+    a single expression for all of them would try every way to divide a row of comments. */
+function skipPrologue(svg) {
+    let end = 0;
+    while (SVG_PROLOGUE.test(svg)) end = SVG_PROLOGUE.lastIndex;
+    return svg.slice(end);
+}
+
 function svgSource(input) {
     if (input.kind === 'image' && typeof input.dataUrl === 'string' && input.dataUrl.startsWith('data:image/svg+xml')) {
         return svgTextFromDataUrl(input.dataUrl);
     }
     const text = inputText(input).trim();
-    return text.length <= IMPORT_LIMITS.maxSvgLength && /^(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!DOCTYPE[^>]*>\s*)?<svg[\s>]/i.test(text) ? text : '';
+    return text.length <= IMPORT_LIMITS.maxSvgLength && /^\s*<svg[\s>]/i.test(skipPrologue(text)) ? text : '';
 }
 
 /** Intrinsic size from the root <svg> width/height or viewBox. */
 export function svgIntrinsicSize(svg) {
-    const tag = /<svg\b[^>]*>/i.exec(svg)?.[0] || '';
+    const tag = /^\s*<svg\b[^>]*>/i.exec(skipPrologue(svg))?.[0] || '';
+    // "1em" or "100%" says nothing about the size, so the viewBox decides.
     const attr = name => {
-        const value = new RegExp(`\\s${name}\\s*=\\s*["']?\\s*([\\d.]+)(px)?\\s*["']?`, 'i').exec(tag);
+        const value = new RegExp(`\\s${name}\\s*=[\\s"']*([\\d.]+)(?![\\d.%]|r?em|ex|v[wh])`, 'i').exec(tag);
         return value ? Number(value[1]) : NaN;
     };
     let width = attr('width'), height = attr('height');
@@ -107,7 +117,7 @@ export const svgImporter = {
     }
 };
 
-const MARKDOWN_SIGNS = [/^#{1,6}\s+\S/m, /^```/m, /\$\$[\s\S]+?\$\$/, /^\s*[-*+]\s+\[[ xX]\]\s/m, /^\|.+\|\s*\n\|[\s:|-]+\|/m, /\*\*[^*\n]+\*\*/, /^>\s+\S/m, /\[[^\]\n]+\]\([^)\s]+\)/];
+const MARKDOWN_SIGNS = [/^#{1,6}\s+\S/m, /^```/m, /\$\$[\s\S]+?\$\$/, /^[ \t]*[-*+][ \t]+\[[ xX]\]\s/m, /^\|.+\|\s*\n\|[\s:|-]+\|/m, /\*\*[^*\n]+\*\*/, /^>\s+\S/m, /\[[^[\]\n]+\]\([^()\s]+[()]/];
 
 export const markdownImporter = {
     id: 'markdown',
@@ -139,7 +149,7 @@ export const textImporter = {
         return /\p{L}/u.test(text) && numeric / tokens.length < 0.5 ? 0.3 : 0.05;
     },
     parse(input, ctx) {
-        const text = inputText(input).replace(/\r\n?/g, '\n').replace(/\s+$/, '');
+        const text = inputText(input).replace(/\r\n?/g, '\n').trimEnd();
         if (!text.trim()) throw importError('沒有可匯入的文字。');
         if (text.length > IMPORT_LIMITS.maxTextLength) throw importError('文字不得超過 1 MB。');
         const el = new TextElement(0, 0);

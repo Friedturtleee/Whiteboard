@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import puppeteer from 'puppeteer';
 import { checkInterface } from './tests/interface-browser.js';
+import { checkMarkdown } from './tests/markdown-browser.js';
+import { checkTabs } from './tests/tabs-browser.js';
 import { translateText } from './js/ui/I18n.js';
 
 const app = express();
@@ -1697,6 +1699,8 @@ try {
         throw new Error('Pointer cancellation must clear its active ID before releasing capture.');
     }
     await checkInterface(page);
+    await checkTabs(browser, `${localOrigin}index.html`);
+    await checkMarkdown(page);
     if (pageErrors.length) {
         throw new AggregateError(pageErrors, 'The page reported uncaught JavaScript errors.');
     }

@@ -9,6 +9,7 @@ import { MatrixElement } from '../elements/MatrixElement.js';
 import { StackElement } from '../elements/StackElement.js';
 import { QueueElement } from '../elements/QueueElement.js';
 import { splitDataTokens, formatDataToken } from '../core/DataTokens.js';
+import { customLayerName } from '../core/LayerNames.js';
 import { getOpenSidePanel, openSidePanel } from '../ui/SidePanel.js';
 import { createDataTextArea } from '../ui/DataTextArea.js';
 import { i18n } from '../ui/I18n.js';
@@ -54,13 +55,14 @@ export class DataEditorModule {
      *   update(edit)  applies the input to `edit.element` and returns { error, line, status, empty };
      *                 on an error the element must keep its last valid state
      *   draft()       a string that identifies the input: unchanged = nothing to save
+     *   reload(edit)  optional: `edit.element` was changed on the canvas, take that over into the input
      */
-    _openElementEditor(element, { title, icon, isNew = false, mount, update, draft }) {
+    _openElementEditor(element, { title, icon, isNew = false, mount, update, draft, reload = () => {} }) {
         // One editor at a time: keep what the open one holds, unless it is invalid.
         if (getOpenSidePanel()?.confirm() === false) getOpenSidePanel()?.cancel();
         const edit = {
             element, isNew, original: element, before: snapshotOf(element), index: this.elements.indexOf(element),
-            moved: false, timer: null
+            moved: false, hasError: false, timer: null, reload
         };
         edit.panel = openSidePanel({
             title, icon, width: 380, storageKey: 'wb_data_panel_width',
@@ -88,6 +90,7 @@ export class DataEditorModule {
             clearTimeout(edit.timer);
             edit.timer = null;
             const result = update(edit);
+            edit.hasError = Boolean(result.error);
             showResult(result);
             if (!result.error && !result.empty) {
                 this._updateConnectedLines([edit.element.id]);
@@ -113,7 +116,7 @@ export class DataEditorModule {
     /** Close the open editor and keep its result as one undo step. Returns false to stay open. */
     _commitElementEdit({ force = false } = {}) {
         const edit = this._elementEdit;
-        if (!edit) return true;
+        if (!edit || !this.elements.includes(edit.element)) return true;     // gone, e.g. imported again as another type
         const restore = () => this._placeElementState(edit.original, edit.element, edit.before, edit.index);
         if (!edit.isNew && edit.isUnchanged()) {
             // A preview rebuilds the element; put back labels and positions the text does not hold.
@@ -152,9 +155,18 @@ export class DataEditorModule {
 
     _cancelElementEdit() {
         const edit = this._elementEdit;
-        if (!edit) return;
+        if (!edit || !this.elements.includes(edit.element)) return;
         if (edit.isNew) this._deleteElement(edit.element);
         else this._placeElementState(edit.original, edit.element, edit.before, edit.index);
+    }
+
+    /** Is `element` open in the editor? Then a change made to it on the canvas is part of that edit: saved or undone with it. */
+    _joinOpenEdit(element) {
+        const edit = this._elementEdit;
+        if (edit?.element !== element) return false;
+        edit.moved = true;
+        if (!edit.hasError) edit.reload(edit);
+        return true;
     }
 
     /** Put `element` on the board in `state`, taking the place of `current` (often the same element). */
@@ -174,6 +186,7 @@ export class DataEditorModule {
         for (const key of ['id', 'rotation', 'color', 'fillColor', 'opacity', 'saturation', 'strokeWidth', 'zIndex', 'hidden', 'locked']) {
             replacement[key] = element[key];
         }
+        if (customLayerName(element)) Object.assign(replacement, { label: element.label, labelIsCustom: element.labelIsCustom });
         replacement.x = element.x + (element.width - replacement.width) / 2;
         replacement.y = element.y;
         this.elements.splice(this.elements.indexOf(element), 1, replacement);

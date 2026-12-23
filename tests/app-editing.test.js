@@ -155,6 +155,25 @@ test('an invalid line keeps the last drawing, is reported, and blocks closing', 
     h.cancel();
 });
 
+test('a graph stays on the board when its text makes no search tree', () => {
+    const graph = new GraphElement();
+    graph.buildFromText('A -> B\nB -> C');
+    const original = graph.serialize();
+    const h = editorApp(graph);
+    h.app._showGraphDialog(graph);
+    for (const kind of ['bst', 'avl', 'rb']) {
+        h.press(kind);
+        assert.deepEqual(h.app.elements, [graph], kind);
+        assert.deepEqual(graph.serialize(), original, kind);
+        assert.equal(h.confirm(), false, kind);
+    }
+    h.type('5 3 8');
+    assert.equal(h.app.elements[0].type, 'tree');
+    h.cancel();
+    assert.deepEqual(h.app.elements, [graph]);
+    assert.deepEqual(graph.serialize(), original);
+});
+
 test('clearing the input of an existing element deletes it, undoably', () => {
     const tree = new TreeElement();
     tree.buildFromText('2\n1 2');

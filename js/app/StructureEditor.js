@@ -9,9 +9,10 @@
  * Also here: what can be done to a graph on the canvas itself (drag, rename, weights, root, new edge).
  * Installed onto App.prototype (see installAppModules in ./index.js).
  */
+import { isImeKey } from '../core/InputMethod.js';
 import { GraphElement } from '../graph/GraphElement.js';
 import { DEFAULT_OPTIONS, GENERATED_KINDS, generateStructure, randomSource, structureOptions } from '../graph/StructureGenerators.js';
-import { parseStructure } from '../graph/StructureInput.js';
+import { describeStructure, parseStructure } from '../graph/StructureInput.js';
 import { TreeElement } from '../tree/TreeElement.js';
 import { TreeParser } from '../tree/TreeParser.js';
 import { createDataTextArea } from '../ui/DataTextArea.js';
@@ -106,21 +107,47 @@ export function treeToGraph(tree) {
     return graph;
 }
 
+/** The nodes of a binary tree from left to right → their positions. */
+function leftToRight(root) {
+    const places = new Map(), stack = [];
+    for (let node = root; node || stack.length;) {
+        while (node) { stack.push(node); node = node.children[0]; }
+        node = stack.pop();
+        places.set(node, places.size);
+        node = node.children[1];
+    }
+    return places;
+}
+
+/** Every node of a value tree with a key that lasts while the list is edited: its value, and how many equal ones come before it. */
+function keyedNodes(tree) {
+    const pairs = treeNodesWithSource(tree), seen = new Map();
+    if (tree.inputMode !== 'level') {
+        // A search tree puts equal values to the right of the earlier ones, whatever it rotates.
+        const places = leftToRight(pairs[0]?.[0]);
+        pairs.sort(([a], [b]) => places.get(a) - places.get(b));
+    }
+    return pairs.map(([source, shown]) => {
+        const value = String(source.value), before = seen.get(value) || 0;
+        seen.set(value, before + 1);
+        return { key: `${before} ${value}`, value, shown };
+    });
+}
+
 /**
  * Values renamed and weights set on the canvas of a value tree. The list of values cannot hold them, so
  * they are remembered by the original value and put back after every rebuild.
  */
 function treeOverrides(tree) {
     const overrides = new Map();
-    for (const [source, shown] of treeNodesWithSource(tree)) {
-        const value = String(source.value), weight = shown.meta?.edgeWeight;
-        const renamed = String(shown.value) !== value;
-        if (renamed || weight != null) overrides.set(value, { value: renamed ? shown.value : undefined, weight });
+    for (const { key, value, shown } of keyedNodes(tree)) {
+        const weight = shown.meta?.edgeWeight, renamed = String(shown.value) !== value;
+        if (renamed || weight != null) overrides.set(key, { value: renamed ? shown.value : undefined, weight });
     }
     return tree => {
         if (!overrides.size) return;
-        for (const [source, shown] of treeNodesWithSource(tree)) {
-            const kept = overrides.get(String(source.value));
+        for (const { key, shown } of keyedNodes(tree)) {
+            const kept = overrides.get(key);
             if (kept?.value !== undefined) tree.setNodeValue(shown, kept.value);
             if (kept?.weight != null) tree.setEdgeWeight(shown, kept.weight);
         }
@@ -136,8 +163,9 @@ export function readStructureState(element) {
         return { ...state, kind, text: input, options: { ...state.options, [kind]: options } };
     }
     if (element.type === 'tree') {
-        const isValues = element.inputMode === 'values' || element.inputMode === 'level' ||
-            parseStructure(state.text)?.format === 'values';
+        // Old saves may leave the mode open. A tree of values has one node for each of them.
+        const isValues = element.inputMode === 'values' || element.inputMode === 'level' || (element.inputMode === 'auto' &&
+            parseStructure(state.text)?.values?.length === element.getConnectionPorts().length);
         if (isValues) {
             const type = element.treeType === 'red-black' ? 'rb' : element.treeType;
             return { ...state, kind: element.inputMode === 'level' ? 'binary' : VALUE_KINDS[type] && type !== 'binary' ? type : 'bst' };
@@ -158,6 +186,9 @@ export function readStructureState(element) {
     if (found?.nodes) {
         if (found.zeroBased !== element.zeroBased && !found.nodes.every(name => element.names.has(name))) state.zeroBased = element.zeroBased;
         if (found.directed !== element.directed) state.directed = element.directed;
+        // A root given by the text is no choice of the user: it has to follow the text.
+        const { root } = describeStructure(found.nodes, found.edges, found.directed);
+        if (state.root === found.root && state.root !== root) state.root = null;
     }
     return state;
 }
@@ -225,22 +256,26 @@ export class StructureEditorModule {
         };
 
         const updateValues = edit => {
-            const values = TreeParser.splitValues(state.text);
             const [treeType, mode] = VALUE_KINDS[state.kind];
+            const text = TreeParser.listText(state.text, mode);
+            if (!TreeParser.splitValues(text).length) return { empty: true, status: '' };
+            // Values that make no tree must leave what is on the board alone, so try them off the board first.
+            const trial = new TreeElement();
+            trial.treeType = treeType;
+            const error = trial.buildFromText(text, mode);
+            if (error) return { error, line: 1 };
             const tree = elementOf(edit, 'tree');
             const anchor = tree.root ? tree.getConnectionPorts()[0] : null;
             const center = tree.x + tree.width / 2;
-            const previousType = tree.treeType;
             tree.treeType = treeType;
-            const error = tree.buildFromText(state.text, mode);
-            if (error) { tree.treeType = previousType; return { error, line: 1 }; }
+            tree.buildFromText(text, mode);
             restoreOverrides(tree);
             if (anchor) {
                 const now = tree.getConnectionPorts()[0];
                 tree.x += anchor.x - now.x;
                 tree.y += anchor.y - now.y;
             } else tree.x = center - tree.width / 2;
-            return { status: joinStatus([controls.kindLabels[state.kind], `節點 ${tree.getConnectionPorts().length || values.length}`]) };
+            return { status: joinStatus([controls.kindLabels[state.kind], `節點 ${tree.getConnectionPorts().length}`]) };
         };
 
         const updateGenerated = edit => {
@@ -259,43 +294,59 @@ export class StructureEditorModule {
                 return { empty: true, status: '' };
             }
             const found = kindChosen && state.kind !== 'graph' ? null : parse();
-            if (!kindChosen) state.kind = found?.format === 'values' ? (state.kind === 'graph' ? 'bst' : state.kind) : 'graph';
+            if (!kindChosen) state.kind = found?.format !== 'values' ? 'graph' : found.levelOrder ? 'binary' : 'bst';
             controls.showKind();
             if (isGenerated(state.kind)) return updateGenerated(edit);
             if (state.kind !== 'graph') return updateValues(edit);
+            if (!found) return { empty: true, status: '' };
             if (found.error) return found;
             if (found.format === 'values') return { error: '這是一串數值，請改選 BST、AVL、紅黑樹或二元樹。', line: 1 };
             return updateGraph(edit, found);
         };
 
+        const mount = edit => {
+            const { element } = edit;
+            field = edit.field = createDataTextArea({
+                value: state.text, label: '圖 / 樹內容', onInput: edit.schedule, placeholder: GRAPH_PLACEHOLDER
+            });
+            controls = this._structureControls(edit, state, field, () => { kindChosen = true; });
+            const { body } = edit.panel;
+            body.replaceChildren(controls.kind.root, field.root, controls.examples, controls.graphOptions, controls.generatedOptions, controls.more, controls.random);
+            if (state.text.trim()) {
+                // Describe what is there without rebuilding it.
+                controls.showKind();
+                if (isGenerated(state.kind)) {
+                    const found = generateStructure({ kind: state.kind, input: state.text, options: state.options[state.kind] });
+                    edit.panel.setStatus(found?.nodes ? generatedSummary(state.kind, found) : '');
+                    return;
+                }
+                controls.layout.set(state.layout);
+                controls.directed.setAttribute('aria-pressed', String(Boolean(element.directed)));
+                const graph = element.type === 'graph' ? element : null;
+                controls.root.placeholder = graph ? graph.nameOf(graph.facts.root) : String(element.root?.value ?? '');
+                controls.rootField.hidden = Boolean(graph && !graph.isRooted);
+                const found = state.kind === 'graph' && parse();
+                edit.panel.setStatus(found?.nodes ? summary(found)
+                    : joinStatus([controls.kindLabels[state.kind], `節點 ${element.getConnectionPorts().length}`]));
+            } else update(edit);
+        };
+
+        /** After a change on the canvas: show it here too, or the next preview would take it back. */
+        const reload = edit => {
+            if (VALUE_KINDS[state.kind]) return;        // a list of values cannot hold it, see treeOverrides()
+            const now = readStructureState(edit.element);
+            if (['kind', 'text', 'layout', 'root'].every(key => now[key] === state[key])) return;
+            Object.assign(state, now);
+            kindChosen = state.kind !== 'graph';
+            header = null;
+            const wasTyping = document.activeElement === field.input;
+            mount(edit);
+            if (wasTyping) field.focus();
+        };
+
         this._openElementEditor(element, {
-            title: '圖 / 樹', icon: 'account_tree', isNew, update,
-            draft: () => JSON.stringify([state.kind, field.value, state.format, state.directed, state.zeroBased, state.layout, state.root, state.euler, state.options[state.kind]]),
-            mount: edit => {
-                field = edit.field = createDataTextArea({
-                    value: state.text, label: '圖 / 樹內容', onInput: edit.schedule, placeholder: GRAPH_PLACEHOLDER
-                });
-                controls = this._structureControls(edit, state, field, () => { kindChosen = true; });
-                const { body } = edit.panel;
-                body.append(controls.kind.root, field.root, controls.examples, controls.graphOptions, controls.generatedOptions, controls.more, controls.random);
-                if (state.text.trim()) {
-                    // Describe what is there without rebuilding it.
-                    controls.showKind();
-                    if (isGenerated(state.kind)) {
-                        const found = generateStructure({ kind: state.kind, input: state.text, options: state.options[state.kind] });
-                        edit.panel.setStatus(found?.nodes ? generatedSummary(state.kind, found) : '');
-                        return;
-                    }
-                    controls.layout.set(state.layout);
-                    controls.directed.setAttribute('aria-pressed', String(Boolean(element.directed)));
-                    const graph = element.type === 'graph' ? element : null;
-                    controls.root.placeholder = graph ? graph.nameOf(graph.facts.root) : String(element.root?.value ?? '');
-                    controls.rootField.hidden = Boolean(graph && !graph.isRooted);
-                    const found = state.kind === 'graph' && parse();
-                    edit.panel.setStatus(found?.nodes ? summary(found)
-                        : joinStatus([controls.kindLabels[state.kind], `節點 ${element.getConnectionPorts().length}`]));
-                } else update(edit);
-            }
+            title: '圖 / 樹', icon: 'account_tree', isNew, mount, update, reload,
+            draft: () => JSON.stringify([state.kind, field.value, state.format, state.directed, state.zeroBased, state.layout, state.root, state.euler, state.options[state.kind]])
         });
     }
 
@@ -424,6 +475,11 @@ export class StructureEditorModule {
 
     /** Run a change on a graph and record it as one undo step. */
     _changeGraph(graph, description, change) {
+        if (this._elementEdit?.element === graph && this._elementEdit.hasError) {
+            // The change would have to replace the text that is still being corrected.
+            this._toast('先修正輸入的錯誤，才能在畫布上修改這張圖。');
+            return;
+        }
         const before = JSON.parse(JSON.stringify(graph.serialize()));
         change();
         this._recordGraphChange(graph, description, before);
@@ -432,10 +488,7 @@ export class StructureEditorModule {
     _recordGraphChange(graph, description, before) {
         this._updateConnectedLines([graph.id]);
         this.renderer.markDirty();
-        if (this._elementEdit?.element === graph) {
-            this._elementEdit.moved = true;      // part of the open edit: saved or undone with it
-            return;
-        }
+        if (this._joinOpenEdit(graph)) return;
         const after = JSON.parse(JSON.stringify(graph.serialize()));
         if (JSON.stringify(before) === JSON.stringify(after)) return;
         const index = this.elements.indexOf(graph);
@@ -477,19 +530,25 @@ export class StructureEditorModule {
     /** Double-click: rename a node, or set an edge's weight. Returns false when neither was hit. */
     _editGraphAt(graph, wx, wy) {
         const node = graph.hitTestNode(wx, wy);
-        if (node) {
-            const at = graph._nodeToWorld(node);
-            this._openGraphInput(graph, at, String(node.label ?? node.id), graph.nodeRadius * 2, value => {
-                if (value) this._changeGraph(graph, 'Rename graph node', () => {
-                    graph.nodes.get(node.id).label = value;
-                    graph.syncText();
-                });
+        const edge = !node && graph.hitTestEdge(wx, wy);
+        if (node) this._editGraphNode(graph, node.id);
+        else if (edge) this._editGraphEdge(graph, graph.edges.indexOf(edge), wx, wy);
+        return Boolean(node || edge);
+    }
+
+    _editGraphNode(graph, id) {
+        const node = graph.nodes.get(id);
+        if (!node) return;
+        this._openGraphInput(graph, graph._nodeToWorld(node), String(node.label ?? id), graph.nodeRadius * 2, value => {
+            if (value) this._changeGraph(graph, 'Rename graph node', () => {
+                graph.nodes.get(id).label = value;
+                graph.syncText();
             });
-            return true;
-        }
-        const edge = graph.hitTestEdge(wx, wy);
-        if (!edge) return false;
-        const index = graph.edges.indexOf(edge);
+        }, () => this._editGraphNode(graph, id));
+    }
+
+    _editGraphEdge(graph, index, wx, wy) {
+        const edge = graph.edges[index];
         const [u, v] = [graph.nodes.get(edge.u), graph.nodes.get(edge.v)].map(end => graph._nodeToWorld(end));
         const at = edge.u === edge.v ? { x: wx, y: wy } : { x: (u.x + v.x) / 2, y: (u.y + v.y) / 2 };
         this._openGraphInput(graph, at, String(edge.w ?? ''), 44, value => {
@@ -498,12 +557,14 @@ export class StructureEditorModule {
                 graph.syncText();
                 graph._refitFrame();
             });
+        }, () => {
+            const now = graph.edges[index];
+            if (now?.u === edge.u && now.v === edge.v) this._editGraphEdge(graph, index, wx, wy);
         });
-        return true;
     }
 
     /** A small text box over the board. Enter or a click elsewhere saves, Esc discards. */
-    _openGraphInput(graph, at, value, worldWidth, save) {
+    _openGraphInput(graph, at, value, worldWidth, save, reopen) {
         this._inlineEdit?.finish();
         const overlay = document.getElementById('text-edit-overlay');
         if (!overlay) return;
@@ -530,11 +591,11 @@ export class StructureEditorModule {
             if (document.activeElement === overlay) this.canvas.focus({ preventScroll: true });
             if (keep && text !== value) save(text);
         };
-        this._inlineEdit = { element: graph, overlay, finish: () => close(true), cancel: () => close(false) };
+        this._inlineEdit = { element: graph, overlay, value, finish: () => close(true), cancel: () => close(false), reopen };
         overlay.oninput = null;
         overlay.onblur = () => close(true);
         overlay.onkeydown = event => {
-            if (event.isComposing) return;
+            if (isImeKey(event)) return;
             if (event.key === 'Enter') { event.preventDefault(); close(true); }
             if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(false); }
         };

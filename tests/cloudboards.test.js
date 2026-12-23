@@ -40,6 +40,12 @@ function fakeNode() {
     };
 }
 
+/** The user does not want to leave a board whose edits would be lost. */
+function stayOnBoard(context) {
+    globalThis.confirm = () => false;
+    context.after(() => delete globalThis.confirm);
+}
+
 test('a stale cloud-board list response cannot replace the newly signed-in account list', async () => {
     const previousDocument = globalThis.document;
     const nodes = new Map([
@@ -623,7 +629,8 @@ test('undo and redo can flush a pending local cloud change before history runs',
     assert.equal(manager.syncTimer, null);
 });
 
-test('opening another cloud board blocks edits while flushing and restores access on failure', async () => {
+test('opening another cloud board blocks edits while flushing and restores access on failure', async context => {
+    stayOnBoard(context);
     let resolveFlush;
     const readOnlyStates = [];
     const manager = Object.create(CloudBoards.prototype);
@@ -736,7 +743,8 @@ test('returning to local restores autosave state when the saved local snapshot i
     assert.equal(manager.connection, connection);
 });
 
-test('returning to local blocks edits until cloud changes are acknowledged', async () => {
+test('returning to local blocks edits until cloud changes are acknowledged', async context => {
+    stayOnBoard(context);
     let resolveFlush;
     const connection = {
         status: 'saved',

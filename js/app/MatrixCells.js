@@ -281,18 +281,15 @@ export class MatrixCellsModule {
         const newHighlights = { ...el.highlights };
         const newPresent = newItems.length > 0;
         const applyItemState = (items, text, highlights, present) => {
-            if (present && !this.elements.includes(el)) {
-                const index = Math.max(0, Math.min(oldElementIndex, this.elements.length));
-                this.elements.splice(index, 0, el);
-                this.layerManager._reindex();
-            }
+            if (present && !this._putBack(el, oldElementIndex)) return;
             el.items = [...items];
             el.inputText = text;
             el.highlights = { ...highlights };
             el.selectedIndices.clear();
             el._lastItemIdx = -1;
             el._updateSize();
-            if (!present) this._deleteElement(el);
+            if (present) this._updateConnectedLines([el.id]);
+            else this._deleteElement(el);
         };
 
         this.history.push({
@@ -307,10 +304,8 @@ export class MatrixCellsModule {
             }
         });
         // Auto-delete element if completely empty
-        if (!newPresent) {
-            this._deleteElement(el);
-            this.selectionManager.selectedElements = this.selectionManager.selectedElements.filter(e => e !== el);
-        }
-        this.renderer.markDirty();
+        if (newPresent) this._updateConnectedLines([el.id]);
+        else this._deleteElement(el);
+        this._refreshUI();
     }
 }

@@ -4,7 +4,8 @@
  *   parseStructure(text, { format, directed, zeroBased, root, keepHeader })
  *     → { format, nodes: ['1', …], edges: [{ u, v, w }], root, directed, zeroBased,
  *         weighted, components, isTree, isForest, warning }
- *     → { format: 'values', values: ['5', '2', …] }     a plain list of numbers (BST, …)
+ *     → { format: 'values', values: ['5', '2', …] }     a plain list of numbers (BST, …), or with `levelOrder`
+ *                                                       one with "null" in it: a binary tree in level order
  *     → { error, line }                                 line counts every line of `text`, from 1
  *     → null                                            empty input
  *
@@ -12,7 +13,7 @@
  *   edge-list   "N M" + M rows `u v [w]`, or "N" + N−1 rows
  *   edges       rows `u v [w]`, `a -> b`, `a -- b`, `a->b: 5`, or [[0,1],[1,2]]
  *   adjacency   "N" + N rows `degree v1 v2 …`, or rows `a: b c`
- *   parents     one row or column of parents: p1…pN with a root marker, or "N" + p2…pN
+ *   parents     one row or column of parents: p1…pN with a root marker, or "N" + p2…pN (or p1…pN)
  *
  * A name or weight that holds spaces, commas, colons or arrows is written in double quotes: "New York" B 3.
  *
@@ -29,6 +30,7 @@ const MAX_NAME_LENGTH = 64;
 const INTEGER = /^\d+$/;
 const SIGNED_INTEGER = /^-?\d+$/;
 const NUMBER = /^-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+const MISSING = /^(?:null|none|nil)$/i;
 const CONNECTOR = /<-->|<->|-->|->|=>|→|<--|<-|←|↔|--|—/;
 const SPLIT_CONNECTORS = /\s*(<-->|<->|-->|->|=>|→|<--|<-|←|↔|--|—)\s*/;
 const REVERSED = new Set(['<--', '<-', '←']);
@@ -70,7 +72,10 @@ function bracketRows(text) {
     const source = text.replace(/^\s*[\w ]+=\s*/, '').trim().replace(/;$/, '');
     if (!/^\[[\s\S]*\]$/.test(source)) return null;
     const clean = list => list.split(',').map(token => token.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
-    if (!/^\[\s*\[/.test(source)) return { nested: false, rows: [{ line: 1, tokens: clean(source.slice(1, -1)) }] };
+    if (!/^\[\s*\[/.test(source)) {
+        const tokens = clean(source.slice(1, -1));
+        return { nested: false, rows: tokens.length ? [{ line: 1, tokens }] : [] };
+    }
     return { nested: true, rows: [...source.slice(1, -1).matchAll(/\[([^\[\]]*)\]/g)].map(match => ({ line: 1, tokens: clean(match[1]) })) };
 }
 
@@ -320,16 +325,17 @@ const toCells = rows => rows.flatMap(row => (row.tokens || []).map(token => ({
 
 function parentsFormat(rows) {
     const readings = [];
-    const head = rows[0].tokens;
-    if (head?.length === 1 && rows.length > 1) {
-        const cells = toCells(rows.slice(1));
-        const n = Number(head[0]);
+    const all = toCells(rows);
+    if (rows[0].tokens?.length === 1 && rows.length > 1) {
+        const [{ value: n }, ...cells] = all;
         if (cells.length === n - 1) readings.push(() => parentsToTree(cells, true));
         if (cells.length === n) readings.push(() => parentsToTree(cells, false));
-    }
-    const all = toCells(rows);
-    if (rows.length === 1 || rows.every(row => row.tokens?.length === 1)) readings.unshift(() => parentsToTree(all, false));
-    readings.push(() => parentsToTree(all, false));
+        // A first line that counts the others is their number. It can still be a parent itself in a column, but
+        // "5 / 3 / 1 / 2 / 5 / 4" is an array: only 0 or −1 makes such a column a tree.
+        const inColumn = rows.every(row => row.tokens?.length === 1);
+        const isTree = cells.length !== n || all.some(({ value }) => value < 1);
+        if (!readings.length || (inColumn && isTree)) readings.push(() => parentsToTree(all, false));
+    } else readings.push(() => parentsToTree(all, false));
     let first;
     for (const read of readings) {
         try { return read(); } catch (error) { first ||= error; }
@@ -345,7 +351,14 @@ function attempt(read) {
     }
 }
 
-function detectFormat(rows, options) {
+const isValueList = tokens => tokens.some(token => NUMBER.test(token)) && tokens.every(token => NUMBER.test(token) || MISSING.test(token));
+const givenValues = values => values.filter(value => !MISSING.test(value)).length;
+
+/** A list of values as a result. */
+export const valueList = values => ({ format: 'values', values, ...(givenValues(values) < values.length && { levelOrder: true }) });
+
+/** `isList`: written as [1, 2, 3], which is never an edge or a header. */
+function detectFormat(rows, options, isList) {
     const { tokens } = rows[0];
     const numericHead = tokens?.length <= 3 && tokens.every(isInteger);
     if (rows.some(row => row.linked)) {
@@ -357,10 +370,12 @@ function detectFormat(rows, options) {
     if (rows.every(row => NAMED_ROW.test(row.text || ''))) return adjacencyFormat(rows, options);
 
     if (rows.length === 1) {
-        if (tokens.length > 3) {
-            const parents = tokens.every(token => SIGNED_INTEGER.test(token)) && attempt(() => parentsToTree(toCells(rows), false));
+        if (tokens.length > 3 || isList || tokens.some(token => MISSING.test(token))) {
+            // Every short list of small numbers could be parents: there −1 has to mark the root.
+            const parents = (tokens.length > 3 || (tokens.length > 1 && tokens.includes('-1'))) &&
+                tokens.every(token => SIGNED_INTEGER.test(token)) && attempt(() => parentsToTree(toCells(rows), false));
             if (parents) return parents;
-            if (tokens.every(token => NUMBER.test(token) || token === 'null')) return { format: 'values', values: tokens };
+            if (isValueList(tokens)) return valueList(tokens);
         }
         const [n, m] = tokens.map(Number);
         if (numericHead && (tokens.length === 1 || (tokens.length === 2 && n >= m && m <= n * (n - 1) / 2))) {
@@ -373,15 +388,22 @@ function detectFormat(rows, options) {
     const integers = rows.every(row => row.tokens.every(token => SIGNED_INTEGER.test(token)));
     if (numericHead && tokens.length === 1) {
         const n = Number(tokens[0]);
-        const cells = rows.length === 2 ? rows[1].tokens.length : rows.every(row => row.tokens.length === 1) ? count : -1;
-        if (integers && (cells === n - 1 || cells === n || cells === count)) {
-            const parents = attempt(() => parentsFormat(rows));
-            if (parents && parents.nodes.length > 1) return parents;
-        }
+        const inColumn = rows.every(row => row.tokens.length === 1);
+        const values = count === 1 || inColumn ? rows.slice(1).flatMap(row => row.tokens) : [];
+        const cells = values.length;
+        const asEdges = () => attempt(() => edgeListFormat(rows, options));
+        // "2 / 2 1" is the smallest tree, one edge, rather than the parents of two nodes.
+        const onlyEdge = n === 2 && count === 1 && cells === 2 && values[0] !== values[1] && asEdges();
+        if (onlyEdge) return onlyEdge;
+        const parents = integers && cells && (cells === n - 1 || cells === n || cells === count) ? attempt(() => parentsFormat(rows)) : null;
+        if (parents?.nodes.length > 1) return parents;
         if (integers && count === n && rows.slice(1).every(row => Number(row.tokens[0]) === row.tokens.length - 1)) {
             return adjacencyFormat(rows, options);
         }
-        if (rows.every(row => row.tokens.length === 1) && count >= n) return parentsFormat(rows);
+        if (parents) return parents;
+        // An array below its size (for a tree in level order, that may be the number of its nodes).
+        if ((cells === n || givenValues(values) === n) && isValueList(values) && (inColumn || !asEdges())) return valueList(values);
+        if (inColumn && count >= n) return parentsFormat(rows);
         return edgeListFormat(rows, options);
     }
     if (integers && rows.every(row => row.tokens.length === 1)) return parentsFormat(rows);
@@ -397,7 +419,7 @@ function detectFormat(rows, options) {
         }
         if (reading) {
             const width = rows[1].tokens.length;
-            const others = Math.max(...reading.edges.flatMap(edge => [Number(edge.u), Number(edge.v)]).filter(Number.isFinite), 0);
+            const others = reading.edges.reduce((max, { u, v }) => Math.max(max, Number(u) || 0, Number(v) || 0), 0);
             if (count === m) return reading;
             if (count < m && simple) return reading;
             if (count > m && m > 0 && (m > others || rows.slice(m + 1).some(row => row.tokens.length !== width))) return reading;
@@ -473,7 +495,7 @@ export function parseStructure(text, options = {}) {
         else if (format === 'edges') found = edgesFormat(rows);
         else if (format === 'adjacency') found = adjacencyFormat(rows, options);
         else if (format === 'parents') found = parentsFormat(rows);
-        else found = detectFormat(rows, options);
+        else found = detectFormat(rows, options, Boolean(brackets));
         if (found.format === 'values') return found;
 
         const nodes = found.nodes.map(restore);
@@ -482,7 +504,8 @@ export function parseStructure(text, options = {}) {
             if (u.length > MAX_NAME_LENGTH || v.length > MAX_NAME_LENGTH) failAt(line, '節點名稱最多 64 個字。');
         }
         const directed = options.directed ?? found.directed ?? edges.some(edge => edge.arrow);
-        const facts = describeStructure(nodes, edges, directed, options.root ?? found.root ?? null);
+        const root = nodes.includes(options.root) ? options.root : found.root ?? null;
+        const facts = describeStructure(nodes, edges, directed, root);
         checkSize(nodes.length, edges.length, facts.isForest);
         return {
             format: found.format, header: found.header, nodes,

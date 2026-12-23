@@ -15,6 +15,8 @@
  * While a panel is open, `body` has the class `side-panel-open` and `--side-panel-width` is set, and
  * `getOpenSidePanel()` returns it.
  */
+import { isImeKey } from '../core/InputMethod.js';
+
 let current = null;
 const MIN_WIDTH = 300;
 
@@ -122,7 +124,7 @@ export function openSidePanel({
     cancelButton.addEventListener('click', () => panel.cancel());
     confirmButton.addEventListener('click', () => panel.confirm());
     root.addEventListener('keydown', event => {
-        if (event.isComposing) return;
+        if (isImeKey(event)) return;
         if (event.key === 'Escape') {
             event.preventDefault();
             event.stopPropagation();

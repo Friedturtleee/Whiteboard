@@ -1,3 +1,5 @@
+import { isImeKey } from '../core/InputMethod.js';
+
 /** Title row of a dialog with its close button: { header, close }. */
 export function dialogHeader(id, text) {
     const header = document.createElement('div');
@@ -18,6 +20,8 @@ export function dialogHeader(id, text) {
     return { header, close };
 }
 
+export const isModalOpen = () => [...document.querySelectorAll('[aria-modal="true"]')].some(dialog => dialog.getClientRects().length);
+
 /** Keep keyboard focus and shortcuts inside an open modal. */
 export function bindModal(dialog, { onCancel, onConfirm, initialFocus } = {}) {
     const overlay = dialog.parentElement;
@@ -35,7 +39,7 @@ export function bindModal(dialog, { onCancel, onConfirm, initialFocus } = {}) {
     const focusFirst = () => (initialFocus?.isConnected ? initialFocus : controls()[0] || dialog)
         .focus({ preventScroll: true });
     const onKey = event => {
-        if (event.isComposing) return;
+        if (isImeKey(event)) return;
         if (event.key === 'Escape') {
             event.preventDefault();
             event.stopPropagation();

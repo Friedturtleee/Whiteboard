@@ -13,7 +13,7 @@ export class PendingUpdates {
         this.key = this.prefix + crypto.randomUUID();
     }
 
-    /** Records left behind by earlier sessions: [{ key, update }]. Unavailable storage reads as empty. */
+    /** Records left behind by earlier sessions: [{ key, update }], each with a list of updates. Unavailable storage reads as empty. */
     async load() {
         try {
             const range = IDBKeyRange.bound(this.prefix, this.prefix + '\uffff');
@@ -35,10 +35,10 @@ export class PendingUpdates {
         }
     }
 
-    /** Returns true once the update is on disk. */
-    async save(update) {
+    /** Returns true once these updates are on disk. */
+    async save(updates) {
         try {
-            await run('readwrite', store => store.put({ key: this.key, update, savedAt: Date.now() }));
+            await run('readwrite', store => store.put({ key: this.key, update: updates, savedAt: Date.now() }));
             return true;
         } catch (error) {
             console.warn('[Pending updates] cannot save', error);
