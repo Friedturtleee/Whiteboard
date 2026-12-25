@@ -31,7 +31,7 @@ npm run test:browser
 - `js/canvas/Renderer.js`：dirty flag + `requestAnimationFrame` 繪圖循環；按照 `zIndex` 畫元素，再畫選取視覺效果。內容很多時，平移與縮放改由 `js/canvas/SceneCache.js` 移動上一張完整畫面，再分段重畫清晰版；停下 200 ms 後一定直接重畫一次。改變內容要呼叫 `markDirty()`，只改視角時呼叫 `requestFrame()`。
 - `js/core/`：共用模型與狀態管理（元素基底、選取、圖層、變形、歷史紀錄、序列化）。
 - `js/elements/`：一般形狀、文字、Markdown、筆跡、矩陣、Stack、Queue、Mermaid。
-- `js/graph/`：圖與樹（以邊或父節點表示）的解析（`StructureInput.js`）、版面配置、繪製與元素狀態；`js/tree/`：由數值建立的樹（BST／AVL／紅黑樹／層序二元樹）與舊存檔。逐步示範的演算法是純函式：圖在 `Algorithms.js`、矩陣在 `GridAlgorithms.js`，由 `js/ui/AlgorithmPlayer.js` 播放（顏色放在元素的 `overlay`，不存檔）。線段樹、二元堆積、樹狀陣列、Trie、並查集由 `js/graph/StructureGenerators.js` 產生一般的 `GraphElement`，輸入與選項存在 `source`；在畫布上手動改名、改權重或加邊後就清除 `source`，成為一般的圖。
+- `js/graph/`：圖與樹（以邊或父節點表示）的解析（`StructureInput.js`）、版面配置、繪製與元素狀態；`js/tree/`：由數值建立的樹（BST／AVL／紅黑樹／層序二元樹）與舊存檔。逐步示範的演算法是純函式：圖在 `Algorithms.js`、矩陣在 `GridAlgorithms.js`，由 `js/ui/AlgorithmPlayer.js` 播放（顏色放在元素的 `overlay`，不存檔）。線段樹、二元堆積、樹狀陣列、Trie、並查集由 `js/graph/StructureGenerators.js` 產生一般的 `GraphElement`，輸入與選項存在 `source`；在畫布上手動改名、改權重或加邊後就清除 `source`，成為一般的圖。例外是線段樹的葉節點：改它會寫回 `source.input` 並重算上面的節點。線段樹標籤是「值換行 [l,r]」，`splitRangeLabel()` 也讀舊存檔的相反順序。
 - `js/import/`：匯入系統（貼上、拖放、「匯入」對話框、`window.CPWhiteboard` 與 Chrome 插件用的 `postMessage` bridge）；importer 可註冊擴充。格式與安全限制見 [匯入 API](import-api.md)。
 - `js/ui/`：畫布外的介面。
   - `Toolbar.js`：左側九個按鈕（手機為底部列）。圖形與矩陣類是群組按鈕，`data-tool` 為最後使用的工具，其餘在 `Flyout.js` 選單；4 與 5 都是「圖 / 樹」（`graph`）。切換到繪圖工具會清除選取。
@@ -128,6 +128,8 @@ index.html → App(js/app.js)
   - 演算法的權重全是整數時用 `BigInt`（不能和 `Infinity` 或一般數字相加，排序不能用相減）；每一步都保存整張圖，步數可能很多的演算法要設上限（`MAX_UPDATE_STEPS`）。
   - `relayout()` 會丟掉手動拖曳的位置；只改權重或標籤時 `setStructure()` 不會移動節點。
 - `TreeElement`：由數值建立的樹；`inputMode` 為 `values` 或 `level`（層序，`null` 表示空節點）。其他模式只為讀取舊存檔，第一次修改時由 `treeToGraph()` 換成同 id 的 `GraphElement`，復原會換回來。`TreeElement.deserialize()` 會重建節點物件，所以不要讓跨越重建的歷史命令只捕捉舊 node object；需使用路徑或可重建的識別方式。`TreeParser.listText()`（去掉個數行與 `root =`）只能用在新的輸入，讀舊存檔的 `buildFromText()` 不可使用。
+- 多筆測資：`splitTestCases()`（`js/graph/TestCases.js`，純函式）把「T 加 T 張圖」拆開，看起來像一張圖的輸入一律回傳 `null`。編輯器把第一筆放進正在編輯的元素，其餘放在 `edit.extras`；確認前只由 `app._previewElements` 畫出來，不在 `app.elements`，確認時才一起成為一步復原。
+- 原處改值：節點、權重、儲存格與佇列項目共用 `_standInForValue()`（`js/app/InlineEditing.js`）。輸入框沒有外框，字型、大小、位置與畫布相同；元素的 `_editedValue`（不存檔）讓畫布略過該值。`Renderer` 每次重畫後呼叫 `_inlineEdit.place()`，所以平移與縮放不必結束編輯。
 - 資料編輯器：`_openElementEditor()`（`js/app/DataEditor.js`）負責預覽、確認（一步復原）與取消（完全還原），新元素在確認時才寫入歷史。新的資料編輯器只需提供 `mount`、`update`、`draft`；可另外提供 `reload(edit)`，把畫布上的修改讀回輸入框。
 - `PenElement`：自由筆跡幾何存在 `points`；移動／縮放 undo 必須同步點座標，而不只是 element bounds。
 - `MarkdownElement`：Marked／KaTeX／highlight.js 產生 HTML，`MarkdownLayout` 讓瀏覽器排版一次後讀回每段文字、框線與公式的位置，直接以 Canvas 文字繪製（不是點陣圖）。使用者只控制寬度，高度永遠跟隨內容（`autoHeight`、`reflow()`）；`width / renderWidth` 是縮放比例，舊白板多半小於 1。

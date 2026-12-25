@@ -3,9 +3,13 @@
  * Installed onto App.prototype (see installAppModules in ./index.js).
  */
 
-import { DEFAULT_ZOOM, CAMERA_ANIMATION_MS, ZOOM_STEP_FACTOR, WHEEL_ZOOM_K, WHEEL_ZOOM_MAX_DELTA_PX, WHEEL_LINE_PX, WHEEL_PAGE_PX, CREATE_DRAG_THRESHOLD_PX } from './constants.js';
+import {
+    DEFAULT_ZOOM, CAMERA_ANIMATION_MS, ZOOM_GLIDE_MS, ZOOM_STEP_FACTOR, WHEEL_ZOOM_K, WHEEL_ZOOM_MAX_DELTA_PX, WHEEL_NOTCH_PX,
+    WHEEL_LINE_PX, WHEEL_PAGE_PX, CREATE_DRAG_THRESHOLD_PX
+} from './constants.js';
 import { getOpenSidePanel } from '../ui/SidePanel.js';
 
+const wantsNoMotion = () => Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
 const PLACING_TOOLS = ['text', 'markdown', 'graph', 'tree'];   // a press is enough: the editor opens right away
 
 export class CameraViewModule {
@@ -28,7 +32,7 @@ export class CameraViewModule {
     _fitView(elements = this.elements, { reveal = false, animate = true } = {}) {
         this._finishInlineEditing();
         this._finishTextEditing();
-        const present = new Set(this.elements);
+        const present = new Set([...this.elements, ...(this._previewElements || [])]);
         const bounds = elements.filter(el => !el.hidden && present.has(el)).map(el => el.getRotatedBounds());
         if (!bounds.length) return false;
         const minX = Math.min(...bounds.map(b => b.x)), minY = Math.min(...bounds.map(b => b.y));
@@ -73,16 +77,12 @@ export class CameraViewModule {
         const camera = this.camera;
         const finish = () => {
             this._cameraAnimation = 0;
-            this._cameraAnimationTarget = null;
             Object.assign(camera, target);
-            this._updateZoomDisplay();
-            this.renderer.markDirty();
-            if (this._textEditing) this._updateTextEditingOverlay?.();
+            this._showCameraMove();
             this._autosave({ camera: true });
         };
         const raf = globalThis.requestAnimationFrame;
-        const reduced = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-        if (!animate || reduced || typeof raf !== 'function') { finish(); return; }
+        if (!animate || wantsNoMotion() || typeof raf !== 'function') { finish(); return; }
         // Interpolate the view centre linearly and the zoom geometrically: steady, no drift.
         const w = this.canvas.clientWidth / 2, h = this.canvas.clientHeight / 2;
         const from = { cx: camera.x + w / camera.zoom, cy: camera.y + h / camera.zoom, zoom: camera.zoom };
@@ -96,15 +96,52 @@ export class CameraViewModule {
             camera.zoom = zoom;
             camera.x = from.cx + (to.cx - from.cx) * e - w / zoom;
             camera.y = from.cy + (to.cy - from.cy) * e - h / zoom;
-            this._updateZoomDisplay();
-            this.renderer.markDirty();
+            this._showCameraMove();
             this._cameraAnimation = raf(step);
         };
         this._cameraAnimation = raf(step);
     }
 
+    /** The view changed: redraw, and take the open text editor along. */
+    _showCameraMove() {
+        this._updateZoomDisplay();
+        this.renderer.markDirty();
+        if (this._textEditing) this._updateTextEditingOverlay?.();
+    }
+
+    /**
+     * Glide to `zoom` with whatever is under the screen point (sx, sy) staying there. A call during a glide only
+     * moves its goal, so wheel notches and key presses that follow each other flow into one movement.
+     */
+    _glideZoom(zoom, sx, sy) {
+        const { camera } = this, raf = globalThis.requestAnimationFrame;
+        const goal = Math.min(camera.maxZoom, Math.max(camera.minZoom, zoom));
+        if (this._zoomGlide) { Object.assign(this._zoomGlide, { goal, sx, sy }); return; }
+        this._cancelCameraAnimation();
+        if (wantsNoMotion() || typeof raf !== 'function') {
+            camera.zoomTo(goal, sx, sy);
+            this._showCameraMove();
+            this._autosave({ camera: true });
+            return;
+        }
+        const glide = this._zoomGlide = { goal, sx, sy };
+        let last = performance.now() - 16;                       // the first frame already moves
+        const step = now => {
+            const elapsed = Math.min(50, Math.max(0, now - last));
+            last = now;
+            // Equal steps in the logarithm of the zoom look equally fast.
+            const left = Math.log(glide.goal / camera.zoom), isThere = Math.abs(left) < 0.002;
+            camera.zoomTo(isThere ? glide.goal : camera.zoom * Math.exp(left * (1 - Math.exp(-elapsed / ZOOM_GLIDE_MS))), glide.sx, glide.sy);
+            this._cameraAnimation = isThere ? 0 : raf(step);
+            if (isThere) this._zoomGlide = null;
+            this._showCameraMove();
+            if (isThere) this._autosave({ camera: true });
+        };
+        this._cameraAnimation = raf(step);
+    }
+
     _cancelCameraAnimation() {
-        this._cameraAnimationTarget = null;
+        this._zoomGlide = null;
         if (!this._cameraAnimation) return;
         globalThis.cancelAnimationFrame?.(this._cameraAnimation);
         this._cameraAnimation = 0;
@@ -113,16 +150,24 @@ export class CameraViewModule {
 
     /** Zoom in (+1) / out (-1) one step around the canvas centre, or to an absolute zoom. */
     _zoomStep(direction, absoluteZoom = null, { animate = true } = {}) {
-        this._finishInlineEditing();
-        const camera = this.camera;
-        const base = this._cameraAnimationTarget ?? camera.zoom;
-        let zoom = absoluteZoom ?? base * Math.pow(ZOOM_STEP_FACTOR, direction);
-        zoom = Math.min(camera.maxZoom, Math.max(camera.minZoom, zoom));
+        const { camera } = this;
+        // Quick repeated presses build on the zoom that is being glided to, not on the value in between.
+        const zoom = absoluteZoom ?? (this._zoomGlide?.goal ?? camera.zoom) * Math.pow(ZOOM_STEP_FACTOR, direction);
         const cx = this.canvas.clientWidth / 2, cy = this.canvas.clientHeight / 2;
-        const { x: wx, y: wy } = camera.screenToWorld(cx, cy);
-        this._animateCamera({ zoom, x: wx - cx / zoom, y: wy - cy / zoom }, { animate });
-        // Quick repeated presses build on the zoom being animated to, not the in-between value.
-        this._cameraAnimationTarget = this._cameraAnimation ? zoom : null;
+        if (animate) { this._glideZoom(zoom, cx, cy); return; }
+        this._cancelCameraAnimation();
+        camera.zoomTo(zoom, cx, cy);
+        this._showCameraMove();
+        this._autosave({ camera: true });
+    }
+
+    /** Ctrl+= / Ctrl+- / Ctrl+0. Returns true when the key was one of them. */
+    _zoomByKey(e) {
+        if (!(e.ctrlKey || e.metaKey) || e.altKey || !['=', '+', '-', '0'].includes(e.key)) return false;
+        e.preventDefault();
+        if (e.key === '0') this._zoomStep(0, DEFAULT_ZOOM);
+        else this._zoomStep(e.key === '-' ? -1 : 1);
+        return true;
     }
 
     /** Free canvas area between the visible floating chrome, in canvas pixels. */
@@ -206,7 +251,6 @@ export class CameraViewModule {
         if (this._pinch) return;
         // Drop whatever the first finger had started (drag, pen stroke, creation…).
         this._cancelPointerInteraction();
-        this._finishInlineEditing();             // the cell editors do not follow the camera
         this._finishTextEditing();
         const ids = [...this._pointers.keys()].slice(0, 2);
         // Dropping it also let go of the finger: without the capture, moving over a toolbar would lose it.
@@ -246,13 +290,9 @@ export class CameraViewModule {
     // Wheel (Pan / Zoom)
     // ═════════════════════════════════════════════════════
     _bindWheel() {
-        this.canvas.addEventListener('wheel', e => {
+        const onWheel = e => {
             e.preventDefault();
             if (e.deltaX === 0 && e.deltaY === 0) return;
-            this._cancelCameraAnimation();
-            // Inline cell editors are absolutely positioned and do not follow the camera,
-            // so close them (this is a no-op when nothing is being edited).
-            this._finishInlineEditing();
             const { sx, sy } = this._screenPos(e);
             const unit = e.deltaMode === 1 ? WHEEL_LINE_PX : e.deltaMode === 2 ? WHEEL_PAGE_PX : 1;
             let dx = e.deltaX * unit, dy = e.deltaY * unit;
@@ -262,19 +302,28 @@ export class CameraViewModule {
             if (e.ctrlKey) {
                 // Pinch gesture (ctrlKey=true on trackpad pinch) or Ctrl+scroll → exponential ZOOM
                 const delta = Math.max(-WHEEL_ZOOM_MAX_DELTA_PX, Math.min(WHEEL_ZOOM_MAX_DELTA_PX, dy));
-                this._zoomByFactor(Math.exp(-delta * WHEEL_ZOOM_K), sx, sy);
-                this._updateZoomDisplay();
+                const factor = Math.exp(-delta * WHEEL_ZOOM_K);
+                // A mouse wheel jumps from notch to notch, so glide. Fingers on a trackpad already move smoothly.
+                if (this._zoomGlide || e.deltaMode || Math.abs(dy) >= WHEEL_NOTCH_PX) {
+                    this._glideZoom((this._zoomGlide?.goal ?? this.camera.zoom) * factor, sx, sy);
+                    return;
+                }
+                this._cancelCameraAnimation();
+                this._zoomByFactor(factor, sx, sy);
             } else {
                 // Regular scroll → PAN (反轉方向：向下滚 = 畫布向上移)
+                this._cancelCameraAnimation();
                 this.camera.pan(-dx, -dy);
             }
 
-            this.renderer.markDirty();
+            this._showCameraMove();
             this._autosave({ camera: true });
-
-            if (this._textEditing) {
-                this._updateTextEditingOverlay();
-            }
+        };
+        this.canvas.addEventListener('wheel', onWheel, { passive: false });
+        // The pointer is often right above the value being edited. Only a long text scrolls by itself there.
+        const editor = document.getElementById('text-edit-overlay');
+        editor?.addEventListener('wheel', e => {
+            if (e.ctrlKey || this._inlineEdit || editor.scrollHeight <= editor.clientHeight + 1) onWheel(e);
         }, { passive: false });
     }
 

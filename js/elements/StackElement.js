@@ -158,7 +158,7 @@ export class StackElement extends Element {
             ctx.globalAlpha = this.opacity;
 
             // Value (skip rendering the full-width space placeholder)
-            if (i < displayItems.length && !isEmptyCell(displayItems[i])) {
+            if (i < displayItems.length && !isEmptyCell(displayItems[i]) && this._editedValue !== itemIndex) {
                 ctx.fillStyle = this.getEffectiveColor(this.color);
                 const text = String(displayItems[i]);
                 ctx.save();

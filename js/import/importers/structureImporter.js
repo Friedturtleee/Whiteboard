@@ -7,6 +7,8 @@
  */
 import { GraphElement } from '../../graph/GraphElement.js';
 import { MAX_GRAPH_EDGES, parseStructure, valueList } from '../../graph/StructureInput.js';
+import { MAX_TEST_CASES, splitTestCases } from '../../graph/TestCases.js';
+import { layInRows } from '../../core/FreeSpot.js';
 import { TreeElement } from '../../tree/TreeElement.js';
 import { TreeParser } from '../../tree/TreeParser.js';
 import { importError, IMPORT_LIMITS } from '../ImportInput.js';
@@ -122,6 +124,21 @@ function buildGraph({ text, options, found }, layout) {
     return el;
 }
 
+/** The input of a problem with several test cases, read one by one, or null. */
+function readTestCases(input, ctx) {
+    const options = { ...(input.options || {}), ...(ctx?.options || {}) };
+    const text = input.kind === 'json' || options.mode ? null : inputText(input);
+    const split = typeof text === 'string' && text.length <= IMPORT_LIMITS.maxTextLength ? splitTestCases(text) : null;
+    const found = split?.cases.slice(0, MAX_TEST_CASES).map(one => ({ text: one.text, options, found: read(one.text, { ...options, mode: one.format }) }));
+    return found?.every(one => one.found?.nodes) ? found : null;
+}
+
+function buildTestCases(cases, layoutOf) {
+    const elements = cases.map(one => buildGraph({ ...one, options: { ...one.options, mode: undefined } }, layoutOf(one.found)));
+    layInRows(elements);
+    return { elements };
+}
+
 function requireComplete(resolved, message) {
     const { found } = resolved || {};
     if (!found) throw importError(message);
@@ -134,11 +151,15 @@ export const graphImporter = {
     id: 'graph',
     label: '圖論',
     detect(input, ctx) {
+        const cases = readTestCases(input, ctx);
+        if (cases) return cases.every(one => one.found.isTree) ? 0.8 : 0.9;
         const resolved = resolve(input, ctx, graphTextFromJson);
         return resolved ? structureConfidence(resolved.found, resolved.text).graph : 0;
     },
     parse(input, ctx) {
         const message = '無法解析為圖：需要「N M」加 M 行邊、鄰接列表，或每行「u v [w]」。';
+        const cases = readTestCases(input, ctx);
+        if (cases) return buildTestCases(cases, found => found.isForest ? 'general' : 'auto');
         const resolved = requireComplete(resolve(input, ctx, graphTextFromJson), message);
         if (resolved.found.format === 'values') throw importError(message);
         return { elements: [buildGraph(resolved, resolved.found.isForest ? 'general' : 'auto')] };
@@ -149,11 +170,15 @@ export const treeImporter = {
     id: 'tree',
     label: '樹',
     detect(input, ctx) {
+        const cases = readTestCases(input, ctx);
+        if (cases) return cases.every(one => one.found.isTree) ? 0.9 : 0;
         const resolved = resolve(input, ctx, treeTextFromJson);
         return resolved ? structureConfidence(resolved.found, resolved.text).tree : 0;
     },
     parse(input, ctx) {
         const message = '無法解析為樹：需要「N」加 N−1 行邊、父節點陣列或邊列表。';
+        const cases = readTestCases(input, ctx);
+        if (cases?.every(one => one.found.isTree)) return buildTestCases(cases, () => 'tree');
         const resolved = requireComplete(resolve(input, ctx, treeTextFromJson), message);
         const { text, options, found } = resolved;
         if (found.format === 'values') {

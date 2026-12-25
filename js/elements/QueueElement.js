@@ -159,7 +159,7 @@ export class QueueElement extends Element {
             ctx.globalAlpha = this.opacity;
 
             // Value (skip rendering the full-width space placeholder)
-            if (i < displayItems.length && !isEmptyCell(displayItems[i])) {
+            if (i < displayItems.length && !isEmptyCell(displayItems[i]) && this._editedValue !== i) {
                 ctx.fillStyle = this.getEffectiveColor(this.color);
                 const text = String(displayItems[i]);
                 ctx.save();

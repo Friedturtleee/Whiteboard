@@ -8,6 +8,7 @@ import { validateWhiteboardElement } from '../js/core/WhiteboardElementValidatio
 import { validateTreeElementSource } from '../js/core/TreeSourceValidation.js';
 import { Serializer } from '../js/core/Serializer.js';
 import { randomStructure } from '../js/app/StructureEditor.js';
+import { splitTestCases } from '../js/graph/TestCases.js';
 
 const edges = found => found.edges.map(({ u, v, w }) => w === null ? `${u}-${v}` : `${u}-${v}:${w}`).join(' ');
 
@@ -105,6 +106,27 @@ test('random structures parse to what was asked for', () => {
         assert.deepEqual([graph.nodes.length, graph.edges.length, graph.components], [8, 12, 1]);
     }
     assert.equal(randomStructure({ kind: 'values', n: 6 }).split(' ').length, 6);
+});
+
+test('random weights stay in the chosen range', () => {
+    const weights = options => parseStructure(randomStructure({ kind: 'tree', n: 200, weighted: true, ...options })).edges.map(({ w }) => Number(w));
+    assert.deepEqual([...new Set(weights({ minWeight: 3, maxWeight: -1 }))].sort((a, b) => a - b), [-1, 0, 1, 2, 3], 'either order');
+    assert.ok(weights({ minWeight: 7, maxWeight: 7 }).every(weight => weight === 7));
+});
+
+test('several test cases are told apart from one graph', () => {
+    const read = text => splitTestCases(text)?.cases.map(({ text }) => text.replaceAll('\n', '/')) ?? null;
+    assert.deepEqual(read('3\n3\n1 2\n2 3\n4\n1 2\n1 3\n1 4\n4\n1 2\n2 3\n3 4'), ['3/1 2/2 3', '4/1 2/1 3/1 4', '4/1 2/2 3/3 4']);
+    assert.deepEqual(read('2\n3 2\n1 2 9\n2 3 4\n\n2 1\n1 2 5'), ['3 2/1 2 9/2 3 4', '2 1/1 2 5']);
+    assert.deepEqual(read('2\n5\n1 1 2 2\n3\n1 1'), ['5/1 1 2 2', '3/1 1']);
+    assert.deepEqual(read('3 2\n1 2\n2 3\n\n2 1\n1 2'), ['3 2/1 2/2 3', '2 1/1 2']);
+    // Still being typed: what is complete counts.
+    const typing = splitTestCases('3\n3\n1 2\n2 3\n4\n1 2');
+    assert.deepEqual([typing.announced, typing.cases.length, typing.cases[0].from, typing.cases[0].to], [3, 1, 1, 4]);
+    for (const text of ['4\n1 2\n1 3\n3 4\n2\n1 4\n2 3', '5\n3\n1\n2\n5\n4', '3\n1 2\n2 1 3\n1 2', '5\n3 1\n2 3', '7\n1 2\n1 3\n2 4\n2 5\n3 6\n3 7',
+        '5\n1 1 2 2', '3 2\n1 2\n2 3', '5 5 4\n3 1\n2 4\n5 1\n1 4\n2 4\n3 2\n3 5\n1 2\n4 5', '8 3 10 1', '1 2\n2 3', '']) {
+        assert.equal(splitTestCases(text), null, text);
+    }
 });
 
 test('auto shows trees rooted, other graphs freely, and switching needs no text', () => {

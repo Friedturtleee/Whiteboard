@@ -61,11 +61,62 @@ function readArray(input) {
 }
 
 const show = value => typeof value === 'number' ? String(Number(value.toPrecision(12))) : String(value);
+const gcd = (a, b) => {
+    while (b) [a, b] = [b, a % b];
+    return a < 0n ? -a : a;
+};
 const OPERATIONS = {
     sum: (a, b) => a + b,
     min: (a, b) => b < a ? b : a,
-    max: (a, b) => b > a ? b : a
+    max: (a, b) => b > a ? b : a,
+    gcd,
+    xor: (a, b) => a ^ b
 };
+export const SEGMENT_OPERATIONS = Object.freeze(Object.keys(OPERATIONS));
+const WHOLE_NUMBERS_ONLY = ['gcd', 'xor'];
+
+/** The label of a segment tree node as { value, range: '[l,r]', l, r }, or null. Older boards hold the range first. */
+export function splitRangeLabel(label) {
+    const text = String(label ?? '');
+    if (!text.includes('\n')) return null;
+    const [first, second, more] = text.split('\n');
+    if (more !== undefined) return null;
+    for (const [range, value] of [[second, first], [first, second]]) {
+        const ends = /^\[(\d+),(\d+)\]$/.exec(range);
+        if (ends) return { value, range, l: Number(ends[1]), r: Number(ends[2]) };
+    }
+    return null;
+}
+
+// Where the two rows of such a label sit, measured from the centre in radii, and the room each has in the circle.
+export const RANGE_ROWS = Object.freeze({ value: -0.2, range: 0.42 });
+const CHARACTER_WIDTH = 0.55;                // of Consolas, in font sizes
+const VALUE_ROOM = 1.7, RANGE_ROOM = 1.62;   // width of the circle at that height, in radii
+
+/** Font sizes { value, range } for these labels: one for all, so that a drawing does not mix sizes. */
+export function rangeLabelSizes(labels, radius) {
+    let longestValue = 1, longestRange = 1;
+    for (const { value, range } of labels) {
+        longestValue = Math.max(longestValue, value.length);
+        longestRange = Math.max(longestRange, range.length);
+    }
+    return {
+        value: Math.min(radius * 0.66, (radius * VALUE_ROOM - 4) / (longestValue * CHARACTER_WIDTH)),
+        range: Math.min(radius * 0.38, (radius * RANGE_ROOM - 4) / (longestRange * CHARACTER_WIDTH))
+    };
+}
+
+/** A circle in which the range stays readable and the value clearly larger. */
+function radiusForRanges(labels) {
+    let values = 1, ranges = 1;
+    for (const label of labels) {
+        const { value, range } = splitRangeLabel(label);
+        values = Math.max(values, value.length);
+        ranges = Math.max(ranges, range.length);
+    }
+    const needed = Math.max((9 * CHARACTER_WIDTH * ranges + 4) / RANGE_ROOM, (13 * CHARACTER_WIDTH * values + 4) / VALUE_ROOM);
+    return Math.max(24, Math.min(48, Math.ceil(needed / 4) * 4));
+}
 
 /** One size for every two-line label of a drawing, instead of each filling its own circle. null: no such labels. */
 export function rowFontSize(nodes, radius) {
@@ -108,11 +159,18 @@ function segmentTree(values, { op, zeroBased }) {
             for (const child of [2 * k, 2 * k + 1]) edges.push({ u: String(k), v: String(child), w: null });
             value = combine(build(2 * k, l, middle), build(2 * k + 1, middle + 1, r));
         }
-        labels.set(String(k), `[${l + base},${r + base}]\n${show(value)}`);
+        labels.set(String(k), `${show(value)}\n[${l + base},${r + base}]`);
         return value;
     };
     build(1, 0, values.length - 1);
-    return drawing(nodes, labels, edges);
+    return drawing(nodes, labels, edges, { nodeRadius: radiusForRanges(labels.values()) });
+}
+
+/** The input of an array with one item (from 0) written differently; everything around it stays. */
+export function replaceArrayItem(input, index, text) {
+    const tokens = readTokens(input);
+    let at = index + tokens.length - dropSizeLine(tokens).length;
+    return String(input).replace(/[^\s,;[\]{}()]+/g, token => at-- === 0 ? text : token);
 }
 
 /** Array order after a bottom-up heapify; node i has the children 2i and 2i + 1. */
@@ -257,7 +315,13 @@ function disjointSets(input, { compress }) {
 }
 
 const GENERATORS = {
-    segment: (input, options) => { const values = readArray(input); return values.length ? segmentTree(values, options) : null; },
+    segment: (input, options) => {
+        const values = readArray(input), broken = values.findIndex(value => typeof value === 'number');
+        if (broken >= 0 && WHOLE_NUMBERS_ONLY.includes(options.op)) {
+            fail('GCD 和 XOR 只能用整數。', dropSizeLine(readTokens(input)).find(({ text }) => !INTEGER.test(text)).line);
+        }
+        return values.length ? segmentTree(values, options) : null;
+    },
     heap: (input, options) => { const values = readArray(input); return values.length ? binaryHeap(values, options) : null; },
     bit: input => { const values = readArray(input); return values.length ? fenwickTree(values) : null; },
     trie: input => readTokens(input, /[\s,;"'[\]{}()]+/).length ? trie(input) : null,
@@ -276,7 +340,7 @@ export function generateStructure({ kind, input, options }) {
 
 /** The options of a kind, with the default wherever a value is missing or unknown; {} for other kinds. */
 export function structureOptions(kind, options) {
-    const defaults = DEFAULT_OPTIONS[kind], operations = kind === 'segment' ? ['sum', 'min', 'max'] : ['min', 'max'];
+    const defaults = DEFAULT_OPTIONS[kind], operations = kind === 'segment' ? SEGMENT_OPERATIONS : ['min', 'max'];
     return Object.fromEntries(Object.entries(defaults || {}).map(([key, value]) => {
         const given = options?.[key];
         return [key, key === 'op' ? (operations.includes(given) ? given : value) : typeof given === 'boolean' ? given : value];

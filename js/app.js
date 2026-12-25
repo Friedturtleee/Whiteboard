@@ -245,7 +245,6 @@ export class App {
 
     _bindResize() {
         window.addEventListener('resize', () => {
-            this._finishInlineEditing();
             this._resizeCanvas();
             if (this._textEditing) this._updateTextEditingOverlay();
             this.renderer.markDirty();
@@ -322,6 +321,8 @@ export class App {
         $('btn-zoom-out')?.addEventListener('click', () => this._zoomStep(-1));
         // Reset is a snap back (instant), unlike the stepped zoom buttons.
         $('zoom-display')?.addEventListener('click', () => this._zoomStep(0, DEFAULT_ZOOM, { animate: false }));
+        // These buttons leave the focus, and with it the edit, where it is.
+        $('zoom-bar')?.addEventListener('mousedown', e => { if (this._inlineEdit || this._textEditing) e.preventDefault(); });
 
         $('btn-export-json')?.addEventListener('click', () => Serializer.exportJSON(this));
         this._bindImageExport();
@@ -476,6 +477,8 @@ export class App {
         this.canvas.addEventListener('mousedown', e => {
             const overlay = document.getElementById('text-edit-overlay');
             if (this._textEditing && overlay && document.activeElement === overlay) e.preventDefault();
+            // Dragging the board with the middle button takes a value that is being edited along.
+            if (this._inlineEdit && e.button === 1) e.preventDefault();
             // Likewise keep typing in an open editor panel after panning or clicking the board.
             if (getOpenSidePanel()?.root.contains(document.activeElement)) e.preventDefault();
         });
@@ -1575,6 +1578,8 @@ export class App {
     _bindKeyboard() {
         document.addEventListener('keydown', e => {
             if (e.defaultPrevented || e.isComposing || e.target.closest?.('[role="dialog"]')) return;
+            // Zoom the board, not the page, while a value or a text on it is being edited.
+            if (e.target.id === 'text-edit-overlay' && this._zoomByKey(e)) return;
             // Ignore when typing in inputs
             if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' ||
                 e.target.tagName === 'SELECT' || e.target.isContentEditable) return;
@@ -1705,12 +1710,7 @@ export class App {
             }
 
             // ── Ctrl+=  Zoom In / Ctrl+-  Zoom Out / Ctrl+0  100% ─
-            if (ctrl && !e.altKey && (e.key === '=' || e.key === '+' || e.key === '-' || e.key === '0')) {
-                e.preventDefault();
-                if (e.key === '0') this._zoomStep(0, DEFAULT_ZOOM);
-                else this._zoomStep(e.key === '-' ? -1 : 1);
-                return;
-            }
+            if (this._zoomByKey(e)) return;
 
             // ── Arrow keys  Nudge selection (Shift = 10) ─
             if (boardKey && !ctrl && !e.altKey && e.key.startsWith('Arrow') && this.toolbar?.currentTool === 'select') {

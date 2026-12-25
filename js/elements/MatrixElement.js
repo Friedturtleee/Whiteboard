@@ -363,6 +363,12 @@ export class MatrixElement extends Element {
         this.inputText = this.getTextFromData();
     }
 
+    /** The colour the value of a cell is written in. */
+    inkAt(row, col) {
+        const key = `${row},${col}`, steps = this.overlay?.cells;
+        return inkOn(steps ? steps.get(key)?.color : this.highlights[key]) || this.getEffectiveColor(this.color);
+    }
+
     draw(ctx, camera) {
         this.applyStyle(ctx);
         const { x, y, rows, cols, cellSize, rotation } = this;
@@ -424,7 +430,7 @@ export class MatrixElement extends Element {
 
                 // Value (do not render placeholders)
                 const val = this.data[r]?.[c] ?? '';
-                if (!isEmptyCell(val)) {
+                if (!isEmptyCell(val) && this._editedValue !== hkey) {
                     ctx.fillStyle = ink;
                     ctx.save();
                     const text = String(val);

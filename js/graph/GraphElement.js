@@ -10,7 +10,7 @@ import { Element } from '../core/Element.js';
 import { computeRootedLayout } from './GraphAutoLayout.js';
 import { GraphLayout } from './GraphLayout.js';
 import { GraphRenderer } from './GraphRenderer.js';
-import { WORD_END_COLOR, readStructureSource, rowFontSize } from './StructureGenerators.js';
+import { WORD_END_COLOR, rangeLabelSizes, readStructureSource, rowFontSize, splitRangeLabel } from './StructureGenerators.js';
 import { STRUCTURE_FORMATS, describeStructure, parseStructure, structureToText } from './StructureInput.js';
 
 export const GRAPH_LAYOUTS = ['auto', 'tree', 'general'];
@@ -49,6 +49,7 @@ export class GraphElement extends Element {
         this._eulerTimes = null;
         this._names = null;       // name in the source text → node id
         this.overlay = null;      // colours of an algorithm step (AlgorithmPlayer.js); never saved
+        this._editedValue = null; // { node } or { edge, text } while that value is being typed on the board
     }
 
     /** Read `text` (see StructureInput.js) and rebuild. Returns an error message, or null. */
@@ -385,6 +386,14 @@ export class GraphElement extends Element {
         this._nextNodeId = Math.max(savedNextId, nextFromNodes);
     }
 
+    /** A generated drawing writes all labels of several rows in one size: options for GraphRenderer. */
+    get labelSizes() {
+        if (!this.source) return {};
+        if (this.source.kind !== 'segment') return { labelFontSize: rowFontSize(this.nodes.values(), this.nodeRadius) };
+        const labels = [...this.nodes.values()].map(({ label }) => splitRangeLabel(label)).filter(Boolean);
+        return { rangeSizes: rangeLabelSizes(labels, this.nodeRadius) };
+    }
+
     draw(ctx, camera) {
         this.applyStyle(ctx);
         ctx.save();
@@ -420,7 +429,8 @@ export class GraphElement extends Element {
             directed: this.directed,
             strokeWidth: this.strokeWidth,
             overlay: this.overlay,
-            labelFontSize: this.source ? rowFontSize(this.nodes.values(), this.nodeRadius) : null
+            ...this.labelSizes,
+            editing: this._editedValue
         });
         if (this.eulerTour && this.isRooted) {
             ctx.globalAlpha = this.opacity;

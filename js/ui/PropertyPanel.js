@@ -363,7 +363,9 @@ export class PropertyPanel {
         const colored = selected.filter(usesColor);
         document.getElementById('color-section').hidden = colored.length === 0;
         // Next to the colours for marking nodes or cells, say what these are for.
-        document.getElementById('color-label').hidden = selected.length > 1 || !['graph', 'matrix'].includes(el.type);
+        const colorLabel = document.getElementById('color-label');
+        colorLabel.hidden = selected.length > 1 || !['graph', 'matrix'].includes(el.type);
+        colorLabel.textContent = el.type === 'matrix' ? '整個矩陣的顏色' : '整張圖的顏色';
         this._palette.setCurrent(colored.every(item => item.color === colored[0].color) ? colored[0]?.color : null);
 
         // Font family & text styles: show only for text elements

@@ -256,6 +256,18 @@ export async function checkInterface(page) {
         document.getElementById('text-edit-overlay').value = 'zoom-safe edit';
         app.canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: 10, bubbles: true, cancelable: true }));
     });
+    // The editor goes along with its cell when the board is panned or zoomed.
+    for (let index = 0; index < 3; index++) await page.evaluate(() => window.__whiteboard.canvas.dispatchEvent(
+        new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, clientX: 400, clientY: 300, bubbles: true, cancelable: true })));
+    await page.waitForFunction(() => !window.__whiteboard._cameraAnimation && !window.__whiteboard.renderer.needsRedraw);
+    const following = await page.evaluate(() => {
+        const app = window.__whiteboard, matrix = app.elements[0], box = document.getElementById('text-edit-overlay').getBoundingClientRect();
+        const cell = matrix.toWorldPoint(matrix.x + 10 + matrix.cellSize / 2, matrix.y + 10 + matrix.cellSize / 2);
+        const at = app.camera.worldToScreen(cell.x, cell.y), canvas = app.canvas.getBoundingClientRect();
+        return { open: app._inlineEdit?.element === matrix, off: Math.hypot(box.x + box.width / 2 - canvas.left - at.x, box.y + box.height / 2 - canvas.top - at.y) };
+    });
+    assert.ok(following.open && following.off < 1, JSON.stringify(following));
+    await page.evaluate(() => window.__whiteboard._finishInlineEditing());
     assert.equal(await page.evaluate(() => window.__whiteboard.elements[0].data[0][0]), 'zoom-safe edit');
     assert.equal(await page.$eval('#text-edit-overlay', el => el.style.display), 'none');
     await page.evaluate(() => {

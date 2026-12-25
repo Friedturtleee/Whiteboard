@@ -81,6 +81,7 @@ export class Renderer {
         }
         this.needsRedraw = false;
         this._render();
+        this.app?._inlineEdit?.place?.();       // the text box of a value that is edited on the board
         this.onFrame?.();                       // overlays that follow the camera (collaborators' cursors)
     }
 
@@ -297,6 +298,8 @@ export class Renderer {
     _drawSelectionOverlay(ctx, dpr) {
         const { app, camera } = this;
         const sel = app.selectionManager;
+        // What an open editor is going to add to the board (see StructureEditor.js).
+        for (const el of app._previewElements || []) this._drawElement(ctx, el);
         const selected = sel.selectedElements;
 
         if (selected.length === 1) {

@@ -411,16 +411,19 @@ body.brush-cursor-on #main-canvas { cursor: none !important; }
     background: var(--text-primary);
 }
 
-/* Renaming a graph node or setting an edge weight on the board */
-#text-edit-overlay.graph-inline-input {
-    padding: 0 6px;
-    color: var(--text-primary);
-    background: var(--bg-panel);
-    border: 1px solid var(--focus-ring);
-    border-radius: 6px;
-    font: 14px/30px Consolas, monospace;
+/* A value typed over where it stands on the board (js/app/InlineEditing.js, _standInForValue): text and caret only.
+   Fixed, so that typing never scrolls the page after a value that was panned out of the window. */
+#text-edit-overlay.value-editor {
+    position: fixed;
+    box-sizing: border-box;
+    font-family: Consolas, monospace;
     text-align: center;
-    resize: none;
-    overflow: hidden;
     white-space: pre;
+    overflow-wrap: normal;
+    outline: none;
+    box-shadow: none;
+}
+#text-edit-overlay.value-editor::selection { background: rgba(86, 156, 230, 0.45); }
+#text-edit-overlay.value-editor.is-enlarged {
+    background: var(--bg-panel);
 }

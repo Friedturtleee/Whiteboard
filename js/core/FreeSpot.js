@@ -2,6 +2,27 @@
  * Where to put a new box so that it does not land on top of what is already there: the free position closest to
  * `box`, preferring ones inside `view`. Rectangles are { x, y, w, h }. Returns the offset { dx, dy } to move it by.
  */
+/**
+ * Set objects { x, y, width, height } out in reading order, in rows that together have about the shape of a screen.
+ * The first one stays where it is.
+ */
+export function layInRows(items, gap = 60) {
+    const area = items.reduce((sum, { width, height }) => sum + (width + gap) * (height + gap), 0);
+    const limit = Math.max(Math.sqrt(area * 2.4), ...items.map(({ width }) => width));
+    const { x: left, y: top } = items[0];
+    let x = left, y = top, rowHeight = 0;
+    for (const item of items) {
+        if (x > left && x + item.width > left + limit) {
+            x = left;
+            y += rowHeight + gap;
+            rowHeight = 0;
+        }
+        Object.assign(item, { x, y });
+        x += item.width + gap;
+        rowHeight = Math.max(rowHeight, item.height);
+    }
+}
+
 const MAX_OBSTACLES = 60;   // positions tried grow with the square of this
 
 export function freeSpot(box, obstacles, view, gap = 30) {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    GENERATED_KINDS, WORD_END_COLOR, generateStructure, heapify, randomSource, readStructureSource
+    GENERATED_KINDS, WORD_END_COLOR, generateStructure, heapify, randomSource, readStructureSource, replaceArrayItem, splitRangeLabel
 } from '../js/graph/StructureGenerators.js';
 import { GraphElement } from '../js/graph/GraphElement.js';
 import { validateWhiteboardElement } from '../js/core/WhiteboardElementValidation.js';
@@ -18,24 +18,36 @@ const childrenOf = ({ nodes, edges }) => {
     for (const { u, v } of edges) children.get(u).push(v);
     return children;
 };
-const reduce = { sum: list => list.reduce((a, b) => a + b, 0), min: list => Math.min(...list), max: list => Math.max(...list) };
+const reduce = { sum: list => list.reduce((a, b) => a + b, 0), min: list => Math.min(...list), max: list => Math.max(...list),
+    gcd: list => list.reduce((a, b) => { [a, b] = [Math.abs(a), Math.abs(b)]; while (b) [a, b] = [b, a % b]; return a; }), xor: list => list.reduce((a, b) => a ^ b, 0) };
 
 test('every segment tree node has its range and the value of that range', () => {
-    for (let n = 1; n <= 40; n++) for (const op of ['sum', 'min', 'max']) {
+    for (let n = 1; n <= 40; n++) for (const op of ['sum', 'min', 'max', 'gcd', 'xor']) {
         const values = numbers(n), zeroBased = n % 2 === 0, base = zeroBased ? 0 : 1;
         const found = generate('segment', values, { op, zeroBased });
         const children = childrenOf(found), leaves = new Set();
         assert.equal(found.nodes.length, 2 * n - 1);
         for (const name of found.nodes) {
-            const [, l, r, value] = /^\[(\d+),(\d+)\]\n(-?\d+)$/.exec(found.labels.get(name)).map(Number);
+            const [, value, l, r] = /^(-?\d+)\n\[(\d+),(\d+)\]$/.exec(found.labels.get(name)).map(Number);
             assert.equal(value, reduce[op](values.slice(l - base, r - base + 1)));
-            const parts = children.get(name).map(child => /^\[(\d+),(\d+)\]/.exec(found.labels.get(child)).slice(1).map(Number));
+            const parts = children.get(name).map(child => /\[(\d+),(\d+)\]$/.exec(found.labels.get(child)).slice(1).map(Number));
             if (l === r) { assert.equal(parts.length, 0); leaves.add(l); }
             else assert.deepEqual([parts[0][0], parts[0][1] + 1, parts[1][1]], [l, parts[1][0], r]);
         }
         assert.equal(leaves.size, n);
-        assert.ok(found.labels.get(found.root).startsWith(`[${base},${n - 1 + base}]`));
+        assert.ok(found.labels.get(found.root).endsWith(`\n[${base},${n - 1 + base}]`));
     }
+});
+
+test('gcd needs whole numbers; one item of an array can be written differently', () => {
+    const { error, line } = generate('segment', '4 6\n0.5', { op: 'gcd' });
+    assert.match(error, /整數/);
+    assert.equal(line, 2);
+    assert.equal(replaceArrayItem('3\n[5, 6, 7]', 1, '-9'), '3\n[5, -9, 7]', 'the size line is no item');
+    assert.equal(replaceArrayItem('5 6 7', 0, '1'), '1 6 7');
+    const { value, range, l, r } = splitRangeLabel('[2,3]\n7');            // the order of older boards
+    assert.deepEqual({ value, range, l, r }, { value: '7', range: '[2,3]', l: 2, r: 3 });
+    assert.equal(splitRangeLabel('4\n[1,4]\n9'), null);
 });
 
 test('a heap keeps its values and the heap property', () => {
@@ -113,8 +125,8 @@ test('disjoint sets connect what the unions connect, with and without path compr
 test('headers, names, big numbers and decimals are read', () => {
     assert.equal(generate('segment', '3\n5 6 7').nodes.length, 5);
     assert.equal(generate('segment', '[5, 6, 7]').nodes.length, 5);
-    assert.equal(generate('segment', '9007199254740993 1').labels.get('1'), '[1,2]\n9007199254740994');
-    assert.equal(generate('segment', '0.1 0.2').labels.get('1'), '[1,2]\n0.3');
+    assert.equal(generate('segment', '9007199254740993 1').labels.get('1'), '9007199254740994\n[1,2]');
+    assert.equal(generate('segment', '0.1 0.2').labels.get('1'), '0.3\n[1,2]');
     assert.deepEqual(generate('dsu', '4 2\n1 2\n3 4').nodes, ['1', '2', '3', '4']);
     assert.deepEqual(generate('dsu', '3\n0 1').nodes, ['0', '1', '2']);
     assert.deepEqual(generate('dsu', '4 2\n1 2').nodes.sort(), ['1', '2', '4']);     // not a header: one row only
@@ -177,7 +189,7 @@ test('typing keeps places, lines and hand-made marks; word ends follow the words
     apply(graph, 'segment', '1 2 3 9');
     const after = graph._nodeToWorld(graph.nodes.get('4'));
     assert.ok(Math.hypot(before.x - after.x, before.y - after.y) < 1e-6);
-    assert.equal(graph.nodes.get('1').label, '[1,4]\n15');
+    assert.equal(graph.nodes.get('1').label, '15\n[1,4]');
     assert.equal(graph.nodes.get('2').mark, '#f06a6a');
     assert.equal(graph.nodes.get('3').mark, WORD_END_COLOR);
     delete graph.nodes.get('3').mark;

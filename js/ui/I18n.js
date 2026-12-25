@@ -216,7 +216,8 @@ Safari 會刪除七天沒有使用的網站資料，請記得下載備份。|Saf
 標記節點與邊|Mark nodes and edges
 清除標記|Clear marks
 標記顏色|Mark colour
-線條顏色|Line colour
+整張圖的顏色|Colour of the whole graph
+整個矩陣的顏色|Colour of the whole matrix
 點節點或邊來標記，再點一次取消。|Click a node or edge to mark it, click again to clear.
 起點|Start
 演算法|Algorithm
@@ -449,6 +450,7 @@ Y 位置|Y position
 Enter 換行 · Ctrl / ⌘ + Enter 或 Esc 完成|Enter for new line · Ctrl/⌘+Enter or Esc to finish
 點一下白板放置|Click the board to place it
 Enter 換行 · Ctrl / ⌘ + Enter 完成 · Esc 取消|Enter for new line · Ctrl/⌘+Enter to finish · Esc to cancel
+Enter 完成 · Esc 取消|Enter to finish · Esc to cancel
 Enter 完成 · Shift + Enter 換行 · Esc 取消|Enter to finish · Shift+Enter for new line · Esc to cancel
 無法完成登入，請再試一次。|Could not finish signing in. Please try again.
 自動儲存失敗：瀏覽器儲存空間不足，目前內容尚未儲存。請立即匯出 JSON 備份。|Autosave failed: browser storage is full and your latest changes are not saved. Export a JSON backup now.
@@ -641,6 +643,12 @@ Markdown 無法顯示，請檢查內容。|This Markdown cannot be shown. Check 
 一般圖|General
 有向|Directed
 帶權|Weighted
+權重|Weight
+最小權重|Smallest weight
+最大權重|Largest weight
+測資|Test cases
+多筆測資|Several test cases
+當成一張圖|As one graph
 根|Root
 更多選項|More options
 編號|Numbering
@@ -675,6 +683,10 @@ Markdown 無法顯示，請檢查內容。|This Markdown cannot be shown. Check 
 總和|Sum
 最小值|Min
 最大值|Max
+最大公因數|Greatest common divisor
+位元互斥或|Bitwise exclusive or
+GCD 和 XOR 只能用整數。|GCD and XOR need whole numbers.
+這個值是由下面的節點算出來的，請改最底層的節點。|This value is worked out from the nodes below it. Change a node at the bottom instead.
 單字|Words
 集合|Sets
 線段樹|Segment tree
@@ -880,6 +892,11 @@ function translateLine(value, locale) {
         if ((match = value.match(/^已還原 (\d+) 張白板，可從左上角切換。$/))) return "Restored " + match[1] + (match[1] === "1" ? " board" : " boards") + "; switch at the top left.";
         if ((match = value.match(/^第一行會改為 ([\d ]+)$/))) return "Line 1 will become " + match[1];
         if ((match = value.match(/^已忽略第 (\d+) 行起的資料$/))) return "Ignored the data from line " + match[1];
+        if ((match = value.match(/^全部 (\d+) 筆$/))) return "All " + match[1];
+        if ((match = value.match(/^第 (\d+) 筆$/))) return "Case " + match[1];
+        if ((match = value.match(/^只畫前 (\d+) 筆$/))) return "Only the first " + match[1] + " are drawn";
+        if ((match = value.match(/^還差 (\d+) 筆測資$/))) return match[1] + (match[1] === "1" ? " test case" : " test cases") + " to go";
+        if ((match = value.match(/^比第一行多 (\d+) 筆測資$/))) return match[1] + (match[1] === "1" ? " test case" : " test cases") + " more than line 1 says";
         if ((match = value.match(/^還差 (\d+) 條邊$/))) return match[1] + (match[1] === "1" ? " edge" : " edges") + " to go";
         if ((match = value.match(/^第 (\d+) 行鄰居數宣告 (\d+)，實際有 (\d+) 個。$/))) return "Line " + match[1] + " declares " + match[2] + (match[2] === "1" ? " neighbor but has " : " neighbors but has ") + match[3] + (match[3] === "1" ? " neighbor." : " neighbors.");
         if ((match = value.match(/^第 (\d+) 行：(.+)$/))) return "Line " + match[1] + ": " + translateLine(match[2], locale);
@@ -951,6 +968,11 @@ function translateLine(value, locale) {
         if ((match = value.match(/^Line (\d+): (.+) is out of range\.$/))) return "第 " + match[1] + " 行：" + (match[2] === "neighbor count" ? "鄰居數" : match[2]) + " 超出安全範圍。";
         if ((match = value.match(/^Line 1 will become ([\d ]+)$/))) return "第一行會改為 " + match[1];
         if ((match = value.match(/^Ignored the data from line (\d+)$/))) return "已忽略第 " + match[1] + " 行起的資料";
+        if ((match = value.match(/^All (\d+)$/))) return "全部 " + match[1] + " 筆";
+        if ((match = value.match(/^Case (\d+)$/))) return "第 " + match[1] + " 筆";
+        if ((match = value.match(/^Only the first (\d+) are drawn$/))) return "只畫前 " + match[1] + " 筆";
+        if ((match = value.match(/^(\d+) test cases? to go$/))) return "還差 " + match[1] + " 筆測資";
+        if ((match = value.match(/^(\d+) test cases? more than line 1 says$/))) return "比第一行多 " + match[1] + " 筆測資";
         if ((match = value.match(/^(\d+) edges? to go$/))) return "還差 " + match[1] + " 條邊";
         if ((match = value.match(/^Downloaded (\d+) boards?\.$/))) return "已下載 " + match[1] + " 張白板。";
         if ((match = value.match(/^Restored (\d+) boards?; switch at the top left\.$/))) return "已還原 " + match[1] + " 張白板，可從左上角切換。";

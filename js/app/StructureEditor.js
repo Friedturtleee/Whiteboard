@@ -6,13 +6,19 @@
  * one, and the element is replaced by one of the other type, under the same id, when it changes.
  * Segment trees, heaps, Fenwick trees, tries and disjoint sets are GraphElements that remember their input
  * (`source`, see ../graph/StructureGenerators.js).
+ * The input of several test cases (see ../graph/TestCases.js) becomes one graph per case.
  * Also here: what can be done to a graph on the canvas itself (drag, rename, weights, root, new edge).
  * Installed onto App.prototype (see installAppModules in ./index.js).
  */
 import { isImeKey } from '../core/InputMethod.js';
 import { GraphElement } from '../graph/GraphElement.js';
-import { DEFAULT_OPTIONS, GENERATED_KINDS, generateStructure, randomSource, structureOptions } from '../graph/StructureGenerators.js';
+import { edgeLabelMetrics, nodeLabelColor, nodeLabelMetrics } from '../graph/GraphRenderer.js';
+import {
+    DEFAULT_OPTIONS, GENERATED_KINDS, generateStructure, randomSource, replaceArrayItem, splitRangeLabel, structureOptions
+} from '../graph/StructureGenerators.js';
 import { describeStructure, parseStructure } from '../graph/StructureInput.js';
+import { MAX_TEST_CASES, splitTestCases } from '../graph/TestCases.js';
+import { freeSpot, layInRows } from '../core/FreeSpot.js';
 import { TreeElement } from '../tree/TreeElement.js';
 import { TreeParser } from '../tree/TreeParser.js';
 import { createDataTextArea } from '../ui/DataTextArea.js';
@@ -36,11 +42,17 @@ const EXAMPLES = [
     ['有向圖', 'A -> B\nA -> C\nB -> D\nC -> D\nD -> E'],
     ['帶權圖', '5 6\n1 2 4\n1 3 2\n2 3 5\n2 4 10\n3 5 3\n4 5 4'],
     ['父節點', '7\n1 1 2 2 3 3'],
-    ['BST', '8 3 10 1 6 14 4 7 13']
+    ['BST', '8 3 10 1 6 14 4 7 13'],
+    ['多筆測資', '3\n3\n1 2\n2 3\n4\n1 2\n1 3\n1 4\n4\n1 2\n2 3\n3 4']
 ];
+const MAX_WEIGHT = 1_000_000_000;
+/** The numbers of the "random" row, as they were left the last time. */
+const randomChoice = { n: 8, m: 10, weighted: false, minWeight: 1, maxWeight: 20 };
+const inRange = (value, min, max, fallback) => Number.isFinite(value) ? Math.max(min, Math.min(max, Math.trunc(value))) : fallback;
 
-/** Values to offer in the "random" row: a connected graph with `m` edges, or a tree. */
-export function randomStructure({ kind, n, m, weighted }, random = Math.random) {
+/** Values to offer in the "random" row: a connected graph with `m` edges, or a tree. Weights lie in minWeight…maxWeight. */
+export function randomStructure({ kind, n, m, weighted, minWeight = 1, maxWeight = 20 }, random = Math.random) {
+    const [least, most] = [minWeight, maxWeight].sort((a, b) => a - b);
     const pick = limit => Math.floor(random() * limit);
     const count = Math.max(1, Math.min(200, Math.floor(n) || 1));
     const order = Array.from({ length: count }, (_, index) => index + 1);
@@ -49,7 +61,7 @@ export function randomStructure({ kind, n, m, weighted }, random = Math.random) 
         [order[index], order[other]] = [order[other], order[index]];
     }
     if (kind === 'values') return order.join(' ');
-    const row = (u, v) => weighted ? `${u} ${v} ${pick(20) + 1}` : `${u} ${v}`;
+    const row = (u, v) => weighted ? `${u} ${v} ${least + pick(most - least + 1)}` : `${u} ${v}`;
     const rows = [], used = new Set();
     for (let v = 2; v <= count; v++) {
         const u = pick(v - 1) + 1;
@@ -157,7 +169,7 @@ function treeOverrides(tree) {
 /** What the editor shows for an element: its text and every choice that differs from the detected one. */
 export function readStructureState(element) {
     const state = { kind: 'graph', text: element.inputText || '', format: 'auto', directed: null, zeroBased: null,
-        layout: 'auto', root: null, euler: false, options: { ...DEFAULT_OPTIONS } };
+        layout: 'auto', root: null, euler: false, options: { ...DEFAULT_OPTIONS }, testCase: 'all' };
     if (element.type === 'graph' && element.source) {
         const { kind, input, options } = element.source;
         return { ...state, kind, text: input, options: { ...state.options, [kind]: options } };
@@ -243,16 +255,55 @@ export class StructureEditorModule {
             return edit.element;
         };
 
-        const updateGraph = (edit, found) => {
+        const drawAs = (graph, found, text, format) =>
+            graph.setStructure(found, { text, format, layout: state.layout, root: state.root, eulerTour: state.euler });
+
+        const updateGraph = (edit, found, written = state.text, format = state.format) => {
             const graph = elementOf(edit, 'graph');
-            const text = found.newHeader ? state.text.replace(firstLine(state.text), found.newHeader) : state.text;
-            graph.setStructure(found, { text, format: state.format, layout: state.layout, root: state.root, eulerTour: state.euler });
+            drawAs(graph, found, found.newHeader ? written.replace(firstLine(written), found.newHeader) : written, format);
             const { facts } = graph;
             controls.directed.setAttribute('aria-pressed', String(graph.directed));
             controls.root.placeholder = facts.root === null ? '' : graph.nameOf(facts.root);
             controls.rootField.hidden = !graph.isRooted;
             controls.layout.set(state.layout);
             return { warning: Boolean(found.warning), status: summary(found) };
+        };
+
+        /** The test cases in the text, unless the user wants it read in another way. */
+        const testCases = () => state.format === 'auto' && (!kindChosen || state.kind === 'graph') ? splitTestCases(state.text) : null;
+
+        /** One graph for every test case: the first is the edited element, the others stand beside it. */
+        const updateCases = (edit, { cases, announced }) => {
+            const chosen = cases[state.testCase] ? [cases[state.testCase]] : cases.slice(0, MAX_TEST_CASES);
+            const options = { directed: state.directed ?? undefined, zeroBased: state.zeroBased ?? undefined, root: state.root };
+            const found = [];
+            for (const { text, format, from } of chosen) {
+                // Keep "auto" where it reads the case the same way.
+                let one = parseStructure(text, options);
+                const isPlain = one?.format === format && !one.warning;
+                if (!isPlain) one = parseStructure(text, { ...options, format });
+                if (one.error) return { error: one.error, line: from + 1 };
+                found.push({ one, text, format: isPlain ? 'auto' : format });
+            }
+            const [first, ...others] = found;
+            updateGraph(edit, first.one, first.text, first.format);
+            edit.extras = others.map(({ one, text, format }, index) => {
+                const graph = edit.extras[index] || new GraphElement();
+                for (const key of ['color', 'fillColor', 'opacity', 'saturation', 'strokeWidth']) graph[key] = edit.element[key];
+                drawAs(graph, one, text, format);
+                return graph;
+            });
+            this._placeTestCases(edit);
+            const total = key => found.reduce((sum, { one }) => sum + one[key].length, 0);
+            const lacking = announced === null ? 0 : announced - cases.length;
+            return {
+                warning: Boolean(lacking),
+                status: joinStatus([
+                    cases.length > 1 && `測資 ${cases.length}`, `節點 ${total('nodes')}`, `邊 ${total('edges')}`,
+                    chosen.length === MAX_TEST_CASES && cases.length > MAX_TEST_CASES && `只畫前 ${MAX_TEST_CASES} 筆`,
+                    lacking > 0 && `還差 ${lacking} 筆測資`, lacking < 0 && `比第一行多 ${-lacking} 筆測資`
+                ])
+            };
         };
 
         const updateValues = edit => {
@@ -289,6 +340,19 @@ export class StructureEditorModule {
 
         const update = edit => {
             state.text = field.value;
+            const split = testCases();
+            controls.showCases(split?.cases.length ?? 0);
+            if (split && state.testCase !== 'joined') {
+                state.kind = 'graph';
+                controls.showKind();
+                return updateCases(edit, split);
+            }
+            const result = updateOne(edit);
+            if (!result.error) edit.extras = [];
+            return result;
+        };
+
+        const updateOne = edit => {
             controls.showKind();
             if (!state.text.trim()) {
                 return { empty: true, status: '' };
@@ -311,7 +375,7 @@ export class StructureEditorModule {
             });
             controls = this._structureControls(edit, state, field, () => { kindChosen = true; });
             const { body } = edit.panel;
-            body.replaceChildren(controls.kind.root, field.root, controls.examples, controls.graphOptions, controls.generatedOptions, controls.more, controls.random);
+            body.replaceChildren(controls.kind.root, field.root, controls.examples, controls.cases, controls.graphOptions, controls.generatedOptions, controls.more, controls.random);
             if (state.text.trim()) {
                 // Describe what is there without rebuilding it.
                 controls.showKind();
@@ -334,6 +398,14 @@ export class StructureEditorModule {
         /** After a change on the canvas: show it here too, or the next preview would take it back. */
         const reload = edit => {
             if (VALUE_KINDS[state.kind]) return;        // a list of values cannot hold it, see treeOverrides()
+            const { cases } = testCases() || {}, shown = cases?.[state.testCase] || cases?.[0];
+            if (shown && state.testCase !== 'joined') {
+                // The element is only one case of the text: write its part again.
+                const lines = state.text.split('\n');
+                lines.splice(shown.from, shown.to - shown.from, edit.element.inputText);
+                state.text = field.value = lines.join('\n');
+                return;
+            }
             const now = readStructureState(edit.element);
             if (['kind', 'text', 'layout', 'root'].every(key => now[key] === state[key])) return;
             Object.assign(state, now);
@@ -346,8 +418,20 @@ export class StructureEditorModule {
 
         this._openElementEditor(element, {
             title: '圖 / 樹', icon: 'account_tree', isNew, mount, update, reload,
-            draft: () => JSON.stringify([state.kind, field.value, state.format, state.directed, state.zeroBased, state.layout, state.root, state.euler, state.options[state.kind]])
+            draft: () => JSON.stringify([state.kind, field.value, state.format, state.directed, state.zeroBased, state.layout, state.root, state.euler, state.options[state.kind], state.testCase])
         });
+    }
+
+    /** The graphs of an input with several test cases, in reading order and clear of what is on the board. */
+    _placeTestCases(edit) {
+        const graphs = [edit.element, ...edit.extras];
+        if (graphs.length === 1) return;
+        layInRows(graphs);
+        const right = Math.max(...graphs.map(({ x, width }) => x + width)), bottom = Math.max(...graphs.map(({ y, height }) => y + height));
+        const { x, y } = edit.element;
+        const others = this.elements.filter(el => el !== edit.element && !el.hidden && !['line', 'arrow'].includes(el.type));
+        const { dx, dy } = freeSpot({ x, y, w: right - x, h: bottom - y }, others.map(el => el.getRotatedBounds()));
+        for (const graph of graphs) { graph.x += dx; graph.y += dy; }
     }
 
     _structureControls(edit, state, field, chooseKind) {
@@ -382,6 +466,21 @@ export class StructureEditorModule {
         const fillExamples = list => examples.replaceChildren(h('span', { className: 'editor-field' }, '範例'),
             ...list.map(([text, value]) => h('button', { type: 'button', className: 'editor-toggle', onclick: () => setText(value) }, text)));
 
+        // Shown once the text holds several test cases.
+        const caseSelect = h('select', { 'aria-label': '測資', onchange: () => { state.testCase = caseSelect.value; edit.preview(); } });
+        const cases = h('div', { className: 'editor-row', hidden: true }, h('label', { className: 'editor-field' }, h('span', {}, '測資'), caseSelect));
+        let shownCases = 0;
+        const showCases = count => {
+            cases.hidden = count < 2;
+            if (cases.hidden || count === shownCases) return;
+            shownCases = count;
+            caseSelect.replaceChildren(h('option', { value: 'all' }, `全部 ${count} 筆`),
+                ...Array.from({ length: Math.min(count, MAX_TEST_CASES) }, (_, index) => h('option', { value: String(index) }, `第 ${index + 1} 筆`)),
+                h('option', { value: 'joined' }, '當成一張圖'));
+            if (Number(state.testCase) >= count) state.testCase = 'all';
+            caseSelect.value = state.testCase;
+        };
+
         const layout = segments('顯示', [['auto', '自動'], ['tree', '樹'], ['general', '一般圖']],
             value => { state.layout = value; edit.preview(); });
         layout.set(state.layout);
@@ -415,7 +514,7 @@ export class StructureEditorModule {
                 return control.root;
             };
             generatedOptions.replaceChildren(...{
-                segment: () => [operation([['sum', '總和'], ['min', '最小值'], ['max', '最大值']]),
+                segment: () => [operation([['sum', '總和'], ['min', '最小值'], ['max', '最大值'], ['gcd', 'GCD', '最大公因數'], ['xor', 'XOR', '位元互斥或']]),
                     toggle('從 0 開始', options.zeroBased, zeroBased => set({ zeroBased }))],
                 heap: () => [operation([['min', '最小堆積'], ['max', '最大堆積']])],
                 dsu: () => [toggle('路徑壓縮', options.compress, compress => set({ compress }), '尋找根的時候，把沿途的節點直接接到根')]
@@ -423,30 +522,39 @@ export class StructureEditorModule {
             generatedOptions.hidden = !generatedOptions.childElementCount;
         };
 
-        const number = (label, value, max) => {
-            const input = h('input', { type: 'number', min: 1, max, value, 'aria-label': label });
+        const numberInput = (label, key, min, max) => {
+            const input = h('input', { type: 'number', min, max, value: randomChoice[key], 'aria-label': label });
+            input.onchange = () => { input.value = randomChoice[key] = inRange(input.value === '' ? NaN : Number(input.value), min, max, randomChoice[key]); };
+            return input;
+        };
+        const number = (label, ...rest) => {
+            const input = numberInput(label, ...rest);
             return { input, root: h('label', { className: 'editor-field' }, h('span', {}, label), input) };
         };
-        const n = number('N', 8, 200), m = number('M', 10, 2000);
-        let weighted = false, randomKind = 'tree';
-        const weight = toggle('帶權', false, value => { weighted = value; });
+        const n = number('N', 'n', 1, 200), m = number('M', 'm', 1, 2000);
+        let randomKind = 'tree';
+        const weight = toggle('帶權', randomChoice.weighted, value => { randomChoice.weighted = value; syncRandom(); });
+        const least = numberInput('最小權重', 'minWeight', -MAX_WEIGHT, MAX_WEIGHT), most = numberInput('最大權重', 'maxWeight', -MAX_WEIGHT, MAX_WEIGHT);
+        const weights = h('span', { className: 'editor-field' }, h('span', {}, '權重'), least, h('span', {}, '～'), most);
         const syncRandom = () => {
             const generated = isGenerated(state.kind);
             shape.root.hidden = generated;
             m.root.hidden = generated || randomKind !== 'graph';
             weight.hidden = generated || randomKind === 'values';
+            weights.hidden = weight.hidden || !randomChoice.weighted;
         };
         const shape = segments('隨機產生', [['tree', '樹'], ['graph', '一般圖'], ['values', '數值']],
             value => { randomKind = value; syncRandom(); });
         shape.set(randomKind);
         const random = h('details', { className: 'editor-more' }, h('summary', {}, '隨機產生'), h('div', { className: 'editor-row' },
-            shape.root, n.root, m.root, weight, h('button', {
+            shape.root, n.root, m.root, weight, weights, h('button', {
                 type: 'button', className: 'editor-toggle',
                 onclick: () => {
-                    if (isGenerated(state.kind)) { setText(randomSource(state.kind, Number(n.input.value))); return; }
+                    for (const input of [n.input, m.input, least, most]) input.onchange();       // still focused: not taken over yet
+                    if (isGenerated(state.kind)) { setText(randomSource(state.kind, randomChoice.n)); return; }
                     if ((randomKind === 'values') !== (state.kind !== 'graph')) state.kind = randomKind === 'values' ? 'bst' : 'graph';
                     chooseKind();
-                    setText(randomStructure({ kind: randomKind, n: Number(n.input.value), m: Number(m.input.value), weighted }));
+                    setText(randomStructure({ kind: randomKind, ...randomChoice }));
                 }
             }, '產生')));
 
@@ -468,7 +576,7 @@ export class StructureEditorModule {
             syncRandom();
         };
         showKind();
-        return { kind, showKind, kindLabels, examples, layout, directed, root, rootField, graphOptions, generatedOptions, more, random };
+        return { kind, showKind, kindLabels, examples, cases, showCases, layout, directed, root, rootField, graphOptions, generatedOptions, more, random };
     }
 
     // ── On the canvas ────────────────────────────────────
@@ -527,72 +635,136 @@ export class StructureEditorModule {
         else this._recordGraphChange(drag.graph, 'Move graph node', drag.before);
     }
 
-    /** Double-click: rename a node, or set an edge's weight. Returns false when neither was hit. */
+    /** Double-click: change a node's value or an edge's weight right there. Returns false when neither was hit. */
     _editGraphAt(graph, wx, wy) {
-        const node = graph.hitTestNode(wx, wy);
-        const edge = !node && graph.hitTestEdge(wx, wy);
+        const edge = !graph.hitTestNode(wx, wy) && graph.hitTestEdge(wx, wy);
+        const node = edge ? null : graph.hitTestNode(wx, wy) || this._nodeNear(graph, wx, wy);
         if (node) this._editGraphNode(graph, node.id);
         else if (edge) this._editGraphEdge(graph, graph.edges.indexOf(edge), wx, wy);
         return Boolean(node || edge);
     }
 
+    /** The node a double-click just missed. */
+    _nodeNear(graph, wx, wy) {
+        let nearest = null, distance = graph.nodeRadius + 10 / this.camera.zoom;
+        for (const node of graph.nodes.values()) {
+            const { x, y } = graph._nodeToWorld(node), away = Math.hypot(wx - x, wy - y);
+            if (away <= distance) { nearest = node; distance = away; }
+        }
+        return nearest;
+    }
+
     _editGraphNode(graph, id) {
         const node = graph.nodes.get(id);
         if (!node) return;
-        this._openGraphInput(graph, graph._nodeToWorld(node), String(node.label ?? id), graph.nodeRadius * 2, value => {
-            if (value) this._changeGraph(graph, 'Rename graph node', () => {
-                graph.nodes.get(id).label = value;
-                graph.syncText();
-            });
-        }, () => this._editGraphNode(graph, id));
-    }
-
-    _editGraphEdge(graph, index, wx, wy) {
-        const edge = graph.edges[index];
-        const [u, v] = [graph.nodes.get(edge.u), graph.nodes.get(edge.v)].map(end => graph._nodeToWorld(end));
-        const at = edge.u === edge.v ? { x: wx, y: wy } : { x: (u.x + v.x) / 2, y: (u.y + v.y) / 2 };
-        this._openGraphInput(graph, at, String(edge.w ?? ''), 44, value => {
-            this._changeGraph(graph, 'Edit edge weight', () => {
-                graph.edges[index].w = value || null;
-                graph.syncText();
-                graph._refitFrame();
-            });
-        }, () => {
-            const now = graph.edges[index];
-            if (now?.u === edge.u && now.v === edge.v) this._editGraphEdge(graph, index, wx, wy);
+        const label = String(node.label ?? id), range = graph.source?.kind === 'segment' ? splitRangeLabel(label) : null;
+        if (range && range.l !== range.r) {
+            this._toast('這個值是由下面的節點算出來的，請改最底層的節點。', 3500);
+            return;
+        }
+        this._openGraphInput(graph, {
+            name: '節點的值', value: range?.value ?? label, edited: () => ({ node: id }),
+            look: text => {
+                const now = graph.nodes.get(id) || node, side = graph.nodeRadius * 2;
+                const { fontSize, lineHeight, height, dy } = nodeLabelMetrics(this.ctx, text, graph.nodeRadius, { ...graph.labelSizes, rangeOf: range?.range });
+                return {
+                    ...graph.toWorldPoint(graph.x + 20 + now.x, graph.y + 20 + now.y + dy), width: side, height: range ? height : side,
+                    angle: graph.rotation, fontSize, lineHeight, textHeight: height,
+                    color: nodeLabelColor(now, graph.getEffectiveColor(graph.color), graph.overlay)
+                };
+            },
+            save: value => {
+                if (!value) return;
+                if (range) this._setArrayItem(graph, range.l, value);
+                else this._changeGraph(graph, 'Rename graph node', () => {
+                    graph.nodes.get(id).label = value;
+                    graph.syncText();
+                });
+            },
+            reopen: () => this._editGraphNode(graph, id)
         });
     }
 
-    /** A small text box over the board. Enter or a click elsewhere saves, Esc discards. */
-    _openGraphInput(graph, at, value, worldWidth, save, reopen) {
+    /** Change one number of the array below a segment tree; every node above it is worked out again. */
+    _setArrayItem(graph, position, value) {
+        const { kind, input, options } = graph.source;
+        const source = { kind, options, input: replaceArrayItem(input, position - (options.zeroBased ? 0 : 1), value) };
+        const found = generateStructure(source);
+        if (found?.nodes?.length !== graph.nodes.size) {
+            this._toast(found?.error || '這裡需要數字。', 'error');
+            return;
+        }
+        this._changeGraph(graph, 'Edit array value', () => {
+            graph.setStructure(found, { layout: 'tree', root: found.root, eulerTour: false, source });
+        });
+    }
+
+    _editGraphEdge(graph, index, wx, wy) {
+        const edge = graph.edges[index], value = String(edge.w ?? '');
+        this._openGraphInput(graph, {
+            name: '權重', value, edited: text => ({ edge: index, text }),
+            look: text => {
+                const { place, fontSize, lineHeight, height, dy } = edgeLabelMetrics(this.ctx, graph.edges, index);
+                // Until its first frame an edge without a weight has no place for one yet.
+                const at = place ? graph.toWorldPoint(graph.x + 20 + place.x, graph.y + 20 + place.y + dy) : { x: wx, y: wy };
+                return {
+                    ...at, width: (text.length + 4) * fontSize * 0.55, height, angle: graph.rotation, fontSize, lineHeight, textHeight: height,
+                    color: nodeLabelColor({ selected: graph.edges[index]?.selected }, graph.getEffectiveColor(graph.color), null)
+                };
+            },
+            save: weight => this._changeGraph(graph, 'Edit edge weight', () => {
+                graph.edges[index].w = weight || null;
+                graph.syncText();
+                graph._refitFrame();
+            }),
+            reopen: () => {
+                const now = graph.edges[index];
+                if (now?.u === edge.u && now.v === edge.v) this._editGraphEdge(graph, index, wx, wy);
+            }
+        });
+    }
+
+    /**
+     * Type over a value of a graph where it stands (see _standInForValue). Enter or a click elsewhere saves, Esc
+     * discards. `edited(text)` tells the drawing which value the text box stands in for.
+     */
+    _openGraphInput(graph, { name, value, edited, look, save, reopen }) {
         this._inlineEdit?.finish();
         const overlay = document.getElementById('text-edit-overlay');
         if (!overlay) return;
-        const { x, y } = this.camera.worldToScreen(at.x, at.y);
-        const canvas = this.canvas.getBoundingClientRect();
-        const rows = value.split('\n').length;       // nodes of a segment tree have two
-        const width = Math.max(64, worldWidth * this.camera.zoom), height = 2 + rows * 30;
-        overlay.className = 'graph-inline-input';
-        overlay.style.cssText = `display:block;left:${canvas.left + x - width / 2}px;top:${canvas.top + y - height / 2}px;width:${width}px;height:${height}px;`;
+        const rows = value.split('\n').length;       // labels of several rows, for example in a Fenwick tree
         overlay.maxLength = 64;
         overlay.value = value;
+        const place = this._standInForValue(overlay, graph, look);
+        overlay.setAttribute('aria-label', name);
+        overlay.title = 'Enter 完成 · Esc 取消';
+        const show = () => {
+            graph._editedValue = edited(overlay.value);
+            this.renderer.markDirty();
+            place();
+        };
+        graph.isEditingNode = true;                 // hides the handles
+        show();
         overlay.focus({ preventScroll: true });
         overlay.select();
         let done = false;
         const close = keep => {
             if (done) return;
             done = true;
-            this._inlineEdit = null;
-            overlay.onblur = overlay.onkeydown = overlay.oninput = null;
-            overlay.className = '';
-            overlay.style.cssText = 'display:none';
+            this._inlineEdit = graph._editedValue = null;
+            graph.isEditingNode = false;
             const lines = rows > 1 ? overlay.value.trim().split(/\s*\n\s*/) : [overlay.value.trim()];
             const text = lines.map(line => line.replace(/\s+/g, ' ')).join('\n');
-            if (document.activeElement === overlay) this.canvas.focus({ preventScroll: true });
+            if (document.activeElement === overlay) {
+                overlay.onblur = null;
+                this.canvas.focus({ preventScroll: true });
+            }
+            this._closeValueEditor(overlay);
+            this.renderer.markDirty();
             if (keep && text !== value) save(text);
         };
-        this._inlineEdit = { element: graph, overlay, value, finish: () => close(true), cancel: () => close(false), reopen };
-        overlay.oninput = null;
+        this._inlineEdit = { element: graph, overlay, place, value, finish: () => close(true), cancel: () => close(false), reopen };
+        overlay.oninput = show;
         overlay.onblur = () => close(true);
         overlay.onkeydown = event => {
             if (isImeKey(event)) return;

@@ -8,8 +8,9 @@
  * rebuilt when the topology changes; positions are read live so dragging
  * nodes needs no invalidation.
  */
-import { drawCanvasCellText, getNodeTextBounds } from '../core/CanvasTextFit.js';
+import { drawCanvasCellText, getNodeTextBounds, layoutCanvasCellText } from '../core/CanvasTextFit.js';
 import { getLocalViewport, intersectsViewport } from '../canvas/Viewport.js';
+import { RANGE_ROWS, rangeLabelSizes, splitRangeLabel } from './StructureGenerators.js';
 
 /**
  * Maximum number of visibly separate lanes drawn for edges that share the same
@@ -392,6 +393,56 @@ function nodeLabelFontSize(label, r) {
     return 0;   // fall back to the fitting text layout
 }
 
+/** How far a CSS line box has to be moved down so that its text falls on canvas text drawn at its middle. */
+function middleOffset(ctx, font) {
+    ctx.save();
+    ctx.font = font;
+    ctx.textBaseline = 'alphabetic';
+    const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = ctx.measureText('0');
+    ctx.textBaseline = 'middle';
+    const above = ctx.measureText('0').fontBoundingBoxAscent;
+    ctx.restore();
+    return Number.isFinite(ascent + descent + above) ? (ascent + descent) / 2 - above : 0;
+}
+
+/**
+ * How the label of a node is set, for the text box that takes its place while it is edited:
+ * { fontSize, lineHeight, height, dy }, where `dy` is the middle of the text below the middle of the node.
+ * `rangeOf`: only the value of a segment tree node is edited, its range stays below.
+ */
+export function nodeLabelMetrics(ctx, label, r, { labelFontSize, rangeSizes, rangeOf = null } = {}) {
+    const oneRow = (fontSize, dy) => ({ fontSize, lineHeight: fontSize * 1.2, height: fontSize * 1.2,
+        dy: dy + middleOffset(ctx, `${fontSize}px ${NODE_FONT_FAMILY}`) });
+    if (rangeOf) {
+        const own = rangeLabelSizes([{ value: label, range: rangeOf }], r).value;
+        return oneRow(Math.min(own, rangeSizes?.value ?? own), r * RANGE_ROWS.value);
+    }
+    const size = /[\r\n]/.test(label) ? 0 : nodeLabelFontSize(label, r);
+    if (size) return oneRow(size, size * 0.06);
+    const box = getNodeTextBounds(label, r), base = labelFontSize || r * 0.6;
+    ctx.save();
+    ctx.font = `${base}px ${NODE_FONT_FAMILY}`;
+    const { fontSize, lineHeight, height } = layoutCanvasCellText(ctx, label, base, box.width, box.height);
+    ctx.restore();
+    return { fontSize, lineHeight, height, dy: 0 };
+}
+
+/** The same for the weight of an edge: { x, y } is its place without the element's offset, null while it is not drawn. */
+export function edgeLabelMetrics(ctx, edges, index) {
+    const placed = labelPositionCache.get(edges), at = placed?.length === edges.length * 2 ? index * 2 : NaN;
+    const fontSize = Number.parseFloat(EDGE_LABEL_FONT);
+    return {
+        place: Number.isFinite(placed?.[at]) ? { x: placed[at], y: placed[at + 1] } : null,
+        fontSize, lineHeight: LABEL_HEIGHT, height: LABEL_HEIGHT, dy: 0.5 + middleOffset(ctx, EDGE_LABEL_FONT)
+    };
+}
+
+/** The colour a node's label is drawn in. */
+export function nodeLabelColor(node, color, overlay) {
+    if (node.selected) return SELECTED_TEXT;
+    return (overlay ? overlay.nodes.get(node.id)?.color : node.mark) ? '#ffffff' : color;
+}
+
 function viewScale(ctx) {
     const t = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
     return t ? Math.hypot(t.a, t.b) || 1 : 1;
@@ -462,8 +513,10 @@ export class GraphRenderer {
      * @param {CanvasRenderingContext2D} ctx
      * @param {Map<string, {id, x, y, label, nodeWeight}>} nodes
      * @param {Array<{u, v, w?, directed}>} edges
-     * @param {Object} opts - { nodeRadius, color, offsetX, offsetY, opacity, directed, overlay, labelFontSize }
-     *   `labelFontSize` gives labels of several rows one size; without it each fills its circle.
+     * @param {Object} opts - { nodeRadius, color, offsetX, offsetY, opacity, directed, overlay, labelFontSize, rangeSizes, editing }
+     *   `labelFontSize` gives labels of several rows one size; without it each fills its circle. `rangeSizes`
+     *   does the same for the value and the range of segment tree nodes.
+     *   `editing`: { node } or { edge, text }, a text box on the board stands in for that value.
      *   Nodes and edges may carry a `mark` (hex colour). An overlay replaces the marks while an algorithm
      *   is stepped through: { nodes: Map(id → { color?, note? }), edges: Map(index → color) }.
      */
@@ -491,6 +544,7 @@ export class GraphRenderer {
         const { sourceNodes, targetNodes } = metadata;
         const labelWidths = getEdgeLabelWidthCache(ctx);
         const labels = [];        // [x, y, text, selected]
+        labels.editing = opts.editing?.edge === undefined ? null : opts.editing;
         const selectedEdges = [];
         const { overlay } = opts;
         const edgeMark = overlay ? index => overlay.edges.get(index) : index => edges[index].mark;
@@ -575,7 +629,7 @@ export class GraphRenderer {
         }
 
         // ── Pass 4: nodes ────────────────────────────────────────────────
-        GraphRenderer._drawNodes(ctx, nodes, r, color, ox, oy, opacity, viewport, drawText, strokeWidth, overlay, opts.labelFontSize);
+        GraphRenderer._drawNodes(ctx, nodes, r, color, ox, oy, opacity, viewport, drawText, strokeWidth, overlay, opts);
         ctx.globalAlpha = 1;
     }
 
@@ -583,8 +637,9 @@ export class GraphRenderer {
     static _traceEdge(ctx, metadata, index, edge, u, v, r, ox, oy, directed,
         arrowLength, viewport, arrows, labels, drawText, selected = false) {
         const isDirected = edge.directed || directed;
-        const labelText = drawText
-            ? GraphRenderer._edgeLabelText(edge, metadata.edgeMergedCounts[index]) : '';
+        // The pill of a weight that is being typed grows with it and is there before the first character.
+        const labelText = !drawText ? '' : labels.editing?.edge === index ? labels.editing.text || ' '
+            : GraphRenderer._edgeLabelText(edge, metadata.edgeMergedCounts[index]);
         if (edge.u === edge.v) {
             const loop = loopGeometry(metadata, index, u, r);
             const cx = loop.cx + ox, cy = loop.cy + oy;
@@ -634,7 +689,7 @@ export class GraphRenderer {
         return true;
     }
 
-    static _drawNodes(ctx, nodes, r, color, ox, oy, opacity, viewport, drawText, borderWidth = 2, overlay = null, labelFontSize = null) {
+    static _drawNodes(ctx, nodes, r, color, ox, oy, opacity, viewport, drawText, borderWidth = 2, overlay = null, { labelFontSize = null, rangeSizes = null, editing = null } = {}) {
         const visible = [], marked = new Map();
         let selected = null;
         for (const node of nodes.values()) {
@@ -678,6 +733,20 @@ export class GraphRenderer {
                 for (const node of list) {
                     const nx = node.x + ox, ny = node.y + oy;
                     const label = String(node.label ?? node.id ?? '');
+                    const ranged = splitRangeLabel(label), isEdited = editing?.node === node.id;
+                    if (ranged) {
+                        const sizes = rangeSizes || rangeLabelSizes([ranged], r);
+                        ctx.textBaseline = 'middle';
+                        ctx.font = `${sizes.value}px ${NODE_FONT_FAMILY}`;
+                        if (!isEdited) ctx.fillText(ranged.value, nx, ny + r * RANGE_ROWS.value);
+                        ctx.font = `${sizes.range}px ${NODE_FONT_FAMILY}`;
+                        ctx.globalAlpha = opacity * 0.72;
+                        ctx.fillText(ranged.range, nx, ny + r * RANGE_ROWS.range);
+                        ctx.globalAlpha = opacity;
+                        currentFont = '';
+                        continue;
+                    }
+                    if (isEdited) continue;
                     const size = /[\r\n]/.test(label) ? 0 : nodeLabelFontSize(label, r);
                     if (size) {
                         const font = `${size.toFixed(1)}px ${NODE_FONT_FAMILY}`;
@@ -805,7 +874,8 @@ export class GraphRenderer {
         }
         ctx.globalAlpha = opacity;
         for (let index = 0; index < labels.length; index++) {
-            const [x, y, text, selected] = labels[index];
+            const [x, y, text, selected, edge] = labels[index];
+            if (labels.editing && labels.editing.edge === edge) continue;
             ctx.fillStyle = selected ? SELECTED_TEXT : color;
             ctx.fillText(text, x, y + 0.5);
         }

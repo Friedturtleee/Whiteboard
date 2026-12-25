@@ -53,7 +53,8 @@ export class DataEditorModule {
      * @param options  title, icon, isNew
      *   mount(edit)   builds the panel content; `edit.schedule()` / `edit.preview()` refresh the board
      *   update(edit)  applies the input to `edit.element` and returns { error, line, status, empty };
-     *                 on an error the element must keep its last valid state
+     *                 on an error the element must keep its last valid state. More elements than the edited one
+     *                 go into `edit.extras`: shown at once, put on the board when the editor is confirmed
      *   draft()       a string that identifies the input: unchanged = nothing to save
      *   reload(edit)  optional: `edit.element` was changed on the canvas, take that over into the input
      */
@@ -62,7 +63,7 @@ export class DataEditorModule {
         if (getOpenSidePanel()?.confirm() === false) getOpenSidePanel()?.cancel();
         const edit = {
             element, isNew, original: element, before: snapshotOf(element), index: this.elements.indexOf(element),
-            moved: false, hasError: false, timer: null, reload
+            moved: false, hasError: false, timer: null, reload, extras: []
         };
         edit.panel = openSidePanel({
             title, icon, width: 380, storageKey: 'wb_data_panel_width',
@@ -72,6 +73,7 @@ export class DataEditorModule {
                 clearTimeout(edit.timer);
                 edit.element.isEditing = false;
                 if (this._elementEdit === edit) this._elementEdit = null;
+                this._previewElements = null;
                 this._clearPendingElementDialog(edit.element);
                 this._refreshUI();
             }
@@ -92,9 +94,10 @@ export class DataEditorModule {
             const result = update(edit);
             edit.hasError = Boolean(result.error);
             showResult(result);
+            this._previewElements = edit.extras;
             if (!result.error && !result.empty) {
                 this._updateConnectedLines([edit.element.id]);
-                this._fitView([edit.element], { reveal: true });
+                this._fitView([edit.element, ...edit.extras], { reveal: true });
             }
             this.renderer.markDirty();
             return result;
@@ -136,9 +139,29 @@ export class DataEditorModule {
                 return true;
             }
         }
-        const { element, original, before, index, isNew } = edit;
-        if (isNew) this.history.pushAdd(this, element);
-        else {
+        const { element, original, before, index, isNew, extras } = edit;
+        const addExtras = () => {
+            const present = new Set(this.elements.map(({ id }) => id));
+            this.elements.splice(this.elements.indexOf(element) + 1, 0, ...extras.filter(({ id }) => !present.has(id)));
+            this.layerManager._reindex();
+        };
+        if (extras.length) addExtras();
+        if (isNew) this.history.pushAdd(this, [element, ...extras]);
+        else if (extras.length) {
+            const after = snapshotOf(element), added = new Set(extras.map(({ id }) => id));
+            this.history.push({
+                description: `Edit ${element.type}`,
+                undo: () => {
+                    this.elements = this.elements.filter(({ id }) => !added.has(id));
+                    this.selectionManager.selectedElements = this.selectionManager.selectedElements.filter(({ id }) => !added.has(id));
+                    restore();
+                },
+                redo: () => {
+                    this._placeElementState(element, original, after, index);
+                    addExtras();
+                }
+            });
+        } else {
             const after = snapshotOf(element);
             if (element !== original || JSON.stringify(after) !== JSON.stringify(before)) {
                 this.history.push({
@@ -149,7 +172,8 @@ export class DataEditorModule {
         }
         this._updateConnectedLines([element.id]);
         this.selectionManager.select(element);
-        this._fitView([element], { reveal: true, animate: false });
+        if (extras.length) this.selectionManager.selectedElements = [element, ...extras];
+        this._fitView([element, ...extras], { reveal: true, animate: false });
         return true;
     }
 

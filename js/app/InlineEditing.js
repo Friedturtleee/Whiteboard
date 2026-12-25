@@ -7,6 +7,8 @@ import { isImeKey } from '../core/InputMethod.js';
 import { TextElement } from '../elements/TextElement.js';
 import { MAX_DATA_STRUCTURE_INPUT_LENGTH, inlineDataInputLength } from './constants.js';
 
+const MIN_EDITOR_FONT_PX = 9;
+
 export class InlineEditingModule {
     // ═════════════════════════════════════════════════════
     // Text Element Creation
@@ -283,36 +285,65 @@ export class InlineEditingModule {
     }
 
     // ═════════════════════════════════════════════════════
-    // Matrix Cell Inline Edit
+    // Values edited where they stand (cells, items, nodes, weights)
     // ═════════════════════════════════════════════════════
-    _fitCellEditor(overlay, element, width, height, baseFontSize) {
-        overlay.setAttribute('aria-label', '編輯儲存格內容');
+    /**
+     * Let the text box stand in for a value on the board: same place, font, size and colour, so that the value
+     * itself seems to be edited. The drawing leaves that value out meanwhile (`_editedValue`). The renderer calls
+     * the returned function after every frame, so the box goes along when the board is panned or zoomed.
+     * `look(text)` → { x, y, width, height, angle, fontSize, lineHeight, textHeight, color } in world units.
+     */
+    _standInForValue(overlay, element, look) {
+        overlay.style.cssText = '';
+        overlay.style.display = 'block';
         overlay.title = 'Enter 完成 · Shift + Enter 換行 · Esc 取消';
-        const fit = () => {
-            this.ctx.save();
-            this.ctx.font = `${baseFontSize}px Consolas, monospace`;
-            const layout = layoutCanvasCellText(this.ctx, overlay.value, baseFontSize,
-                typeof width === 'function' ? width() : width, typeof height === 'function' ? height() : height);
-            this.ctx.restore();
-            const zoom = this.camera.zoom;
-            overlay.style.fontSize = `${layout.fontSize * zoom}px`;
-            overlay.style.lineHeight = `${layout.lineHeight * zoom}px`;
-            const editorHeight = Number.parseFloat(overlay.style.height);
-            const borders = (Number.parseFloat(overlay.style.borderTopWidth) || 0) +
-                (Number.parseFloat(overlay.style.borderBottomWidth) || 0);
-            overlay.style.paddingTop = `${Math.max(0, (editorHeight - borders - layout.height * zoom) / 2)}px`;
-            overlay.style.paddingBottom = '0';
+        const place = () => {
+            const at = look(overlay.value), { zoom } = this.camera;
+            const { x, y } = this.camera.worldToScreen(at.x, at.y), canvas = this.canvas.getBoundingClientRect();
+            const width = at.width * zoom, height = Math.max(at.height, at.textHeight) * zoom;
+            // Too small to read, on a board zoomed far out or with a long text in a small cell: show it enlarged.
+            const enlarge = Math.max(1, MIN_EDITOR_FONT_PX / (at.fontSize * zoom));
+            overlay.className = enlarge > 1 ? 'value-editor is-enlarged' : 'value-editor';
+            Object.assign(overlay.style, {
+                left: `${canvas.left + x - width / 2}px`, top: `${canvas.top + y - height / 2}px`,
+                width: `${width}px`, height: `${height}px`,
+                paddingTop: `${(height - at.textHeight * zoom) / 2}px`,
+                fontSize: `${at.fontSize * zoom}px`, lineHeight: `${at.lineHeight * zoom}px`,
+                color: at.color, caretColor: at.color, opacity: element.opacity,
+                // The frame is enlarged as well. A shadow may be thinner than a pixel, an outline may not.
+                boxShadow: enlarge > 1 ? `0 0 0 ${1 / enlarge}px var(--focus-ring)` : 'none', borderRadius: `${4 / enlarge}px`,
+                transform: `rotate(${at.angle || 0}rad) scale(${enlarge})`
+            });
             overlay.scrollLeft = overlay.scrollTop = 0;
         };
-        overlay.style.whiteSpace = 'pre';
-        overlay.style.overflowWrap = 'normal';
-        overlay.style.color = element.getEffectiveColor(element.color);
-        overlay.style.opacity = element.opacity;
-        overlay.oninput = fit;
-        fit();
-        return fit;
+        return place;
     }
 
+    /** The same for a value that is fitted into a cell: `cell()` → { x, y, width, height, angle }, `room(text)` → { width, height }. */
+    _standInForCell(overlay, element, cell, room, baseFontSize, color = () => element.getEffectiveColor(element.color)) {
+        overlay.setAttribute('aria-label', '編輯儲存格內容');
+        return this._standInForValue(overlay, element, text => {
+            const { width, height } = room(text);
+            this.ctx.save();
+            this.ctx.font = `${baseFontSize}px Consolas, monospace`;
+            const layout = layoutCanvasCellText(this.ctx, text, baseFontSize, width, height);
+            this.ctx.restore();
+            return { ...cell(), fontSize: layout.fontSize, lineHeight: layout.lineHeight, textHeight: layout.height, color: color() };
+        });
+    }
+
+    /** Put the text box away after such an edit. */
+    _closeValueEditor(overlay) {
+        overlay.onblur = overlay.oninput = overlay.onkeydown = null;
+        if (document.activeElement === overlay) overlay.blur();
+        overlay.className = overlay.title = '';
+        overlay.style.cssText = '';
+        overlay.style.display = 'none';
+    }
+
+    // ═════════════════════════════════════════════════════
+    // Matrix Cell Inline Edit
+    // ═════════════════════════════════════════════════════
     _editMatrixCell(matrixEl, row, col) {
         if (!matrixEl || matrixEl.locked || this.cloudBoards?.isReadOnly ||
             !Number.isInteger(row) || !Number.isInteger(col) || row < 0 || col < 0 || row >= matrixEl.rows || col >= matrixEl.cols) return;
@@ -321,64 +352,28 @@ export class InlineEditingModule {
         matrixEl._lastCellKey = matrixEl._activeCellKey = `${row},${col}`;
         if (this._revealMatrixCell(matrixEl, row, col)) this._autosave();
         this.propertyPanel.update({ selectionOnly: true });
-        this.renderer.markDirty();
-        const pad = 10;
-        const cellCenter = matrixEl.toWorldPoint(
-            matrixEl.x + pad + (col + 0.5) * matrixEl.cellSize,
-            matrixEl.y + pad + (row + 0.5) * matrixEl.cellSize
-        );
-        const cellScreen = this.camera.worldToScreen(cellCenter.x, cellCenter.y);
-        const cellSizeScreen = matrixEl.cellSize * this.camera.zoom;
-
         const overlay = document.getElementById('text-edit-overlay');
         if (!overlay) return;
 
-        overlay.style.cssText = '';
-        overlay.className = '';
-
-        // Style to match the matrix cell exactly (no visible "floating" box)
-        const cellColor = matrixEl.color || '#e0e0e0';
-        overlay.style.display = 'block';
-        const canvasRect = this.canvas.getBoundingClientRect();
-        overlay.style.left = `${canvasRect.left + cellScreen.x - cellSizeScreen / 2}px`;
-        overlay.style.top = `${canvasRect.top + cellScreen.y - cellSizeScreen / 2}px`;
-        overlay.style.width = cellSizeScreen + 'px';
-        overlay.style.height = cellSizeScreen + 'px';
-        overlay.style.fontSize = (matrixEl.fontSize * this.camera.zoom) + 'px';
-        overlay.style.textAlign = 'center';
-        overlay.style.lineHeight = cellSizeScreen + 'px';
-        overlay.style.padding = '0';
-        overlay.style.background = 'rgba(50,50,50,0.98)';
-        overlay.style.color = cellColor;
-        overlay.style.fontFamily = 'Consolas, monospace';
-        overlay.style.border = `1.5px solid ${cellColor}`;
-        overlay.style.boxSizing = 'border-box';
-        overlay.style.transformOrigin = 'center center';
-        const textAngle = Math.abs(Math.sin(matrixEl.rotation)) > Math.abs(Math.cos(matrixEl.rotation))
-            ? Math.PI / 2 : 0;
-        overlay.style.transform = `rotate(${textAngle}rad)`;
-        overlay.maxLength = MAX_DATA_STRUCTURE_INPUT_LENGTH;
         // Strip full-width space sentinel when entering edit mode
         const rawVal = String(matrixEl.data[row]?.[col] ?? '');
-        overlay.value = (rawVal === '' || rawVal === '\u3000') ? '' : rawVal;
-        this._fitCellEditor(overlay, matrixEl, matrixEl.cellSize - 8, matrixEl.cellSize - 8, matrixEl.fontSize);
-        overlay.focus();
+        overlay.maxLength = MAX_DATA_STRUCTURE_INPUT_LENGTH;
+        overlay.value = rawVal === '\u3000' ? '' : rawVal;
+        const place = this._standInForCell(overlay, matrixEl, () => ({
+            ...matrixEl.toWorldPoint(
+                matrixEl.x + 10 + (col + 0.5) * matrixEl.cellSize,
+                matrixEl.y + 10 + (row + 0.5) * matrixEl.cellSize
+            ),
+            width: matrixEl.cellSize, height: matrixEl.cellSize,
+            angle: Math.abs(Math.sin(matrixEl.rotation)) > Math.abs(Math.cos(matrixEl.rotation)) ? Math.PI / 2 : 0
+        }), () => ({ width: matrixEl.cellSize - 8, height: matrixEl.cellSize - 8 }), matrixEl.fontSize, () => matrixEl.inkAt(row, col));
+        matrixEl._editedValue = `${row},${col}`;
+        this.renderer.markDirty();
+        place();
+        overlay.focus({ preventScroll: true });
         overlay.select();
 
         const oldValue = matrixEl.data[row]?.[col];
-
-        const resetOverlayStyle = () => {
-            overlay.style.lineHeight = '';
-            overlay.style.padding = '';
-            overlay.style.background = '';
-            overlay.style.color = '';
-            overlay.style.fontFamily = '';
-            overlay.style.border = '';
-            overlay.style.boxSizing = '';
-            overlay.style.textAlign = '';
-            overlay.style.transformOrigin = '';
-            overlay.style.transform = '';
-        };
 
         let finished = false;
         const finishEdit = (cancelled = false) => {
@@ -400,12 +395,8 @@ export class InlineEditingModule {
                 matrixEl.data[row][col] = newValue;
                 if (matrixEl.updateTextFromData) matrixEl.updateTextFromData();
             }
-            overlay.style.display = 'none';
-            resetOverlayStyle();
-            overlay.onblur = null;
-            overlay.oninput = null;
-            overlay.onkeydown = null;
-            if (document.activeElement === overlay) overlay.blur();
+            matrixEl._editedValue = null;
+            this._closeValueEditor(overlay);
             if (oldValue !== newValue) {
                 const applyValue = value => {
                     if (!matrixEl.data[row]) return;
@@ -425,12 +416,14 @@ export class InlineEditingModule {
         this._inlineEdit = {
             element: matrixEl,
             overlay,
+            place,
             value: overlay.value,
             finish: finishEdit,
             cancel: () => finishEdit(true),
             reopen: () => this._editMatrixCell(matrixEl, row, col)
         };
 
+        overlay.oninput = place;
         // The browser passes a FocusEvent to onblur; do not let it be treated
         // as the boolean cancellation flag accepted by finishEdit.
         overlay.onblur = () => finishEdit(false);
@@ -486,43 +479,21 @@ export class InlineEditingModule {
             };
         }
 
-        const center = element.toWorldPoint(
-            cell.x + cell.width / 2,
-            cell.y + cell.height / 2
-        );
-        const screen = this.camera.worldToScreen(center.x, center.y);
-        const canvasRect = this.canvas.getBoundingClientRect();
-        const width = cell.width * this.camera.zoom;
-        const height = cell.height * this.camera.zoom;
         const oldValue = element.items[index];
         const oldText = oldValue == null || oldValue === '\u3000' ? '' : String(oldValue);
-
-        overlay.style.cssText = '';
-        overlay.className = '';
-        overlay.style.display = 'block';
-        overlay.style.left = `${canvasRect.left + screen.x - width / 2}px`;
-        overlay.style.top = `${canvasRect.top + screen.y - height / 2}px`;
-        overlay.style.width = `${width}px`;
-        overlay.style.height = `${height}px`;
-        overlay.style.boxSizing = 'border-box';
-        overlay.style.padding = '0 3px';
-        overlay.style.textAlign = 'center';
-        overlay.style.lineHeight = `${height}px`;
-        overlay.style.fontFamily = 'Consolas, monospace';
-        overlay.style.fontSize = `${Math.max(8, element.fontSize * this.camera.zoom)}px`;
-        overlay.style.background = 'rgba(50,50,50,0.98)';
-        overlay.style.color = element.color || '#e0e0e0';
-        overlay.style.border = `1.5px solid ${element.color || '#e0e0e0'}`;
-        overlay.style.outline = 'none';
-        overlay.style.transformOrigin = 'center center';
-        overlay.style.transform = element.rotation ? `rotate(${element.rotation}rad)` : 'none';
         overlay.maxLength = MAX_DATA_STRUCTURE_INPUT_LENGTH;
         overlay.value = oldText;
         const innerWidth = cell.width - (element.type === 'queue' ? 6 : 0);
         const innerHeight = cell.height - (element.type === 'stack' ? 6 : 0);
         const baseSize = Math.max(8, Math.min(element.fontSize, innerWidth * 0.6, innerHeight * 0.5, 36));
-        this._fitCellEditor(overlay, element, innerWidth, innerHeight, baseSize);
-        overlay.focus();
+        const place = this._standInForCell(overlay, element, () => ({
+            ...element.toWorldPoint(cell.x + cell.width / 2, cell.y + cell.height / 2),
+            width: cell.width, height: cell.height, angle: element.rotation
+        }), () => ({ width: innerWidth, height: innerHeight }), baseSize);
+        element._editedValue = index;
+        this.renderer.markDirty();
+        place();
+        overlay.focus({ preventScroll: true });
         overlay.select();
 
         const applyValue = value => {
@@ -545,12 +516,8 @@ export class InlineEditingModule {
                 newValue = oldValue;
             }
             applyValue(newValue);
-            overlay.style.display = 'none';
-            overlay.style.transform = '';
-            overlay.onblur = null;
-            overlay.oninput = null;
-            overlay.onkeydown = null;
-            if (document.activeElement === overlay) overlay.blur();
+            element._editedValue = null;
+            this._closeValueEditor(overlay);
             if (oldValue !== newValue) {
                 this.history.push({
                     description: `Edit ${element.type} Item`,
@@ -565,6 +532,7 @@ export class InlineEditingModule {
         this._inlineEdit = {
             element,
             overlay,
+            place,
             value: overlay.value,
             finish: finishEdit,
             cancel: () => {
@@ -574,6 +542,7 @@ export class InlineEditingModule {
             },
             reopen: () => this._editSequenceItem(element, index)
         };
+        overlay.oninput = place;
         overlay.onblur = finishEdit;
         overlay.onkeydown = event => {
             if (isImeKey(event)) return;
@@ -603,47 +572,19 @@ export class InlineEditingModule {
         if (this._inlineEdit) this._inlineEdit.finish();
         const nodePath = treeEl.getNodePath(treeNode);
         if (!nodePath) return;
-        const { offsetX, offsetY } = treeEl._getCurrentOffsets();
-        const nodeWorldPos = treeEl.toWorldPoint(
-            treeNode.x + offsetX,
-            treeNode.y + offsetY
-        );
-        const nodeScreenPos = this.camera.worldToScreen(nodeWorldPos.x, nodeWorldPos.y);
-        const canvasRect = this.canvas.getBoundingClientRect();
-        const r = treeEl.nodeRadius * this.camera.zoom;
-        const fontSize = 13 * this.camera.zoom;
-
         const overlay = document.getElementById('text-edit-overlay');
         if (!overlay) return;
 
         treeEl.isEditingNode = true;
         treeEl._editingNodeReference = treeNode;
-        overlay.style.cssText = '';
-        overlay.className = '';
-
-        overlay.style.display = 'block';
-        overlay.style.left = (canvasRect.left + nodeScreenPos.x - r) + 'px';
-        overlay.style.top = (canvasRect.top + nodeScreenPos.y - r) + 'px';
-        overlay.style.width = (r * 2) + 'px';
-        overlay.style.height = (r * 2) + 'px';
-        overlay.style.boxSizing = 'border-box';
-        overlay.style.padding = '0';
-        overlay.style.fontFamily = 'Consolas, monospace';
-        overlay.style.fontSize = fontSize + 'px';
-        overlay.style.lineHeight = '1.3';
-        overlay.style.textAlign = 'center';
-        overlay.style.background = 'transparent';
-        overlay.style.color = 'transparent';
-        overlay.style.caretColor = 'var(--text-primary, #fff)';
-        overlay.style.border = 'none';
-        overlay.style.outline = 'none';
-        overlay.style.transformOrigin = 'center center';
-        overlay.style.transform = treeEl.rotation ? `rotate(${treeEl.rotation}rad)` : 'none';
         overlay.maxLength = MAX_DATA_STRUCTURE_INPUT_LENGTH;
         overlay.value = String(treeNode.value);
-        const fitEditor = this._fitCellEditor(overlay, treeEl,
-            () => getNodeTextBounds(overlay.value, treeEl.nodeRadius).width,
-            () => getNodeTextBounds(overlay.value, treeEl.nodeRadius).height, 13);
+        const place = this._standInForCell(overlay, treeEl, () => {
+            const { x, y } = treeEl.getNodeAtPath(nodePath) || treeNode, { offsetX, offsetY } = treeEl._getCurrentOffsets();
+            const side = treeEl.nodeRadius * 2;
+            return { ...treeEl.toWorldPoint(x + offsetX, y + offsetY), width: side, height: side, angle: treeEl.rotation };
+        }, text => getNodeTextBounds(text, treeEl.nodeRadius), 13);
+        place();
         overlay.focus({ preventScroll: true });
         overlay.select();
         this.renderer.markDirty();
@@ -661,7 +602,7 @@ export class InlineEditingModule {
                 overlay.value = overlay.value.slice(0, MAX_DATA_STRUCTURE_INPUT_LENGTH);
             }
             applyNodeValue(overlay.value);
-            fitEditor();
+            place();
             this.renderer.markDirty();
         };
 
@@ -675,11 +616,7 @@ export class InlineEditingModule {
             const newOverrides = { ...treeEl._nodeValueOverrides };
             treeEl.isEditingNode = false;
             treeEl._editingNodeReference = null;
-            overlay.style.display = 'none';
-            overlay.onblur = null;
-            overlay.oninput = null;
-            overlay.onkeydown = null;
-            if (document.activeElement === overlay) overlay.blur();
+            this._closeValueEditor(overlay);
             if (oldValue !== newValue) {
                 this.history.push({
                     description: 'Edit Tree Node',
@@ -700,6 +637,7 @@ export class InlineEditingModule {
             overlay,
             value: overlay.value,
             finish: finishEdit,
+            place,
             cancel: () => {
                 cancelled = true;
                 overlay.value = String(oldValue);
@@ -732,15 +670,7 @@ export class InlineEditingModule {
         const nodePath = treeEl.getNodePath(edgeNode);
         if (!nodePath || nodePath === 'r') return;
 
-        const { offsetX, offsetY } = treeEl._getCurrentOffsets();
-        const edgeMidpoint = treeEl.toWorldPoint(
-            (parentNode.x + edgeNode.x) / 2 + offsetX,
-            (parentNode.y + edgeNode.y) / 2 + offsetY
-        );
-        const screenPos = this.camera.worldToScreen(edgeMidpoint.x, edgeMidpoint.y);
-        const canvasRect = this.canvas.getBoundingClientRect();
-        const zoom = this.camera.zoom;
-        const fontSize = 11 * zoom;
+        const fontSize = 11;
         const oldWeight = edgeNode.meta?.edgeWeight == null
             ? null
             : String(edgeNode.meta.edgeWeight);
@@ -756,42 +686,27 @@ export class InlineEditingModule {
 
         treeEl.isEditingEdge = true;
         treeEl.hasWeights = true;
-        const getEditorWidth = value => Math.max(fontSize * 0.7, (value.length || 1) * fontSize * 0.7);
-        const sizeEditor = value => {
-            const width = getEditorWidth(value);
-            overlay.style.left = `${canvasRect.left + screenPos.x - width / 2}px`;
-            overlay.style.width = `${width}px`;
-        };
-        overlay.style.cssText = '';
-        overlay.className = 'transparent-selection';
-        overlay.style.display = 'block';
-        overlay.style.top = `${canvasRect.top + screenPos.y - fontSize * 0.68}px`;
-        overlay.style.height = `${fontSize * 1.36}px`;
-        overlay.style.boxSizing = 'border-box';
-        overlay.style.padding = '0';
-        overlay.style.fontFamily = 'Consolas, monospace';
-        overlay.style.fontSize = `${fontSize}px`;
-        overlay.style.lineHeight = '1.3';
-        overlay.style.textAlign = 'center';
-        overlay.style.background = 'transparent';
-        overlay.style.color = 'transparent';
-        overlay.style.caretColor = 'var(--text-primary, #fff)';
-        overlay.style.border = 'none';
-        overlay.style.outline = 'none';
-        overlay.style.transformOrigin = 'center center';
-        overlay.style.transform = treeEl.rotation ? `rotate(${treeEl.rotation}rad)` : 'none';
         overlay.maxLength = 64;
         overlay.value = oldWeight ?? '';
-        sizeEditor(overlay.value);
+        const isValid = text => text.trim() === '' || Number.isFinite(Number(text));
+        const place = this._standInForValue(overlay, treeEl, text => {
+            const child = treeEl.getNodeAtPath(nodePath) || edgeNode, { offsetX, offsetY } = treeEl._getCurrentOffsets();
+            const parent = child.parent || parentNode;
+            return {
+                ...treeEl.toWorldPoint((parent.x + child.x) / 2 + offsetX, (parent.y + child.y) / 2 + offsetY),
+                width: Math.max(1, text.length) * fontSize * 0.7, height: fontSize * 1.36, angle: treeEl.rotation,
+                fontSize, lineHeight: fontSize * 1.3, textHeight: fontSize * 1.3, color: isValid(text) ? 'transparent' : 'var(--text-primary, #fff)'
+            };
+        });
+        const showCaret = () => { place(); overlay.style.caretColor = 'var(--text-primary, #fff)'; };
+        showCaret();
 
         let cancelled = false;
         let finished = false;
         const updatePreview = () => {
             const value = overlay.value.trim();
-            const valid = value === '' || Number.isFinite(Number(value));
-            sizeEditor(overlay.value);
-            overlay.style.color = valid ? 'transparent' : 'var(--text-primary, #fff)';
-            if (valid) applyEdgeWeight(value);
+            if (isValid(value)) applyEdgeWeight(value);
+            showCaret();
             this.renderer.markDirty();
         };
 
@@ -800,7 +715,7 @@ export class InlineEditingModule {
             finished = true;
             if (this._inlineEdit?.overlay === overlay) this._inlineEdit = null;
             const value = overlay.value.trim();
-            const valid = cancelled || value === '' || Number.isFinite(Number(value));
+            const valid = cancelled || isValid(value);
             const newWeight = cancelled ? oldWeight : (value === '' ? null : value);
             if (cancelled || !valid || oldWeight === newWeight) {
                 edgeNode.meta ||= {};
@@ -816,11 +731,7 @@ export class InlineEditingModule {
             treeEl.isEditingEdge = false;
             treeEl._layoutTree();
             this._updateConnectedLines([treeEl.id]);
-            overlay.style.display = 'none';
-            overlay.onblur = null;
-            overlay.oninput = null;
-            overlay.onkeydown = null;
-            if (document.activeElement === overlay) overlay.blur();
+            this._closeValueEditor(overlay);
 
             if (!cancelled && !valid) this._toast('邊權重必須是有限數值。');
             if (oldWeight !== newWeight && valid) {
@@ -849,6 +760,7 @@ export class InlineEditingModule {
             overlay,
             value: overlay.value,
             finish: finishEdit,
+            place: showCaret,
             cancel: () => {
                 cancelled = true;
                 overlay.value = oldWeight ?? '';
@@ -876,7 +788,7 @@ export class InlineEditingModule {
         };
 
         this.renderer.markDirty();
-        overlay.focus();
+        overlay.focus({ preventScroll: true });
         if (oldWeight !== null) overlay.select();
     }
 }

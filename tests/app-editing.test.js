@@ -509,3 +509,57 @@ test('data dialogs keep attached line endpoints synchronized across edits and hi
         }
     }
 });
+
+test('several test cases become one graph each, side by side and as one undo step', () => {
+    const graph = new GraphElement(100, 80);
+    const h = editorApp(graph);
+    h.app._showGraphDialog(graph, true);
+    h.type('3\n3\n1 2\n2 3\n4\n1 2\n1 3\n1 4\n4\n1 2\n2 3\n3 4');
+    assert.equal(h.app.elements.length, 1, 'only shown until the editor is confirmed');
+    assert.deepEqual(h.app._previewElements.map(el => el.nodes.size), [4, 4]);
+    h.choose('測資', '1');
+    assert.deepEqual([h.app._previewElements.length, graph.edges.length], [0, 3]);
+    h.choose('測資', 'all');
+    h.confirm();
+    const { elements, history, selectionManager } = h.app;
+    assert.deepEqual(elements.map(el => el.inputText), ['3\n1 2\n2 3', '4\n1 2\n1 3\n1 4', '4\n1 2\n2 3\n3 4']);
+    assert.ok(elements.every((el, index) => !index || el.x >= elements[index - 1].x + elements[index - 1].width));
+    assert.deepEqual([history.undoStack.length, selectionManager.selectedElements.length, h.app._previewElements], [1, 3, null]);
+    history.undo();
+    assert.equal(h.app.elements.length, 0);
+    history.redo();
+    assert.equal(h.app.elements.length, 3);
+});
+
+test('several test cases typed over an existing graph are undone together, or cancelled', () => {
+    const graph = new GraphElement(100, 80);
+    graph.buildFromText('2\n1 2');
+    const h = editorApp(graph);
+    for (const close of ['cancel', 'confirm']) {
+        h.app._showGraphDialog(graph);
+        h.type('2\n3\n1 2\n2 3\n2\n1 2');
+        h[close]();
+        assert.equal(h.app.elements.length, close === 'cancel' ? 1 : 2);
+        assert.equal(graph.nodes.size, close === 'cancel' ? 2 : 3);
+    }
+    h.app.history.undo();
+    assert.deepEqual([h.app.elements.length, graph.inputText], [1, '2\n1 2']);
+    h.app.history.redo();
+    assert.deepEqual(h.app.elements.map(el => el.nodes.size), [3, 2]);
+});
+
+test('a number at the bottom of a segment tree changes the array and everything above it', () => {
+    const graph = new GraphElement(0, 0), h = editorApp(graph), toasts = [];
+    h.app._toast = message => toasts.push(message);
+    h.app._showGraphDialog(graph, true);
+    h.choose('更多結構', 'segment');
+    h.type('5 3 8 1');
+    h.confirm();
+    h.app._setArrayItem(graph, 3, '10');
+    assert.deepEqual([graph.source.input, graph.nodes.get('1').label, graph.nodes.get('6').label], ['5 3 10 1', '19\n[1,4]', '10\n[3,3]']);
+    h.app._setArrayItem(graph, 3, 'x');
+    h.app._setArrayItem(graph, 3, '1 2');
+    assert.deepEqual([graph.source.input, toasts.length], ['5 3 10 1', 2]);
+    h.app.history.undo();
+    assert.deepEqual([graph.source.input, graph.nodes.get('1').label], ['5 3 8 1', '17\n[1,4]']);
+});
