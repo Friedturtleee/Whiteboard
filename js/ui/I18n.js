@@ -220,6 +220,14 @@ Safari 會刪除七天沒有使用的網站資料，請記得下載備份。|Saf
 整個矩陣的顏色|Colour of the whole matrix
 點節點或邊來標記，再點一次取消。|Click a node or edge to mark it, click again to clear.
 起點|Start
+終點|End
+左端|Left end
+右端|Right end
+節點 u|Node u
+節點 v|Node v
+源點|Source
+匯點|Sink
+也可以直接點圖上的節點|Or click a node of the drawing
 演算法|Algorithm
 步驟|Step
 播放|Play
@@ -450,7 +458,7 @@ Y 位置|Y position
 Enter 換行 · Ctrl / ⌘ + Enter 或 Esc 完成|Enter for new line · Ctrl/⌘+Enter or Esc to finish
 點一下白板放置|Click the board to place it
 Enter 換行 · Ctrl / ⌘ + Enter 完成 · Esc 取消|Enter for new line · Ctrl/⌘+Enter to finish · Esc to cancel
-Enter 完成 · Esc 取消|Enter to finish · Esc to cancel
+Enter 完成 · Tab 下一個 · Esc 取消|Enter to finish · Tab for the next one · Esc to cancel
 Enter 完成 · Shift + Enter 換行 · Esc 取消|Enter to finish · Shift+Enter for new line · Esc to cancel
 無法完成登入，請再試一次。|Could not finish signing in. Please try again.
 自動儲存失敗：瀏覽器儲存空間不足，目前內容尚未儲存。請立即匯出 JSON 備份。|Autosave failed: browser storage is full and your latest changes are not saved. Export a JSON backup now.
@@ -892,6 +900,7 @@ function translateLine(value, locale) {
         if ((match = value.match(/^已還原 (\d+) 張白板，可從左上角切換。$/))) return "Restored " + match[1] + (match[1] === "1" ? " board" : " boards") + "; switch at the top left.";
         if ((match = value.match(/^第一行會改為 ([\d ]+)$/))) return "Line 1 will become " + match[1];
         if ((match = value.match(/^已忽略第 (\d+) 行起的資料$/))) return "Ignored the data from line " + match[1];
+        if ((match = value.match(/^已複製 (\d+) 筆測資，可直接貼給程式當輸入。$/))) return "Copied " + match[1] + " test cases: paste them into your program as input.";
         if ((match = value.match(/^全部 (\d+) 筆$/))) return "All " + match[1];
         if ((match = value.match(/^第 (\d+) 筆$/))) return "Case " + match[1];
         if ((match = value.match(/^只畫前 (\d+) 筆$/))) return "Only the first " + match[1] + " are drawn";
@@ -968,6 +977,7 @@ function translateLine(value, locale) {
         if ((match = value.match(/^Line (\d+): (.+) is out of range\.$/))) return "第 " + match[1] + " 行：" + (match[2] === "neighbor count" ? "鄰居數" : match[2]) + " 超出安全範圍。";
         if ((match = value.match(/^Line 1 will become ([\d ]+)$/))) return "第一行會改為 " + match[1];
         if ((match = value.match(/^Ignored the data from line (\d+)$/))) return "已忽略第 " + match[1] + " 行起的資料";
+        if ((match = value.match(/^Copied (\d+) test cases: paste them into your program as input\.$/))) return "已複製 " + match[1] + " 筆測資，可直接貼給程式當輸入。";
         if ((match = value.match(/^All (\d+)$/))) return "全部 " + match[1] + " 筆";
         if ((match = value.match(/^Case (\d+)$/))) return "第 " + match[1] + " 筆";
         if ((match = value.match(/^Only the first (\d+) are drawn$/))) return "只畫前 " + match[1] + " 筆";

@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { toInputText } from '../js/core/InputText.js';
+import { toInputText, toTestCases } from '../js/core/InputText.js';
+import { inReadingOrder } from '../js/app/CopyAsInput.js';
+import { splitTestCases } from '../js/graph/TestCases.js';
 import { GraphElement } from '../js/graph/GraphElement.js';
 import { MatrixElement } from '../js/elements/MatrixElement.js';
 
@@ -28,4 +30,16 @@ test('numbers are separated, mazes are not, blanks are filled', () => {
     assert.equal(toInputText({ type: 'queue', items: ['3', '', '4'] }), '2\n3 4');
     assert.equal(toInputText({ type: 'pen' }), '');
     assert.equal(toInputText(null), '');
+});
+
+test('several graphs become the test cases of one input, and are read back as they were', () => {
+    const trees = ['3\n1 2\n2 3', '4\n1 2\n1 3\n1 4', '2\n1 2'].map(text => graph(text));
+    assert.equal(toTestCases(trees), '3\n3\n1 2\n2 3\n4\n1 2\n1 3\n1 4\n2\n1 2');
+    assert.equal(toTestCases(trees.slice(0, 1)), toInputText(trees[0]));
+    // One of them is no tree: then every case says how many edges it has.
+    const mixed = toTestCases([trees[0], graph('3 3\n1 2\n2 3\n3 1')]);
+    assert.equal(mixed, '2\n3 2\n1 2\n2 3\n3 3\n1 2\n2 3\n3 1');
+    assert.deepEqual(splitTestCases(mixed).cases.map(({ text }) => text), ['3 2\n1 2\n2 3', '3 3\n1 2\n2 3\n3 1']);
+    const at = (id, x, y) => ({ id, x, y, width: 50, height: 100 });
+    assert.equal(inReadingOrder([at('d', 0, 200), at('b', 100, 30), at('a', 0, 40), at('c', 200, 0)]).map(({ id }) => id).join(''), 'abcd');
 });

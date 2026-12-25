@@ -416,3 +416,14 @@ test('clipboard envelope is recognized only in its exact form', () => {
     assert.equal(parseClipboardEnvelope('{"type":"' + CLIPBOARD_ENVELOPE_TYPE + '"'), null);
     assert.equal(parseClipboardEnvelope(42), null);
 });
+
+test('several test cases are imported as one graph each, side by side', async () => {
+    const { graphImporter, treeImporter } = await import('../js/import/importers/structureImporter.js');
+    const input = normalizeImportInput('3\n3\n1 2\n2 3\n4\n1 2\n1 3\n1 4\n4\n1 2\n2 3\n3 4');
+    assert.ok(treeImporter.detect(input) > 0.8);
+    for (const importer of [graphImporter, treeImporter]) {
+        const { elements } = await importer.parse(input);
+        assert.deepEqual(elements.map(el => [el.nodes.size, el.edges.length]), [[3, 2], [4, 3], [4, 3]]);
+        assert.ok(elements.every((el, index) => !index || el.x >= elements[index - 1].x + elements[index - 1].width || el.y > elements[0].y));
+    }
+});

@@ -12,12 +12,26 @@ function gridText(rows) {
     return `${rows.length} ${rows[0]?.length ?? 0}\n${lines.join('\n')}`;
 }
 
-function graphText(graph) {
+/** `header`: 1 or 2 numbers in the first line; as it suits the graph when left out. */
+function graphText(graph, header = null) {
     const lines = graph.inputText.trim().split('\n'), [count, edgeCount = count - 1, ...more] = lines[0].trim().split(/\s+/).map(Number);
     const hasHeader = !more.length && count === graph.nodes.size && edgeCount === lines.length - 1;
-    if (hasHeader && graph.matchesText()) return graph.inputText.trim();
+    if (hasHeader && (!header || headerSize(graph.inputText) === header) && graph.matchesText()) return graph.inputText.trim();
     const { nodes, edges } = graph._namedStructure();
-    return structureToText(nodes, edges, { header: graph.facts.isTree && !graph.directed ? 1 : 2, directed: graph.directed });
+    return structureToText(nodes, edges, { header: header ?? (graph.facts.isTree && !graph.directed ? 1 : 2), directed: graph.directed });
+}
+
+const headerSize = text => text.trim().split('\n', 1)[0].trim().split(/\s+/).length;
+
+/**
+ * Objects of one type as the test cases of one input: how many, then each of them (js/graph/TestCases.js reads
+ * graphs back). All cases of an input begin with the same numbers. A single object gives just its own text.
+ */
+export function toTestCases(elements) {
+    let texts = elements.map(toInputText);
+    if (texts.length < 2) return texts[0] || '';
+    if (elements[0].type === 'graph' && new Set(texts.map(headerSize)).size > 1) texts = elements.map(graph => graphText(graph, 2));
+    return [texts.length, ...texts].join('\n');
 }
 
 /** Text for the clipboard, or '' when the object holds no data. */

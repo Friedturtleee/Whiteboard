@@ -7,15 +7,23 @@
  *     → { error: { zh, en } }
  *
  * States: 'current' (being processed), 'open' (waiting in the queue / stack), 'done', 'edge' (part of the
- * answer), 'look' (being examined), 'no' (rejected). `list` is the data structure to show: { zh, en, items }.
+ * answer), 'look' (being examined), 'no' (rejected), 'path' (the node looked for), 'group0'… (one colour per
+ * group). `edgeTexts`: Map(index → text) to show instead of the weights, or null. `list` is the data structure to show: { zh, en, items }.
  * Neighbours are visited in the order of `nodes`, so the result does not depend on the order of the edges.
  */
+import { INF, MAX_UPDATE_STEPS, Recorder, add, adjacency, badWeight, compare, readWeights, t } from './AlgorithmSteps.js';
+import { FLOW_RUN } from './FlowAlgorithms.js';
+import { TREE_RUN, isTree } from './TreeAlgorithms.js';
+
 export const MAX_ALGORITHM_NODES = 300;
 export const MAX_ALGORITHM_EDGES = 2000;
-/** Every step holds a whole picture. Bellman-Ford can need nodes × edges of them, all others stay below this. */
-const MAX_UPDATE_STEPS = 2000;
-
+/**
+ * `needsEnd`: a second node, `graph.end`. `points: 'positions'`: both are positions of the array below a segment
+ * tree, whose graph has `ranges`: Map(node → { l, r, value }) and `op`. `fromBelow`: a useless pair to begin with
+ * is one that holds the root.
+ */
 export const ALGORITHMS = [
+    { id: 'segquery', zh: '線段樹區間查詢', en: 'Range query', needsStart: true, needsEnd: true, startLabel: '左端', endLabel: '右端', points: 'positions', isSegment: true },
     { id: 'bfs', zh: 'BFS 廣度優先', en: 'BFS', needsStart: true },
     { id: 'dfs', zh: 'DFS 深度優先', en: 'DFS', needsStart: true },
     { id: 'dijkstra', zh: 'Dijkstra 最短路', en: 'Dijkstra', needsStart: true },
@@ -23,63 +31,17 @@ export const ALGORITHMS = [
     { id: 'kruskal', zh: 'Kruskal 最小生成樹', en: 'Kruskal MST', undirected: true },
     { id: 'topo', zh: '拓撲排序', en: 'Topological sort', directed: true },
     { id: 'bridges', zh: '橋與割點', en: 'Bridges & cut vertices', undirected: true },
-    { id: 'scc', zh: '強連通分量', en: 'Strongly connected', directed: true }
+    { id: 'scc', zh: '強連通分量', en: 'Strongly connected', directed: true },
+    { id: 'diameter', zh: '樹的直徑', en: 'Tree diameter', needsStart: true, isTree: true },
+    { id: 'centroid', zh: '樹的重心', en: 'Tree centroid', needsStart: true, startLabel: '根', isTree: true },
+    { id: 'lca', zh: '最近公共祖先 LCA', en: 'Lowest common ancestor', needsStart: true, needsEnd: true, startLabel: '節點 u', endLabel: '節點 v', isTree: true, fromBelow: true },
+    { id: 'bipartite', zh: '二分圖判定', en: 'Bipartite check', undirected: true },
+    { id: 'maxflow', zh: '最大流與最小割', en: 'Maximum flow, minimum cut', needsStart: true, needsEnd: true, startLabel: '源點', endLabel: '匯點' }
 ];
 
-const t = (zh, en) => ({ zh, en });
-
-class Recorder {
-    constructor(graph) {
-        this.graph = graph;
-        this.steps = [];
-        this.nodeState = new Map();
-        this.notes = new Map();
-        this.edgeState = new Map();
-        this.list = null;
-    }
-
-    node(id, state) { if (state) this.nodeState.set(id, state); else this.nodeState.delete(id); }
-    note(id, text) { this.notes.set(id, String(text)); }
-    edge(index, state) { if (state) this.edgeState.set(index, state); else this.edgeState.delete(index); }
-    show(zh, en, items) { this.list = { zh, en, items: [...items] }; }
-
-    /** Freeze the current picture. `edge` / `node` are highlighted in this step only. */
-    step(text, { edge = -1, node = null } = {}) {
-        const nodes = new Map();
-        for (const id of this.graph.nodes) {
-            const state = id === node ? 'current' : this.nodeState.get(id), note = this.notes.get(id);
-            if (state || note !== undefined) nodes.set(id, { state, note });
-        }
-        const edges = new Map(this.edgeState);
-        if (edge >= 0) edges.set(edge, 'look');
-        this.steps.push({ text, nodes, edges, list: this.list });
-    }
-}
-
-function adjacency({ nodes, edges, directed }) {
-    const order = new Map(nodes.map((id, index) => [id, index]));
-    const out = new Map(nodes.map(id => [id, []]));
-    edges.forEach(({ u, v }, index) => {
-        out.get(u)?.push({ to: v, index });
-        if (!directed && u !== v) out.get(v)?.push({ to: u, index });
-    });
-    for (const list of out.values()) list.sort((a, b) => order.get(a.to) - order.get(b.to) || a.index - b.index);
-    return out;
-}
-
-const WHOLE_NUMBER = /^[+-]?\d+$/;
-const weightText = edge => String(edge.w ?? '') || '1';
-const badWeight = edges => edges.find(edge => !Number.isFinite(Number(weightText(edge))));
-/** The weights as numbers – BigInt when all are whole, so that sums stay exact – and the zero to start from. */
-function readWeights(edges) {
-    const texts = edges.map(weightText);
-    return texts.every(text => WHOLE_NUMBER.test(text)) ? { weights: texts.map(text => BigInt(text)), zero: 0n } : { weights: texts.map(Number), zero: 0 };
-}
-const add = (a, b) => typeof a === 'bigint' ? a + b : Number((a + b).toPrecision(15));
-const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
-const INF = '∞';
-
 const RUN = {
+    ...TREE_RUN, ...FLOW_RUN,
+
     bfs(graph, rec) {
         const next = adjacency(graph), { start } = graph;
         const dist = new Map([[start, 0]]), queue = [start];
@@ -397,14 +359,16 @@ function finishReach(graph, rec, reached) {
 }
 
 /** Why `algorithm` cannot run on this graph, or null. */
-export function algorithmProblem(algorithm, { nodes, edges, directed }) {
+export function algorithmProblem(algorithm, { nodes, edges, directed, ranges }) {
     if (!nodes.length) return t('圖是空的。', 'The graph is empty.');
     if (nodes.length > MAX_ALGORITHM_NODES || edges.length > MAX_ALGORITHM_EDGES) {
         return t(`圖太大：逐步示範最多 ${MAX_ALGORITHM_NODES} 個節點、${MAX_ALGORITHM_EDGES} 條邊。`, `The graph is too large to step through: at most ${MAX_ALGORITHM_NODES} nodes and ${MAX_ALGORITHM_EDGES} edges.`);
     }
     if (algorithm.directed && !directed) return t('這個演算法需要有向圖。', 'This algorithm needs a directed graph.');
     if (algorithm.undirected && directed) return t('這個演算法需要無向圖。', 'This algorithm needs an undirected graph.');
-    if (['dijkstra', 'bellman', 'kruskal'].includes(algorithm.id)) {
+    if (algorithm.isSegment && !ranges) return t('這個示範需要線段樹。', 'This one needs a segment tree.');
+    if (algorithm.isTree && !isTree({ nodes, edges })) return t('這個演算法需要一棵樹。', 'This algorithm needs a tree.');
+    if (['dijkstra', 'bellman', 'kruskal', 'diameter', 'maxflow'].includes(algorithm.id)) {
         const edge = badWeight(edges);
         if (edge) return t(`邊 ${edge.u}–${edge.v} 的權重「${edge.w}」不是數字。`, `The weight "${edge.w}" of edge ${edge.u}–${edge.v} is not a number.`);
     }
@@ -416,7 +380,10 @@ export function runAlgorithm(id, graph) {
     if (!algorithm) return { error: t('沒有這個演算法。', 'Unknown algorithm.') };
     const problem = algorithmProblem(algorithm, graph);
     if (problem) return { error: problem };
-    if (algorithm.needsStart && !graph.nodes.includes(graph.start)) return { error: t('請選擇起點。', 'Choose a start node.') };
+    const isPoint = point => algorithm.points === 'positions'
+        ? [...graph.ranges.values()].some(({ l, r }) => l === r && String(l) === String(point)) : graph.nodes.includes(point);
+    if (algorithm.needsStart && !isPoint(graph.start)) return { error: t('請選擇起點。', 'Choose a start node.') };
+    if (algorithm.needsEnd && !isPoint(graph.end)) return { error: t('請選擇終點。', 'Choose an end node.') };
     const rec = new Recorder(graph);
     const result = RUN[id](graph, rec);
     return result.error ? { error: result.error } : { ...result, steps: rec.steps };

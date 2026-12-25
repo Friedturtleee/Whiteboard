@@ -675,26 +675,44 @@ export class StructureEditorModule {
             },
             save: value => {
                 if (!value) return;
-                if (range) this._setArrayItem(graph, range.l, value);
-                else this._changeGraph(graph, 'Rename graph node', () => {
+                if (range) return this._setArrayItem(graph, range.l, value);
+                return this._changeGraph(graph, 'Rename graph node', () => {
                     graph.nodes.get(id).label = value;
                     graph.syncText();
                 });
+            },
+            next: step => {
+                const isInput = ({ label }) => { const part = range && splitRangeLabel(label); return !part || part.l === part.r; };
+                const ids = [...graph.nodes.values()].filter(isInput).map(node => node.id), to = graph.nodes.get(ids[ids.indexOf(id) + step]);
+                if (!to) return;
+                this._bringIntoView(graph._nodeToWorld(to));
+                this._editGraphNode(graph, to.id);
             },
             reopen: () => this._editGraphNode(graph, id)
         });
     }
 
-    /** Change one number of the array below a segment tree; every node above it is worked out again. */
+    /** Move the board when a point of it lies outside the window or close to its edge. */
+    _bringIntoView({ x, y }) {
+        const { camera, canvas } = this, { clientWidth: width, clientHeight: height } = canvas, margin = 70;
+        const at = camera.worldToScreen(x, y);
+        if (at.x >= margin && at.x <= width - margin && at.y >= margin && at.y <= height - margin) return;
+        this._cancelCameraAnimation();
+        camera.pan(width / 2 - at.x, height / 2 - at.y);
+        this._showCameraMove();
+        this._autosave({ camera: true });
+    }
+
+    /** Change one number of the array below a segment tree; every node above it is worked out again. False when it is no number. */
     _setArrayItem(graph, position, value) {
         const { kind, input, options } = graph.source;
         const source = { kind, options, input: replaceArrayItem(input, position - (options.zeroBased ? 0 : 1), value) };
         const found = generateStructure(source);
         if (found?.nodes?.length !== graph.nodes.size) {
             this._toast(found?.error || '這裡需要數字。', 'error');
-            return;
+            return false;
         }
-        this._changeGraph(graph, 'Edit array value', () => {
+        return this._changeGraph(graph, 'Edit array value', () => {
             graph.setStructure(found, { layout: 'tree', root: found.root, eulerTour: false, source });
         });
     }
@@ -717,6 +735,13 @@ export class StructureEditorModule {
                 graph.syncText();
                 graph._refitFrame();
             }),
+            next: step => {
+                const to = graph.edges[index + step];
+                if (!to) return;
+                const [a, b] = [to.u, to.v].map(id => graph._nodeToWorld(graph.nodes.get(id))), middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+                this._bringIntoView(middle);
+                this._editGraphEdge(graph, index + step, middle.x, middle.y);
+            },
             reopen: () => {
                 const now = graph.edges[index];
                 if (now?.u === edge.u && now.v === edge.v) this._editGraphEdge(graph, index, wx, wy);
@@ -725,10 +750,10 @@ export class StructureEditorModule {
     }
 
     /**
-     * Type over a value of a graph where it stands (see _standInForValue). Enter or a click elsewhere saves, Esc
-     * discards. `edited(text)` tells the drawing which value the text box stands in for.
+     * Type over a value of a graph where it stands (see _standInForValue). Enter or a click elsewhere saves, Tab
+     * saves and goes on with the next value (`next(±1)`), Esc discards. `save` returns false for a value it refused. `edited(text)` tells the drawing which value the text box stands in for.
      */
-    _openGraphInput(graph, { name, value, edited, look, save, reopen }) {
+    _openGraphInput(graph, { name, value, edited, look, save, next, reopen }) {
         this._inlineEdit?.finish();
         const overlay = document.getElementById('text-edit-overlay');
         if (!overlay) return;
@@ -737,7 +762,7 @@ export class StructureEditorModule {
         overlay.value = value;
         const place = this._standInForValue(overlay, graph, look);
         overlay.setAttribute('aria-label', name);
-        overlay.title = 'Enter 完成 · Esc 取消';
+        overlay.title = 'Enter 完成 · Tab 下一個 · Esc 取消';
         const show = () => {
             graph._editedValue = edited(overlay.value);
             this.renderer.markDirty();
@@ -761,7 +786,7 @@ export class StructureEditorModule {
             }
             this._closeValueEditor(overlay);
             this.renderer.markDirty();
-            if (keep && text !== value) save(text);
+            return keep && text !== value ? save(text) : undefined;
         };
         this._inlineEdit = { element: graph, overlay, place, value, finish: () => close(true), cancel: () => close(false), reopen };
         overlay.oninput = show;
@@ -769,6 +794,7 @@ export class StructureEditorModule {
         overlay.onkeydown = event => {
             if (isImeKey(event)) return;
             if (event.key === 'Enter') { event.preventDefault(); close(true); }
+            if (event.key === 'Tab') { event.preventDefault(); if (close(true) !== false) next(event.shiftKey ? -1 : 1); }
             if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(false); }
         };
     }

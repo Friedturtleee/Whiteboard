@@ -31,7 +31,7 @@ npm run test:browser
 - `js/canvas/Renderer.js`：dirty flag + `requestAnimationFrame` 繪圖循環；按照 `zIndex` 畫元素，再畫選取視覺效果。內容很多時，平移與縮放改由 `js/canvas/SceneCache.js` 移動上一張完整畫面，再分段重畫清晰版；停下 200 ms 後一定直接重畫一次。改變內容要呼叫 `markDirty()`，只改視角時呼叫 `requestFrame()`。
 - `js/core/`：共用模型與狀態管理（元素基底、選取、圖層、變形、歷史紀錄、序列化）。
 - `js/elements/`：一般形狀、文字、Markdown、筆跡、矩陣、Stack、Queue、Mermaid。
-- `js/graph/`：圖與樹（以邊或父節點表示）的解析（`StructureInput.js`）、版面配置、繪製與元素狀態；`js/tree/`：由數值建立的樹（BST／AVL／紅黑樹／層序二元樹）與舊存檔。逐步示範的演算法是純函式：圖在 `Algorithms.js`、矩陣在 `GridAlgorithms.js`，由 `js/ui/AlgorithmPlayer.js` 播放（顏色放在元素的 `overlay`，不存檔）。線段樹、二元堆積、樹狀陣列、Trie、並查集由 `js/graph/StructureGenerators.js` 產生一般的 `GraphElement`，輸入與選項存在 `source`；在畫布上手動改名、改權重或加邊後就清除 `source`，成為一般的圖。例外是線段樹的葉節點：改它會寫回 `source.input` 並重算上面的節點。線段樹標籤是「值換行 [l,r]」，`splitRangeLabel()` 也讀舊存檔的相反順序。
+- `js/graph/`：圖與樹（以邊或父節點表示）的解析（`StructureInput.js`）、版面配置、繪製與元素狀態；`js/tree/`：由數值建立的樹（BST／AVL／紅黑樹／層序二元樹）與舊存檔。逐步示範的演算法是純函式：圖在 `Algorithms.js`（樹與線段樹在 `TreeAlgorithms.js`，二分圖與最大流在 `FlowAlgorithms.js`，共用的步驟紀錄在 `AlgorithmSteps.js`）、矩陣在 `GridAlgorithms.js`，由 `js/ui/AlgorithmPlayer.js` 播放（顏色放在元素的 `overlay`，不存檔）。線段樹、二元堆積、樹狀陣列、Trie、並查集由 `js/graph/StructureGenerators.js` 產生一般的 `GraphElement`，輸入與選項存在 `source`；在畫布上手動改名、改權重或加邊後就清除 `source`，成為一般的圖。例外是線段樹的葉節點：改它會寫回 `source.input` 並重算上面的節點。線段樹標籤是「值換行 [l,r]」，`splitRangeLabel()` 也讀舊存檔的相反順序。
 - `js/import/`：匯入系統（貼上、拖放、「匯入」對話框、`window.CPWhiteboard` 與 Chrome 插件用的 `postMessage` bridge）；importer 可註冊擴充。格式與安全限制見 [匯入 API](import-api.md)。
 - `js/ui/`：畫布外的介面。
   - `Toolbar.js`：左側九個按鈕（手機為底部列）。圖形與矩陣類是群組按鈕，`data-tool` 為最後使用的工具，其餘在 `Flyout.js` 選單；4 與 5 都是「圖 / 樹」（`graph`）。切換到繪圖工具會清除選取。

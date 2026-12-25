@@ -937,6 +937,9 @@ button:disabled { opacity: 0.45; cursor: default; }
     background: var(--bg-tertiary); color: var(--text-primary); font: inherit;
 }
 .algo-start { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+.algo-start[hidden] { display: none; }
+.algo-start.is-next { color: var(--text-primary); }
+#algorithm-player .algo-start.is-next select { border-color: var(--focus-ring); }
 .algo-counter { margin-inline-start: auto; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .algo-text { margin: 0; min-height: 2.8em; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
 .has-problem .algo-text { color: var(--danger); }
@@ -973,7 +976,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 }
 @media (max-width: 640px) {
     #algorithm-player { bottom: calc(var(--phone-bar) + 16px); }
-    .algo-controls { flex-wrap: wrap; }
+    .algo-head, .algo-controls { flex-wrap: wrap; }
     .algo-range { order: -1; flex-basis: 100%; }
     .algo-text { font-size: 13px; }
 }

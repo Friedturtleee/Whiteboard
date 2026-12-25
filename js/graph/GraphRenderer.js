@@ -547,6 +547,7 @@ export class GraphRenderer {
         labels.editing = opts.editing?.edge === undefined ? null : opts.editing;
         const selectedEdges = [];
         const { overlay } = opts;
+        labels.texts = overlay?.edgeTexts;
         const edgeMark = overlay ? index => overlay.edges.get(index) : index => edges[index].mark;
         const markedEdges = new Map();    // colour → edge indices
 
@@ -639,7 +640,7 @@ export class GraphRenderer {
         const isDirected = edge.directed || directed;
         // The pill of a weight that is being typed grows with it and is there before the first character.
         const labelText = !drawText ? '' : labels.editing?.edge === index ? labels.editing.text || ' '
-            : GraphRenderer._edgeLabelText(edge, metadata.edgeMergedCounts[index]);
+            : labels.texts?.get(index) ?? GraphRenderer._edgeLabelText(edge, metadata.edgeMergedCounts[index]);
         if (edge.u === edge.v) {
             const loop = loopGeometry(metadata, index, u, r);
             const cx = loop.cx + ox, cy = loop.cy + oy;

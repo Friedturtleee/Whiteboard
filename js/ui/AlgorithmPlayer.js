@@ -6,6 +6,7 @@
  */
 import { ALGORITHMS, algorithmProblem, runAlgorithm } from '../graph/Algorithms.js';
 import { GRID_ALGORITHMS, gridAlgorithmProblem, gridStartName, runGridAlgorithm } from '../graph/GridAlgorithms.js';
+import { splitRangeLabel, structureOptions } from '../graph/StructureGenerators.js';
 import { i18n } from './I18n.js';
 
 const STATE_COLORS = Object.freeze({
@@ -16,26 +17,51 @@ const STATE_COLORS = Object.freeze({
 const SPEEDS = [[2000, '0.5×'], [1000, '1×'], [500, '2×'], [200, '5×']];
 const MAX_LIST_ITEMS = 24;
 
+const isSegmentTree = graph => graph.source?.kind === 'segment';
+const GRAPH_ALGORITHMS = ALGORITHMS.filter(item => !item.isSegment);
+
 /** What the card needs to know about the kind of element it plays on. */
 const GRAPH = {
-    algorithms: ALGORITHMS, problemOf: algorithmProblem, run: runAlgorithm,
-    storageKey: 'wb_algorithm', keepHint: '把這一步的顏色留在圖上', keptMessage: '顏色已留在圖上，可在右側面板清除。',
+    algorithmsOf: graph => isSegmentTree(graph) ? ALGORITHMS : GRAPH_ALGORITHMS, problemOf: algorithmProblem, run: runAlgorithm,
+    storageKeyOf: graph => isSegmentTree(graph) ? 'wb_segment_algorithm' : 'wb_algorithm', keepHint: '把這一步的顏色留在圖上', keptMessage: '顏色已留在圖上，可在右側面板清除。',
     firstStart: graph => graph.isRooted ? graph.nameOf(graph.facts.root) : null,
-    /** The graph in the names the user sees. */
-    input(graph, start) {
-        const structure = graph._namedStructure();
-        return { ...structure, directed: graph.directed, start: structure.nodes.includes(start) ? start : structure.nodes[0] };
+    /** The graph in the names the user sees. `points` are the choices for the start and the end. */
+    input(graph, { start, end, hasChosen, algorithm }) {
+        const structure = graph._namedStructure(), { nodes } = structure;
+        const input = { ...structure, directed: graph.directed, root: graph.isRooted ? graph.nameOf(graph.facts.root) : null, points: nodes };
+        if (isSegmentTree(graph)) {
+            const ranges = [...graph.nodes.values()].map(({ label }) => splitRangeLabel(label));
+            if (ranges.every(Boolean)) {
+                input.ranges = new Map(ranges.map((range, index) => [nodes[index], range]));
+                input.op = structureOptions('segment', graph.source.options).op;
+                if (algorithm?.points === 'positions') {
+                    input.points = ranges.filter(({ l, r }) => l === r).map(({ l }) => l).sort((a, b) => a - b).map(String);
+                }
+            }
+        }
+        const { points } = input, isPoint = point => points.includes(point);
+        const first = algorithm?.fromBelow ? points.at(-2) ?? points[0] : points[0];
+        // The root is a poor first guess where two nodes below it are wanted.
+        input.start = isPoint(start) && (hasChosen || !algorithm?.fromBelow) ? start : first;
+        input.end = isPoint(end) ? end : points.at(-1);
+        return input;
     },
-    keyOf: ({ nodes, edges, directed }) => JSON.stringify([nodes, edges, directed]),
-    pick(graph, x, y) {
+    keyOf: ({ nodes, edges, directed, ranges, op }) => JSON.stringify([nodes, edges, directed, ranges && [...ranges.values()], op]),
+    pick(graph, x, y, algorithm) {
         const node = graph.hitTestNode(x, y);
-        return node ? graph.nameOf(node.id) : null;
+        return node ? GRAPH.pointOf(graph, node.id, algorithm) : null;
+    },
+    /** The choice a node stands for, or null: only the nodes at the bottom of a segment tree are positions. */
+    pointOf(graph, id, algorithm) {
+        if (algorithm.points !== 'positions') return graph.nameOf(id);
+        const range = splitRangeLabel(graph.nodes.get(id).label);
+        return range && range.l === range.r ? String(range.l) : null;
     },
     overlay(graph, step) {
         const { names } = graph, nodes = new Map(), edges = new Map();
         for (const [name, { state, note }] of step.nodes) nodes.set(names.get(name), { color: STATE_COLORS[state], note });
         for (const [index, state] of step.edges) edges.set(index, STATE_COLORS[state]);
-        return { nodes, edges, links: graph.edges };
+        return { nodes, edges, links: graph.edges, edgeTexts: step.edgeTexts };
     },
     keepColors: (app, graph, overlay) => app._setGraphMarks(graph, {
         nodes: new Map([...graph.nodes.keys()].map(id => [id, overlay.nodes.get(id)?.color])),
@@ -44,11 +70,11 @@ const GRAPH = {
 };
 
 const GRID = {
-    algorithms: GRID_ALGORITHMS, problemOf: gridAlgorithmProblem, run: runGridAlgorithm,
-    storageKey: 'wb_grid_algorithm', keepHint: '把這一步的顏色留在矩陣上', keptMessage: '顏色已留在矩陣上，可在右側面板清除。',
+    algorithmsOf: () => GRID_ALGORITHMS, problemOf: gridAlgorithmProblem, run: runGridAlgorithm,
+    storageKeyOf: () => 'wb_grid_algorithm', keepHint: '把這一步的顏色留在矩陣上', keptMessage: '顏色已留在矩陣上，可在右側面板清除。',
     firstStart: () => null,         // each algorithm knows where to begin until the user clicks a cell
     startName: gridStartName,
-    input: (matrix, start, near) => ({ data: matrix.data, start, near }),
+    input: (matrix, { start, near }) => ({ data: matrix.data, start, near }),
     keyOf: ({ data }) => JSON.stringify(data),
     pick(matrix, x, y) {
         const cell = matrix.hitTestCell(x, y);
@@ -93,7 +119,7 @@ export class AlgorithmPlayer {
         return this.app.elements.find(element => element.id === this.elementId && kindOf(element) === this.kind) || null;
     }
 
-    get _algorithm() { return this.kind.algorithms.find(item => item.id === this.algorithm); }
+    get _algorithm() { return this.kind.algorithmsOf(this.element).find(item => item.id === this.algorithm); }
 
     /** `near`: a cell ('r,c') to begin with when a matrix does not say where to start. */
     open(element, { near = null } = {}) {
@@ -102,9 +128,13 @@ export class AlgorithmPlayer {
         this.kind = kindOf(element);
         this.near = near;
         this.start = this.kind.firstStart(element);
+        this.end = null;
+        this.hasChosen = false;          // the user picked a start or an end
+        this.picksEnd = false;
+        this.algorithm = null;
         let saved = null;
-        try { saved = localStorage.getItem(this.kind.storageKey); } catch { /* private mode */ }
-        const { algorithms, problemOf } = this.kind, input = this._input();
+        try { saved = localStorage.getItem(this.kind.storageKeyOf(element)); } catch { /* private mode */ }
+        const algorithms = this.kind.algorithmsOf(element), { problemOf } = this.kind, input = this._input();
         const usable = algorithms.filter(item => !problemOf(item, input));
         // Any matrix can be flood filled, but that is rarely what a table of numbers is for.
         this.algorithm = (usable.find(item => item.id === saved) || usable.find(item => item.id !== 'flood') || usable[0] || algorithms[0]).id;
@@ -144,7 +174,7 @@ export class AlgorithmPlayer {
         this._run(at);
     }
 
-    _input() { return this.kind.input(this.element, this.start, this.near); }
+    _input() { return this.kind.input(this.element, { start: this.start, end: this.end, hasChosen: this.hasChosen, near: this.near, algorithm: this._algorithm }); }
 
     _key() { return this.kind.keyOf(this._input()); }
 
@@ -152,8 +182,13 @@ export class AlgorithmPlayer {
         this.pause();
         this.key = this._key();
         const input = this._input();
-        if (this.kind === GRAPH) this.start = this.startField.value = input.start;
-        else {
+        if (this.kind === GRAPH) {
+            const { needsStart, needsEnd } = this._algorithm;
+            if (needsStart) this.start = this.startField.value = input.start;
+            if (needsEnd) this.end = this.endField.value = input.end;
+            this.startField.parentElement.classList.toggle('is-next', Boolean(needsEnd && !this.picksEnd));
+            this.endField.parentElement.classList.toggle('is-next', Boolean(needsEnd && this.picksEnd));
+        } else {
             const name = this.kind.startName(this.algorithm, input);
             this.startField.textContent = name;
             this.startField.parentElement.hidden = !name;
@@ -199,13 +234,18 @@ export class AlgorithmPlayer {
             element.addEventListener('change', () => run(element.value));
             return element;
         };
-        const { algorithms, problemOf, keepHint } = this.kind, algorithm = this._algorithm, startName = algorithm.startLabel || '起點';
+        const algorithms = this.kind.algorithmsOf(this.element), { problemOf, keepHint } = this.kind;
+        const algorithm = this._algorithm, startName = algorithm.startLabel || '起點', endName = algorithm.endLabel || '終點';
         // Nodes have names to choose from; a cell is simply clicked.
+        const points = input.points?.slice(0, 300).map(name => [name, name]);
         this.startField = this.kind === GRAPH
-            ? select(startName, input.nodes.slice(0, 300).map(name => [name, name]), input.start, value => { this.start = value; this._run(); })
+            ? select(startName, points, input.start, value => { this.start = value; this.hasChosen = true; this._run(); })
             : make('output', 'algo-cell whiteboard-user-content');
-        const startLabel = make('label', 'algo-start', {}, make('span', '', {}, startName), this.startField);
+        this.endField = this.kind === GRAPH ? select(endName, points, input.end, value => { this.end = value; this.hasChosen = true; this._run(); }) : make('output');
+        const field = (name, element) => make('label', 'algo-start', this.kind === GRAPH ? { 'data-tooltip': '也可以直接點圖上的節點' } : {}, make('span', '', {}, name), element);
+        const startLabel = field(startName, this.startField), endLabel = field(endName, this.endField);
         startLabel.hidden = !algorithm.needsStart;
+        endLabel.hidden = !algorithm.needsEnd;
         this.counter = make('span', 'algo-counter', { 'data-no-i18n': '' });
         this.text = make('p', 'algo-text whiteboard-user-content', { role: 'status', 'aria-live': 'polite' });
         this.list = make('div', 'algo-list whiteboard-user-content');
@@ -219,11 +259,12 @@ export class AlgorithmPlayer {
             make('div', 'algo-head', {},
                 select('演算法', algorithms.map(item => [item.id, text(item), problemOf(item, input)]), this.algorithm, value => {
                     this.algorithm = value;
-                    try { localStorage.setItem(this.kind.storageKey, value); } catch { /* private mode */ }
+                    this.picksEnd = false;
+                    try { localStorage.setItem(this.kind.storageKeyOf(this.element), value); } catch { /* private mode */ }
                     this._build();
                     this._run();
                 }),
-                startLabel, this.counter, button('close', '結束示範', () => this.close())),
+                startLabel, endLabel, this.counter, button('close', '結束示範', () => this.close())),
             this.text, this.list,
             make('div', 'algo-controls', {},
                 button('first_page', '回到開頭', () => { this.pause(); this.show(0); }),
@@ -295,17 +336,24 @@ export class AlgorithmPlayer {
         const { element } = this;
         if (!element || !this._algorithm.needsStart) return;
         const { x, y } = this.app._worldPos(event);
-        const start = this.kind.pick(element, x, y);
-        if (start === null) return;
+        const point = this.kind.pick(element, x, y, this._algorithm);
+        if (point === null) return;
         event.stopImmediatePropagation();
-        this._startFrom(start);
+        this._startFrom(point);
     }
 
     /** Begin at a node of the graph. */
-    startAt(nodeId) { this._startFrom(this.element.nameOf(nodeId)); }
+    startAt(nodeId) {
+        const point = this.kind.pointOf(this.element, nodeId, this._algorithm);
+        if (point !== null) this._startFrom(point);
+    }
 
-    _startFrom(start) {
-        this.start = start;
+    /** Where two points are needed, clicks set them in turn. */
+    _startFrom(point) {
+        if (this._algorithm.needsEnd && this.picksEnd) this.end = point;
+        else this.start = point;
+        this.hasChosen = true;
+        this.picksEnd = Boolean(this._algorithm.needsEnd) && !this.picksEnd;
         this._run();
     }
 

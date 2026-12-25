@@ -69,6 +69,7 @@ export class CommandPalette {
         const command = (icon, label, run, key = '') => ({ icon, label: i18n.t(label), run, key });
         const readOnly = app.cloudBoards?.isReadOnly;
         const graph = app._markableGraph?.() || app._markableMatrix?.();
+        const data = app._inputTarget?.();
         const edit = readOnly ? [] : [
             ...(graph ? [command('play_circle', '逐步示範演算法', () => app.algorithmPlayer.open(graph))] : []),
             command('hub', '圖 / 樹', () => { const { x, y } = centre(); app._createGraph(x, y); }, '4'),
@@ -90,6 +91,7 @@ export class CommandPalette {
             searchOnly: true, run: () => this._goTo(element)
         })).filter((item, index, all) => item.content || all.length < 200);
         return [...edit,
+            ...(data ? [command('input', '複製成輸入資料', () => app._copyAsInput(data))] : []),
             command('fit_screen', '顯示全部', () => app._fitView(), 'Shift+1'),
             ...(app.cloudBoards?.isCloudBoard ? [] : [command('add', '新增白板', () => app._addLocalBoard())]), ...boards,
             command('cloud_upload', '備份與還原…', () => app._openBackupDialog()),

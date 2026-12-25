@@ -73,6 +73,10 @@ const OPERATIONS = {
     xor: (a, b) => a ^ b
 };
 export const SEGMENT_OPERATIONS = Object.freeze(Object.keys(OPERATIONS));
+/** Several values as they are written in a segment tree → the text of their sum, minimum, … */
+export function combineValues(op, texts) {
+    return texts.length ? show(texts.map(texts.every(text => INTEGER.test(text)) ? BigInt : Number).reduce(OPERATIONS[op])) : '';
+}
 const WHOLE_NUMBERS_ONLY = ['gcd', 'xor'];
 
 /** The label of a segment tree node as { value, range: '[l,r]', l, r }, or null. Older boards hold the range first. */
