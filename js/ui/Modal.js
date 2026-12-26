@@ -27,7 +27,7 @@ export function bindModal(dialog, { onCancel, onConfirm, initialFocus } = {}) {
     const overlay = dialog.parentElement;
     const previousFocus = document.activeElement;
     const siblings = [...document.body.children]
-        .filter(element => element !== overlay && !element.contains(dialog))
+        .filter(element => element !== overlay && element.id !== 'toast-region' && !element.contains(dialog))
         .map(element => ({ element, inert: element.inert }));
     for (const { element } of siblings) element.inert = true;
     dialog.setAttribute('role', 'dialog');
@@ -39,6 +39,11 @@ export function bindModal(dialog, { onCancel, onConfirm, initialFocus } = {}) {
     const focusFirst = () => (initialFocus?.isConnected ? initialFocus : controls()[0] || dialog)
         .focus({ preventScroll: true });
     const onKey = event => {
+        // The control that had the focus may be gone since the dialog was drawn again. No key reaches the page behind it.
+        if (event.target === document.body) {
+            event.stopPropagation();
+            dialog.focus({ preventScroll: true });
+        }
         if (isImeKey(event)) return;
         if (event.key === 'Escape') {
             event.preventDefault();

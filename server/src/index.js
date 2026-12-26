@@ -2,7 +2,6 @@ import * as Y from 'yjs';
 import * as syncProtocol from 'y-protocols/sync';
 import * as encoding from 'lib0/encoding';
 import * as decoding from 'lib0/decoding';
-import { createClerkClient, verifyToken } from '@clerk/backend';
 import { DurableObject } from 'cloudflare:workers';
 import {
   validateWhiteboardElement, MAX_MARKS, MAX_TREE_PATH_LENGTH, MAX_WORLD_COORDINATE
@@ -10,13 +9,14 @@ import {
 import { validateTreeElementSource } from './tree-source.mjs';
 import { MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM } from '../../js/canvas/Camera.js';
 import { joinElement } from '../../js/core/SharedElement.js';
-import { authenticateRequest, getAllowedOrigins, getRoomId, isAllowedOrigin } from './auth.mjs';
-import { consumeConnectTicket, handleApiRequest } from './api.mjs';
+import { getAllowedOrigins, getRoomId, isAllowedOrigin } from './auth.mjs';
+import { consumeConnectTicket, getCurrentRole, handleApiRequest } from './api.mjs';
 
 const MAX_WEBSOCKET_MESSAGE_BYTES = 5 * 1024 * 1024;
 const MAX_MESSAGES_PER_MINUTE = 600;
 const MAX_BYTES_PER_MINUTE = 64 * 1024 * 1024;
 const MAX_ROOM_CONNECTIONS = 50;
+const RESERVED_FOR_OWNER = 5;
 // Presence (who is here, where their cursor is) is only relayed, never stored.
 const MAX_PRESENCE_BYTES = 512;
 const MAX_PRESENCE_PER_SECOND = 15;
@@ -222,7 +222,7 @@ function corsResponse(response, origin) {
   if (!origin || response.status === 101) return response;
   const headers = new Headers(response.headers);
   headers.set('Access-Control-Allow-Origin', origin);
-  headers.set('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
+  headers.set('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
   headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
   headers.set('Access-Control-Max-Age', '600');
   headers.append('Vary', 'Origin');
@@ -235,28 +235,6 @@ function joinChunks(parts) {
   let offset = 0;
   for (const part of parts) { joined.set(part, offset); offset += part.byteLength; }
   return joined;
-}
-
-async function getSocketRole(env, attachment) {
-  if (!env.DB) return null;
-  const board = await env.DB.prepare(
-    'SELECT owner_user_id FROM boards WHERE id = ? AND deleted_at IS NULL'
-  ).bind(attachment.boardId).first();
-  if (!board) return null;
-
-  if (attachment.shareLinkId) {
-    const link = await env.DB.prepare(
-      `SELECT 1 AS valid FROM share_links
-        WHERE id = ? AND board_id = ? AND revoked_at IS NULL AND expires_at > ?`
-    ).bind(attachment.shareLinkId, attachment.boardId, Date.now()).first();
-    return link ? 'viewer' : null;
-  }
-
-  if (board.owner_user_id === attachment.userId) return 'owner';
-  const member = await env.DB.prepare(
-    'SELECT role FROM board_members WHERE board_id = ? AND user_id = ?'
-  ).bind(attachment.boardId, attachment.userId).first();
-  return member?.role ?? null;
 }
 
 export class WhiteboardRoom extends DurableObject {
@@ -476,9 +454,7 @@ export class WhiteboardRoom extends DurableObject {
       try { criteria = await request.json(); } catch { return new Response('Invalid request.', { status: 400 }); }
       for (const ws of this.ctx.getWebSockets()) {
         const attachment = ws.deserializeAttachment() || {};
-        if (criteria.all ||
-          (criteria.userId && attachment.userId === criteria.userId) ||
-          (criteria.shareLinkId && attachment.shareLinkId === criteria.shareLinkId)) {
+        if (criteria.all || (criteria.shareLinkId && attachment.shareLinkId === criteria.shareLinkId)) {
           try { ws.close(4001, 'Whiteboard access changed.'); } catch {}
         }
       }
@@ -517,11 +493,14 @@ export class WhiteboardRoom extends DurableObject {
     const role = request.headers.get('X-Whiteboard-Role');
     const userId = request.headers.get('X-Whiteboard-User') || null;
     const shareLinkId = request.headers.get('X-Whiteboard-Share') || null;
-    if (!getRoomId(`/${boardId || ''}`) || !['owner', 'editor', 'viewer'].includes(role) ||
-      (role === 'viewer' && !userId && !shareLinkId) || (role !== 'viewer' && !userId)) {
+    // The owner is known by their ID, everybody else by the link they came in through.
+    const isKnown = role === 'owner' ? userId && !shareLinkId : ['editor', 'viewer'].includes(role) && shareLinkId;
+    if (!getRoomId(`/${boardId || ''}`) || !isKnown) {
       return new Response('Invalid room access.', { status: 403 });
     }
-    if (this.ctx.getWebSockets().length >= MAX_ROOM_CONNECTIONS) {
+    // Sockets that were closed but do not answer still count for the runtime. The owner always finds room.
+    const connections = this.ctx.getWebSockets().filter(ws => ws.readyState === 1).length;
+    if (connections >= MAX_ROOM_CONNECTIONS + (role === 'owner' ? RESERVED_FOR_OWNER : 0)) {
       return new Response('This whiteboard has reached its active connection limit.', { status: 429 });
     }
 
@@ -545,6 +524,7 @@ export class WhiteboardRoom extends DurableObject {
 
   async alarm() {
     const sockets = this.ctx.getWebSockets();
+    const roles = new Map();                  // one query per link: D1 limits how many an invocation may make
     for (const ws of sockets) {
       const attachment = ws.deserializeAttachment();
       if (!attachment) {
@@ -552,7 +532,9 @@ export class WhiteboardRoom extends DurableObject {
         continue;
       }
       try {
-        const currentRole = await getSocketRole(this.env, attachment);
+        const visitor = attachment.shareLinkId || attachment.userId;
+        if (!roles.has(visitor)) roles.set(visitor, getCurrentRole(this.env, attachment));
+        const currentRole = await roles.get(visitor);
         if (!currentRole || currentRole !== attachment.role) ws.close(4001, 'Whiteboard access changed.');
       } catch {
         // Fail closed if the ACL database cannot be checked at revalidation time.
@@ -566,7 +548,7 @@ export class WhiteboardRoom extends DurableObject {
   async currentRole(ws, attachment) {
     const cached = this.roleCache.get(ws);
     if (cached && Date.now() - cached.checkedAt < ROLE_CACHE_MS) return cached.role;
-    const role = await getSocketRole(this.env, attachment);
+    const role = await getCurrentRole(this.env, attachment);
     this.roleCache.set(ws, { role, checkedAt: Date.now() });
     return role;
   }
@@ -630,6 +612,13 @@ export class WhiteboardRoom extends DurableObject {
         }
         const payload = decoding.readVarUint8Array(decoder);
         if (syncMessageType === syncProtocol.messageYjsSyncStep1) {
+          // A question of a few bytes is answered with the whole board, so it may be asked once per connection.
+          if (attachment.isAnswered) {
+            ws.close(1008, 'Message rate limit exceeded.');
+            return;
+          }
+          attachment.isAnswered = true;
+          ws.serializeAttachment(attachment);
           const encoder = encoding.createEncoder();
           encoding.writeVarUint(encoder, 0);
           syncProtocol.writeSyncStep2(encoder, this.doc, payload);
@@ -665,7 +654,7 @@ export class WhiteboardRoom extends DurableObject {
     const decoder = decoding.createDecoder(bytes);
     decoding.readVarUint(decoder);
     const value = parsePresence(decoding.readVarUint8Array(decoder));
-    if (attachment.role === 'viewer' && (value.name === undefined || !attachment.userId)) return;
+    if (attachment.role === 'viewer') return;
     if (value.name === undefined) {
       this.broadcast(presenceMessage({ id: attachment.peerId, ...value }), ws);
     } else if (value.name !== attachment.name) {
@@ -783,23 +772,10 @@ export default {
     }
 
     try {
-      let userId = null;
-      const anonymousShareAccess = url.pathname === '/api/share/access' && request.method === 'POST';
-      if (!anonymousShareAccess) {
-        const auth = await authenticateRequest(request, env, verifyToken);
-        if (auth.error) return corsResponse(json({ error: auth.error.message }, auth.error.status), origin);
-        userId = auth.userId;
-      }
-      const needsAccountLookup = request.method === 'POST' && /\/api\/boards\/[a-f0-9]{32}\/members$/i.test(url.pathname);
-      const clerkClient = needsAccountLookup
-        ? createClerkClient({ secretKey: env.CLERK_SECRET_KEY })
-        : null;
-      const response = await handleApiRequest(request, env, userId, clerkClient);
-      return corsResponse(response, origin);
+      return corsResponse(await handleApiRequest(request, env), origin);
     } catch (err) {
       console.error('Whiteboard API request failed.', err);
-      const status = Number.isInteger(err?.status) && err.status >= 400 && err.status < 500 ? err.status : 500;
-      return corsResponse(json({ error: status < 500 ? err.message : 'The request could not be completed.' }, status), origin);
+      return corsResponse(json({ error: 'The request could not be completed.' }, 500), origin);
     }
   }
 };

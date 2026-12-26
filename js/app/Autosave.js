@@ -64,7 +64,9 @@ export class AutosaveModule {
      */
     _writeAutosave(key, { closing = false } = {}) {
         let result, text, other = null;
-        const isLocal = !this.cloudBoards?.isCloudBoard;
+        const isLocal = !this.cloudBoards?.isCloudBoard, connection = this.cloudBoards?.connection;
+        // Until a cloud board has arrived the screen is empty, and the copy from last time may be the only one.
+        if (!isLocal && !connection?.everSynced) return false;
         const sequences = this._autosaveSequences ??= new Map();       // per board: switching must not drop a save
         const sequence = (sequences.get(key) || 0) + 1;
         sequences.set(key, sequence);
@@ -81,12 +83,12 @@ export class AutosaveModule {
                 return false;
             }
             text = JSON.stringify({ ...(other && closing ? this._mergedSnapshot(other.text) : this._buildSnapshot()),
-                ...(isLocal && this._nextSave(other?.text)) });
+                ...(isLocal ? this._nextSave(other?.text) : { records: connection.recordsOnScreen }) });
             result = this.autosaveStore.save(key, text);
             if (result.reason === 'quota') {
                 if (!isLocal) {
                     // The board itself is in the cloud (and unsent edits in IndexedDB): only the view is kept here.
-                    result = this.autosaveStore.save(key, { ...this._buildSnapshot(), elements: [] });
+                    result = this.autosaveStore.save(key, { ...this._buildSnapshot(), elements: undefined });
                 } else if (typeof indexedDB !== 'undefined' && result.text) {
                     this._largeBoardSave = this._saveLargeBoard(key, result, sequence, closing);
                     return true;

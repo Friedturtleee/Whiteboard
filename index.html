@@ -36,15 +36,16 @@
             graph/TreeAlgorithms.js import/ExternalBridge.js import/ImportInput.js import/ImportRegistry.js
             import/ImportService.js import/ImportUI.js import/PasteDrop.js import/importers/boardImporter.js
             import/importers/contentImporters.js import/importers/matrixImporter.js import/importers/structureImporter.js
-            import/index.js import/mediaUtils.js import/textUtils.js network/CloudBoards.js network/SharePanel.js
-            tools/EraserTool.js tools/PenTool.js tools/ToolRegistry.js tools/index.js tree/TreeElement.js
-            tree/TreeLayout.js tree/TreeParser.js tree/TreeRenderer.js ui/AlgorithmPlayer.js ui/BrushCursor.js
-            ui/ColorPalette.js ui/CommandPalette.js ui/DataTextArea.js ui/Flyout.js ui/I18n.js ui/Interface.js
-            ui/LayerPanel.js ui/Modal.js ui/PropertyEdit.js ui/PropertyPanel.js ui/ShortcutKey.js ui/SidePanel.js
-            ui/ToolOptions.js ui/ToolSettings.js ui/Toolbar.js ui/palette.js vendor/perfect-freehand.js`;
+            import/index.js import/mediaUtils.js import/textUtils.js network/CloudBoards.js network/CloudIdentity.js
+            network/DialogParts.js network/SharePanel.js network/SyncCodePanel.js tools/EraserTool.js tools/PenTool.js
+            tools/ToolRegistry.js tools/index.js tree/TreeElement.js tree/TreeLayout.js tree/TreeParser.js
+            tree/TreeRenderer.js ui/AlgorithmPlayer.js ui/BrushCursor.js ui/ColorPalette.js ui/CommandPalette.js
+            ui/DataTextArea.js ui/Flyout.js ui/I18n.js ui/Interface.js ui/LayerPanel.js ui/Modal.js ui/PropertyEdit.js
+            ui/PropertyPanel.js ui/ShortcutKey.js ui/SidePanel.js ui/ToolOptions.js ui/ToolSettings.js ui/Toolbar.js
+            ui/palette.js vendor/perfect-freehand.js`;
         var LAZY = `
             core/SharedElement.js core/TreeSourceValidation.js network/BoardCollaboration.js network/PendingUpdates.js
-            network/Presence.js vendor/clerk-zh-TW.js vendor/yjs.js`;
+            network/Presence.js vendor/yjs.js`;
         /* module-list end */
         var STYLES = 'colors main toolbar panels side-panel data-editor command-palette backup arrange matrix-marks markdown';
         var published = Date.parse(document.lastModified);
@@ -138,7 +139,7 @@
             <span class="material-symbols-outlined">redo</span>
         </button>
         <span class="top-bar-sep" role="separator" aria-orientation="vertical"></span>
-        <button type="button" class="top-bar-btn" id="btn-cloud-boards" data-tooltip="帳號與雲端白板" aria-label="帳號與雲端白板">
+        <button type="button" class="top-bar-btn" id="btn-cloud-boards" data-tooltip="雲端白板與分享" aria-label="雲端白板與分享">
             <span class="material-symbols-outlined">cloud</span>
         </button>
         <span class="top-bar-sep" role="separator" aria-orientation="vertical"></span>

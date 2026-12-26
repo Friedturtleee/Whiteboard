@@ -1,11 +1,11 @@
 /**
  * End-to-end check of the Worker on this computer: `npm run test:cloud` in server/.
- * Starts `wrangler dev` with a throw-away D1 database, signs its own test tokens instead of using Clerk,
- * and drives the API and the sync protocol like two browsers would. Nothing touches Cloudflare.
+ * Starts `wrangler dev` with a throw-away D1 database and drives the API and the sync protocol like two browsers
+ * would. Nothing touches Cloudflare.
  */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { createSign, generateKeyPairSync, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,7 +18,6 @@ const PORT = 8799;
 const API = `http://127.0.0.1:${PORT}`;
 const ORIGIN = 'http://localhost:8080';
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'whiteboard-e2e-'));
-const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 if (await fetch(API).then(() => true, () => false)) {
@@ -37,9 +36,8 @@ database_name = "whiteboard-metadata"
 database_id = "00000000-0000-0000-0000-000000000000"
 `);
 fs.writeFileSync(envFile, [
-    'CLERK_SECRET_KEY="sk_test_local"', `TICKET_HASH_SECRET="${randomBytes(32).toString('hex')}"`,
-    `ALLOWED_ORIGINS="${ORIGIN}"`,
-    `CLERK_JWT_KEY="${publicKey.export({ type: 'spki', format: 'pem' }).trim().replace(/\n/g, '\\n')}"`
+    `TICKET_HASH_SECRET="${randomBytes(32).toString('hex')}"`,
+    `ALLOWED_ORIGINS="${ORIGIN}"`
 ].join('\n'));
 const run = args => `${WRANGLER} ${args} -c ${configFile} --persist-to "${work}"`;
 const options = { shell: true, env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false', WRANGLER_HIDE_BANNER: 'true' } };
@@ -59,19 +57,12 @@ for (const event of ['SIGINT', 'uncaughtException']) {
 }
 
 // ── Test client ─────────────────────────────────────────────────────────────
-function token(user) {
-    const now = Math.floor(Date.now() / 1000);
-    const part = value => Buffer.from(JSON.stringify(value)).toString('base64url');
-    const body = `${part({ alg: 'RS256', typ: 'JWT', kid: 'test' })}.${part({
-        sub: user, azp: ORIGIN, iss: 'https://test.clerk.accounts.dev', iat: now - 5, nbf: now - 5, exp: now + 3600, sid: 's'
-    })}`;
-    return `${body}.${createSign('RSA-SHA256').update(body).sign(privateKey, 'base64url')}`;
-}
+const SYNC_CODES = { ann: 'A'.repeat(25), bob: 'B'.repeat(25) };
 
 async function api(user, route, method = 'GET', body) {
     const response = await fetch(API + route, {
         method, body: body && JSON.stringify(body),
-        headers: { Origin: ORIGIN, 'Content-Type': 'application/json', ...(user && { Authorization: `Bearer ${token(user)}` }) }
+        headers: { Origin: ORIGIN, 'Content-Type': 'application/json', ...(user && { Authorization: `Bearer ${SYNC_CODES[user]}` }) }
     });
     return { status: response.status, body: response.status === 204 ? null : await response.json().catch(() => null) };
 }
@@ -161,6 +152,7 @@ class Client {
 
 const rect = id => ({ id, type: 'rectangle', shapeType: 'rectangle', x: 0, y: 0, width: 10, height: 10 });
 const createBoard = async user => (await api(user, '/api/boards', 'POST', { title: 'Test' })).body.board.id;
+const enter = async (id, link) => new Client().open(id, (await api(null, '/api/share/access', 'POST', { token: link.token })).body.ticket);
 const connect = async (user, id) => {
     const { status, body } = await api(user, `/api/boards/${id}/connect-ticket`, 'POST', {});
     assert.equal(status, 200);
@@ -222,11 +214,7 @@ const tests = {
     async 'a share link is read-only and stops working when revoked'() {
         const id = await createBoard('ann');
         const { link } = (await api('ann', `/api/boards/${id}/links`, 'POST', { expiresInDays: 1 })).body;
-        const open = async () => {
-            const { body } = await api(null, '/api/share/access', 'POST', { token: link.token });
-            return new Client().open(id, body.ticket);
-        };
-        const [guest, forger] = [await open(), await open()];
+        const [guest, forger] = [await enter(id, link), await enter(id, link)];
         forger.put(rect('forged'));
         assert.ok(await forger.until(() => forger.closed));
         assert.equal(forger.closed.code, 1008);
@@ -235,6 +223,21 @@ const tests = {
         assert.equal(guest.closed.code, 4001);
         assert.equal((await api(null, '/api/share/access', 'POST', { token: link.token })).status, 404);
         assert.equal((await connect('ann', id)).elements.size, 0);
+    },
+    async 'an editing link lets others draw, until it is revoked'() {
+        const id = await createBoard('ann');
+        const { link } = (await api('ann', `/api/boards/${id}/links`, 'POST', { role: 'editor', expiresInDays: 1 })).body;
+        const [ann, friend] = [await connect('ann', id), await enter(id, link)];
+        friend.put(rect('theirs'));
+        assert.ok(await friend.saved() && await ann.until(() => ann.elements.has('theirs')));
+        friend.sendPresence({ name: 'Bob' });
+        assert.ok(await ann.until(() => ann.peers.some(peer => peer.name === 'Bob' && peer.role === 'editor')));
+        await api('ann', `/api/boards/${id}/links/${link.id}`, 'DELETE');
+        assert.ok(await friend.until(() => friend.closed));
+        assert.equal(friend.closed.code, 4001);
+        ann.put(rect('mine'));
+        assert.ok(await ann.saved(), 'the owner stays connected');
+        assert.deepEqual([...(await connect('ann', id)).elements.keys()].sort(), ['mine', 'theirs']);
     },
     async 'cursors are relayed under an ID the server chose; share-link visitors only watch'() {
         const id = await createBoard('ann');
@@ -272,6 +275,12 @@ const tests = {
         assert.equal((await api('ann', `/api/boards/${id}`, 'DELETE')).status, 204);
         assert.ok(await a.until(() => a.closed));
         assert.equal((await api('ann', `/api/boards/${id}`)).status, 404);
+    },
+    async 'nobody can create boards without end'() {              // last: afterwards this computer is over its limit
+        const statuses = [];
+        while (statuses.length < 31 && statuses.at(-1) !== 429) statuses.push((await api('bob', '/api/boards', 'POST', { title: 'Test' })).status);
+        assert.equal(statuses.pop(), 429);
+        assert.ok(statuses.length && statuses.every(status => status === 201));
     }
 };
 

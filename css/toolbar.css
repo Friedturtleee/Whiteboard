@@ -321,7 +321,7 @@
 }
 .cloud-panel-header { justify-content: space-between; margin-bottom: 12px; }
 .cloud-panel-header h2 { margin: 0; font-size: 18px; font-weight: 500; }
-.cloud-identity, .cloud-status, .cloud-muted { color: var(--text-secondary); font-size: 13px; }
+.cloud-status, .cloud-muted { color: var(--text-secondary); font-size: 13px; }
 .cloud-status { margin: 8px 0 12px; }
 .cloud-status[data-state="error"], .cloud-status[data-state="revoked"] { color: var(--danger); }
 .top-bar-btn[data-state="saved"] { color: var(--success); }
@@ -401,11 +401,27 @@ span.peer-avatar { cursor: default; font-size: 10px; }
 .cloud-share { display: grid; gap: 10px; }
 .cloud-share-header { display: flex; align-items: center; gap: 10px; }
 .cloud-share h3 { margin: 0; font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
-.cloud-share h4 { margin: 10px 0 0; font-size: 13px; font-weight: 500; color: var(--text-secondary); }
-.cloud-share p { margin: 6px 0 0; }
+.cloud-heading { margin: 10px 0 0; font-size: 13px; font-weight: 500; color: var(--text-secondary); }
+.cloud-share p { margin: 6px 0; line-height: 1.5; }
+.cloud-share p strong { font-size: 14px; font-weight: 500; }
 .cloud-share-form { display: flex; gap: 8px; }
 .cloud-share-form input { flex: 1; min-width: 0; }
 .cloud-share-name { min-width: 0; overflow-wrap: anywhere; font-weight: 400; font-size: 13px; }
+
+/* Sync code of this browser, below the list of boards */
+.cloud-sync { display: grid; gap: 8px; margin-top: 8px; }
+.cloud-sync .cloud-sync { margin: 0; }
+.cloud-sync + .cloud-board-list { margin-top: 16px; }
+.cloud-sync[hidden] { display: none; }
+.cloud-sync-code { display: grid; gap: 8px; border: 1px solid var(--border-color); border-radius: 8px; padding: 10px; }
+.cloud-sync-code.is-new { border-color: var(--warning, #e0b050); }
+.cloud-sync-code strong { font-size: 14px; font-weight: 500; }
+.cloud-sync-code p { margin: 0; line-height: 1.5; }
+.cloud-sync-code input { font-family: var(--font-mono, ui-monospace, monospace); }
+.cloud-sync-code > button { justify-self: start; }
+.cloud-sync-other summary { width: fit-content; cursor: pointer; font-size: 13px; color: var(--text-secondary); }
+.cloud-sync-other > :not(summary) { margin-top: 8px; }
+.cloud-sync-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .cloud-input {
     color: var(--text-primary);
     background: var(--bg-surface);
@@ -433,6 +449,7 @@ body.wb-cloud-readonly #toolbar [data-tool]:not([data-tool="pan"]):not([data-too
     .cloud-board-row { align-items: start; flex-direction: column; }
     .cloud-board-actions { justify-content: start; }
     .cloud-share-form { flex-wrap: wrap; }
+    .cloud-share-form input { flex-basis: 100%; }
     .cloud-chip-title { max-width: 72px; }
     .board-name { max-width: 64px; }
 }

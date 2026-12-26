@@ -1,7 +1,5 @@
-// Optional cloud feature configuration. Keep this file free of server secrets.
-// Clerk publishable keys are intended for browser use; the Clerk secret key belongs
-// in the Cloudflare Worker secret store and must never be placed here.
+// Address of the server for cloud boards; setup-cloud.cmd fills it in. Empty: the whiteboard works without a cloud.
+// Everybody can read this file, so secrets never belong here.
 window.WHITEBOARD_CLOUD_CONFIG = Object.freeze({
-    apiBaseUrl: '', // e.g. https://whiteboard-api.example.workers.dev
-    clerkPublishableKey: ''
+    apiBaseUrl: '' // e.g. https://whiteboard-server.example.workers.dev
 });

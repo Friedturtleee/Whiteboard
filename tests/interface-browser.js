@@ -21,7 +21,7 @@ export async function checkInterface(page) {
         ['#btn-export-json', '匯出 JSON'],
         ['#btn-import-json', '匯入 JSON'],
         ['#btn-export-png', '匯出 PNG'],
-        ['#btn-cloud-boards', '帳號與雲端白板'],
+        ['#btn-cloud-boards', '雲端白板與分享'],
         ['#btn-settings', '設定'],
         ['[data-tool="select"]', '選取'],
         ['[data-tool="pan"]', '平移'],
@@ -769,6 +769,63 @@ async function checkMultilineText(page) {
         app.history.undo();
         return [steps, afterOne, label()];
     }), [2, '99', '1'], 'Undoing the drag must not take back the value typed before it.');
+
+    // The menu of local boards disappears with its button when a cloud board has been opened.
+    assert.deepEqual(await page.evaluate(() => {
+        const app = window.__whiteboard, menu = document.getElementById('boards-menu');
+        document.getElementById('btn-boards').click();
+        const wasOpen = !menu.hidden;
+        app.cloudBoards.isCloudBoard = true;
+        app._updateBoardName();
+        app.cloudBoards.isCloudBoard = false;
+        app._updateBoardName();
+        return [wasOpen, menu.hidden];
+    }), [true, true]);
+
+    // The cloud dialog keeps the keyboard: a sync code pasted there must not land on the board behind it.
+    const cloudDialog = await page.evaluate(() => {
+        const app = window.__whiteboard, cloud = app.cloudBoards;
+        window.__cloudConfig = cloud.config;
+        cloud.config = { apiBaseUrl: 'http://localhost:9' };         // without a sync code, nothing is requested
+        app.toolbar.setTool('select');
+        app.selectionManager.select(app.elements[0]);
+        document.getElementById('btn-cloud-boards').focus();
+        document.getElementById('btn-cloud-boards').click();
+        return app.elements.length;
+    });
+    await page.waitForFunction(() => document.querySelector('.cloud-board-list .cloud-muted')?.textContent &&
+        document.querySelector('.cloud-modal').contains(document.activeElement));
+    // Messages stay usable: a click on one must not close the dialog under it.
+    await page.evaluate(() => window.__whiteboard._toast('Behind the dialog?', Infinity));
+    await page.evaluate(() => { document.querySelector('.cloud-modal button').click(); document.getElementById('btn-cloud-boards').click(); });
+    const message = await page.evaluateHandle(() => [...document.querySelectorAll('#toast-region > *')].at(-1));
+    await message.click();
+    await page.waitForFunction(element => !element.isConnected, {}, message);
+    assert.equal(await page.$eval('.cloud-modal', modal => modal.hidden), false);
+
+    const boardAfterKeys = async loseFocus => {
+        for (const key of ['Delete', 'KeyR']) {
+            await page.keyboard.press(key);
+            if (loseFocus) await page.evaluate(() => document.activeElement.blur());
+        }
+        await page.keyboard.press('Control');                       // of Ctrl+V
+        return page.evaluate(() => {
+            const clipboardData = new DataTransfer();
+            clipboardData.setData('text/plain', '01234-56789-ABCDE-FGHJK-MNP10');
+            document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+            const { elements, toolbar } = window.__whiteboard;
+            return [elements.length, toolbar.currentTool];
+        });
+    };
+    assert.deepEqual(await boardAfterKeys(), [cloudDialog, 'select']);
+    // The focused control disappears when the list is drawn again.
+    await page.evaluate(() => document.activeElement.blur());
+    assert.deepEqual(await boardAfterKeys(true), [cloudDialog, 'select']);
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await page.evaluate(() => {
+        window.__whiteboard.cloudBoards.config = window.__cloudConfig;
+        return [document.querySelector('.cloud-modal').hidden, document.activeElement.id, document.querySelectorAll('[inert]').length];
+    }), [true, 'btn-cloud-boards', 0]);
 
     // A zoom that still glides belongs to the board it began on.
     const zooms = await page.evaluate(async () => {

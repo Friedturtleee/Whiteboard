@@ -62,7 +62,12 @@ export class Presence {
     }
 
     connected() {
-        if (this.name) this.send({ name: this.name });
+        if (this.canSend && this.name) this.send({ name: this.name });
+    }
+
+    rename(name) {
+        this.name = name;
+        if (this.canSend) this.send({ name });
     }
 
     receive(message) {

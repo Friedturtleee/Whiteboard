@@ -8,6 +8,7 @@ import { withStore } from '../core/BrowserDatabase.js';
 const run = (mode, action) => withStore('updates', mode, action);
 
 export class PendingUpdates {
+    /** @param {string} userId names the sync code the board was opened with, or that it was opened with a link */
     constructor(userId, boardId) {
         this.prefix = `${userId}|${boardId}|`;
         this.key = this.prefix + crypto.randomUUID();
@@ -24,7 +25,7 @@ export class PendingUpdates {
         }
     }
 
-    /** IDs of the boards for which this account still has undelivered edits on this device. */
+    /** IDs of the boards for which this sync code still has undelivered edits on this device. */
     static async boardIds(userId) {
         try {
             const range = IDBKeyRange.bound(`${userId}|`, `${userId}|\uffff`);
@@ -32,6 +33,16 @@ export class PendingUpdates {
             return new Set(keys.map(key => key.split('|')[1]));
         } catch {
             return new Set();
+        }
+    }
+
+    /** Give up the undelivered edits of one board, or of all boards of this sync code. */
+    static async clear(userId, boardId = '') {
+        const prefix = `${userId}|${boardId}`;
+        try {
+            await run('readwrite', store => store.delete(IDBKeyRange.bound(prefix, prefix + '\uffff')));
+        } catch (error) {
+            console.warn('[Pending updates] cannot clean up', error);
         }
     }
 

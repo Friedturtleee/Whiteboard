@@ -54,6 +54,7 @@ export class LocalBoardsModule {
         const button = document.getElementById('btn-boards');
         if (!button) return;
         button.hidden = Boolean(this.cloudBoards?.isCloudBoard);       // the cloud button shows the name then
+        if (button.hidden) this._boardsFlyout?.close({ restoreFocus: false });
         const label = button.querySelector('.board-name'), title = this._boardTitle();
         if (label.textContent !== title) label.textContent = title;
         button.setAttribute('aria-label', `${i18n.t('我的白板')}: ${title}`);
@@ -167,6 +168,7 @@ export class LocalBoardsModule {
 
     async _switchLocalBoard(id, { force = false } = {}) {
         if (this._switchingBoard || (id === this.localBoards.currentId && !force)) return;
+        this.cloudBoards?.cancelOpening?.();
         this._switchingBoard = true;
         try {
             if (!force && !await this._settleLocalBoard()) return;
@@ -219,6 +221,7 @@ export class LocalBoardsModule {
 
     async _addLocalBoard({ copy = false } = {}) {
         if (this._switchingBoard) return;
+        this.cloudBoards?.cancelOpening?.();
         this._switchingBoard = true;
         try {
             if (!await this._settleLocalBoard({ copying: copy })) return;
@@ -240,7 +243,7 @@ export class LocalBoardsModule {
 
     async _removeLocalBoard() {
         const { current } = this.localBoards;
-        if (this._switchingBoard || !confirm(`${i18n.t('要刪除這張白板嗎？刪除後無法復原。')}\n\n${this._boardTitle(current)}`)) return;
+        if (this._switchingBoard || this.cloudBoards?.isCloudBoard || !confirm(`${i18n.t('要刪除這張白板嗎？刪除後無法復原。')}\n\n${this._boardTitle(current)}`)) return;
         const key = this.localBoards.keyOf(current.id), next = this.localBoards.remove(current.id);
         if (!next) return;
         await (this._largeBoardSave ?? null);

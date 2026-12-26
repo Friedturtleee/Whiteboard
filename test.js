@@ -49,7 +49,7 @@ try {
     const localResourceFailures = [];
     page.on('pageerror', error => pageErrors.push(error));
     page.on('request', request => {
-        if (/clerk|whiteboard-server\.friedturtleee\.workers\.dev|esm\.sh\/(?:yjs|y-websocket)/i
+        if (/\/js\/vendor\/yjs\.js|\/js\/network\/(?:BoardCollaboration|PendingUpdates)\.js|\/api\/(?:boards|share)/
             .test(request.url())) {
             collaborationRequests.push(request.url());
         }
@@ -88,13 +88,7 @@ try {
     if (duplicateIds.length) {
         throw new Error('The page contains duplicate element IDs: ' + duplicateIds.join(', '));
     }
-    const collaborationUiPresent = await page.evaluate(() => Boolean(
-        document.querySelector('#collab-status, #collab-status-text, [data-clerk-publishable-key]') ||
-        window.Clerk
-    ));
-    if (collaborationUiPresent || collaborationRequests.length) {
-        throw new Error('The local-only page unexpectedly loaded collaboration UI or services.');
-    }
+    if (collaborationRequests.length) throw new Error('The local-only page unexpectedly used cloud services.');
     const unusedMermaidRuntimeLoaded = await page.evaluate(() => Boolean(
         window.mermaid || document.querySelector('script[src*="/mermaid"]')
     ));

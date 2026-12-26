@@ -2,11 +2,11 @@
 
 > 本文件是維護時的快速導覽，不取代程式碼。遇到差異時，以目前程式碼與測試為準；修改前先看 `git status`，保留既有未提交變更。
 
-若接手帳號、白板分享或多人協作，先讀 [協作實作規劃](collaboration-plan.md)；程式已在本機以真正的 Worker 驗證，部署步驟見 `server/DEPLOYMENT.md`。
+若接手雲端白板、分享或多人協作，先讀 [協作實作規劃](collaboration-plan.md)；程式已在本機以真正的 Worker 驗證，部署步驟見 `server/DEPLOYMENT.md`。
 
 ## 專案概況
 
-這是一個原生 JavaScript ES module 的 Canvas 白板，沒有前端 bundler，也沒有 TypeScript。入口是根目錄的 `index.html`，主要應用程式在 `js/app.js`。免登入本機模式仍是預設；帳號與雲端白板入口在 `js/network/CloudBoards.js`，Yjs 連線在 `js/network/BoardCollaboration.js`，Worker/D1 API 在 `server/`；`js/core/WhiteboardElementValidation.js` 是 JSON 匯入與雲端元素共用的純資料驗證。雲端功能需要外部設定；未填 `js/cloud-config.js` 時不會載入 Clerk/Yjs 或發出雲端請求。
+這是一個原生 JavaScript ES module 的 Canvas 白板，沒有前端 bundler，也沒有 TypeScript。入口是根目錄的 `index.html`，主要應用程式在 `js/app.js`。本機模式是預設；雲端白板不用帳號（以同步碼與分享連結分辨身分），入口在 `js/network/CloudBoards.js`，Yjs 連線在 `js/network/BoardCollaboration.js`，Worker/D1 API 在 `server/`；`js/core/WhiteboardElementValidation.js` 是 JSON 匯入與雲端元素共用的純資料驗證。雲端功能需要外部設定；未填 `js/cloud-config.js` 時不會載入 Yjs 或發出雲端請求。
 
 Node 開發指令：
 
@@ -41,11 +41,11 @@ npm run test:browser
   - 快捷鍵的字母用 `ShortcutKey.js` 的 `shortcutKey(event)` 比對，否則非拉丁字母的鍵盤會失效；文字欄位的 keydown 用 `isImeKey()`（`js/core/InputMethod.js`）排除輸入法按鍵，只看 `isComposing` 在 Safari 不夠。
   - `LayerPanel.js`：圖層列表，入口是 `update()`；只渲染可見的列，收合時只更新數量。名稱、編號與筆跡分組的純邏輯在 `js/core/LayerNames.js`。使用者取的名稱存在 `element.label`，並設 `labelIsCustom`（之後不再套用隱藏機器名稱的規則）；編號只在本次開啟期間固定，不會存檔。
   - `SidePanel.js`：所有編輯器共用的側欄外殼；`DataTextArea.js`：有行號與錯誤行標示的輸入框。
-  - `I18n.js`：預設語言跟隨瀏覽器（任何 zh 為繁體中文，其餘英文），設定中選過語言後以 `wb_language` 為準。Clerk 的登入視窗不翻譯（`FOREIGN_UI`），它用自己的語言檔 `js/vendor/clerk-zh-TW.js`。「前綴：原因」這類訊息的前綴寫進 `PREFIXES`，原因會跟著翻譯；`tests/panels.test.js` 會檢查程式與雲端服務的訊息兩種語言都有。
+  - `I18n.js`：預設語言跟隨瀏覽器（任何 zh 為繁體中文，其餘英文），設定中選過語言後以 `wb_language` 為準。「前綴：原因」這類訊息的前綴寫進 `PREFIXES`，原因會跟著翻譯；`tests/panels.test.js` 會檢查程式與雲端服務的訊息兩種語言都有。
 - `css/`：`colors.css` 是設計 token（觸控與手機尺寸也由 token 調整）；`main.css` 是整體基礎；`toolbar.css`、`panels.css` 是主要 UI；`side-panel.css`、`data-editor.css` 是編輯側欄；`arrange.css` 是對齊按鈕；`markdown.css` 是 Markdown 內容排版與編輯側欄。
 - `tests/regression.test.js`：Node 原生測試，放資料解析、模型、幾何與 undo/redo 回歸案例。
 - `test.js`：Puppeteer 瀏覽器 smoke/regression 測試。
-- `server/`：獨立 Cloudflare Worker（Durable Object / Yjs / Clerk / D1 協作後端），不是前端靜態資產；未設定雲端時前端不會載入遠端 SDK 或呼叫它。`server/wrangler.toml` 的 Worker 部署與根目錄前端部署是兩件事。
+- `server/`：獨立 Cloudflare Worker（Durable Object / Yjs / D1 協作後端），不是前端靜態資產；未設定雲端時前端不會呼叫它。`server/wrangler.toml` 的 Worker 部署與根目錄前端部署是兩件事。
 
 ## 執行期資料流
 
@@ -104,13 +104,15 @@ index.html → App(js/app.js)
 - 本機自動存檔：`js/core/AutosaveStore.js`（localStorage，約 5 MB）；放不下的大白板由 `js/core/StoredBoard.js` 分成每段 30,000 字存進 IndexedDB（Chrome 在重新整理時會丟掉超過 64 KB 的單筆寫入；舊版存成一整筆，仍可讀取），localStorage 只留一筆指向它的記錄。讀寫與刪除都經過這個檔案；`withStore()` 的寫入會立刻 `commit()`，所以一次交易的所有請求要同步發出。存檔損毀又沒有備份時，自動儲存維持暫停，要覆寫（點「未儲存」或匯入 JSON）都先經過 `_mayOverwriteDamagedSave()`；切換或新增白板時，畫面上新增的內容另存成新白板。
 - 同一張白板開在多個分頁：`js/app/OtherTabs.js` 的 `_synced` 記住這個分頁最後讀到或寫入的內容（`text`），以及它載入後在這裡的樣子（`own`；載入時程式自己會調整文字大小、線的端點，不能當成使用者的修改）。儲存前發現別的分頁存過，就用 `js/core/BoardMerge.js` 逐一物件合併；兩邊都改了同一個物件時，另一邊的版本存成副本。每次存檔帶有 `save: { id, after }`（`after` 是它接續的存檔，由新到舊）：兩個分頁同時存檔時，被蓋掉的一方會從 `_synced.previous` 重新合併。程式自己調整物件時包在 `_adjustBoard()` 裡。正在編輯的物件被別的分頁改過時，合併等編輯結束；物件被換掉後清除復原紀錄。寫入本機存檔一律走 `_writeAutosave()`，否則會蓋掉別的分頁。
 - 備份與還原：`js/app/Backup.js` 與 `js/core/BackupFile.js`。支援 File System Access 的瀏覽器把每張改過的白板寫進使用者選的資料夾（一張一個 JSON，不覆寫不是自己建立的檔案，白板刪除後檔案保留）；其他瀏覽器下載全部白板。還原只會新增白板，一張失敗不影響其他張。自動備份的設定（含檔案清單）以 IndexedDB 為準，所有分頁共用；每次執行在 `navigator.locks` 裡重新讀取，修改設定也要排隊。
-- Clerk 登入：以自己的 router 載入，登入登出都不重新整理頁面；用 Google 等方式登入會離開再回來，由 `CloudBoards._resumeSignIn()` 接續。
-- 雲端同步：`js/network/CloudBoards.js`（帳號、清單、切換白板、狀態）、`SharePanel.js`（分享）、`BoardCollaboration.js`（Yjs 連線）、`PendingUpdates.js`（伺服器尚未確認的修改，存在瀏覽器的 IndexedDB，下次開啟該白板時補送）、`Presence.js`（協作者頭像與游標；ID 由伺服器指派，沒有其他人在場時不送訊息，唯讀訪客只能看）。`js/vendor/yjs.js` 是 Yjs 13.6.31 與 lib0 0.2.117 的單檔打包，版本必須與 `server/package.json` 相同；重新產生：以 esbuild 打包一個 `export * from 'yjs'` 並匯出 `lib0/encoding` 的 `createEncoder, writeVarUint, writeVarUint8Array, toUint8Array, length` 與 `lib0/decoding` 的 `createDecoder, readVarUint, readVarUint8Array, hasContent` 的檔案（`--bundle --format=esm --minify`）。
+- 雲端身分：沒有帳號。`js/network/CloudIdentity.js` 在第一次另存到雲端時產生同步碼（25 個 Crockford Base32 字元，125 位元），存在 localStorage；擁有同步碼就等於擁有白板。每組碼另有隨機的本機 `id`，快取與待送修改的鍵只用它，同步碼不可出現在網址、鍵名或錯誤訊息裡。換碼時舊碼留在裝置上可以換回。用連結開啟的白板以 `guest` 為身分，連結權杖記在同一個檔案。`SyncCodePanel.js` 是同步碼的介面。
+- 雲端同步：`js/network/CloudBoards.js`（清單、切換白板、狀態；`access` 記住白板是用同步碼還是連結開啟的，連線期間不變）、`SharePanel.js`（可編輯與唯讀連結）、`BoardCollaboration.js`（Yjs 連線）、`PendingUpdates.js`（伺服器尚未確認的修改，存在瀏覽器的 IndexedDB，下次開啟該白板時補送）、`Presence.js`（協作者頭像與游標；ID 由伺服器指派，沒有其他人在場時不送訊息，唯讀訪客只能看）。`js/vendor/yjs.js` 是 Yjs 13.6.31 與 lib0 0.2.117 的單檔打包，版本必須與 `server/package.json` 相同；重新產生：以 esbuild 打包一個 `export * from 'yjs'` 並匯出 `lib0/encoding` 的 `createEncoder, writeVarUint, writeVarUint8Array, toUint8Array, length` 與 `lib0/decoding` 的 `createDecoder, readVarUint, readVarUint8Array, hasContent` 的檔案（`--bundle --format=esm --minify`）。
   - 共享格式在 `js/core/SharedElement.js`（瀏覽器與伺服器共用）：必須互相吻合的欄位（尺寸、矩陣內容、圖的節點與邊等）放在同一個 `content` 鍵，兩人同時修改時整份取一人的版本；只有「不論其他欄位是什麼都合法」的欄位才能列進 `FIELDS`，新欄位自動屬於 `content`。10 萬字以內的文字與 Markdown 逐字合併。欄位沒有值時寫成 `null`，不可刪除鍵。
   - 共享文件的 `zIndex` 是固定位置（可以是小數），由 `js/core/ElementOrder.js` 的 `stackingPositions()` 決定，只有真正移動的物件會改變；本機的 `zIndex` 只是索引，不可直接寫進共享文件。
   - 寫入共享文件一律經過 `_commit()`，每批最多 2 MB（伺服器拒收超過 5 MB 的訊息）；同一指令的多批以相同的 `step` 一次復原。尚未確認的更新依序留在 `outbox`。套用別人的修改前先寫入本機剛做的修改（`flushBeforeRemoteChange()`），拖曳途中除外。
   - 協作者改了正在編輯的物件時由 `_mergeRemoteIntoEditor()` 合併，無法合併的文字存成副本；新的畫布內編輯器要在 `_inlineEdit` 提供 `value` 與 `reopen(before)`，後者要找到「同一個值」現在的位置（`before` 是合併前的狀態），找不到就不開。輸入途中就改動模型的編輯器（樹的值與權重）在 `_syncLocalState()` 裡略過。
-  - 切換白板以 `boardOpenRevision` 決定誰有效，每個 `await` 之後都要確認。失敗後用 `_restoreAccess()` 還原唯讀狀態，不要先記住舊值。離開雲端白板一律經過 `_mayLeave()`。`connection.status` 只描述連線；雲端不收的內容記在 `syncError`，`localDirty` 表示畫面上有內容還沒進入共享文件。送上雲端前用 `BoardCollaboration.problemWith(elements)` 檢查。
+  - 切換白板以 `boardOpenRevision` 決定誰有效，每個 `await` 之後都要確認。失敗後用 `_restoreAccess()` 還原唯讀狀態，不要先記住舊值。離開雲端白板一律經過 `_mayLeave()`。切換本機白板之前呼叫 `cancelOpening()`，否則還在開啟的雲端白板會蓋掉新的本機白板。`connection.status` 只描述連線；雲端不收的內容記在 `syncError`，`localDirty` 表示畫面上有內容還沒進入共享文件。送上雲端前用 `BoardCollaboration.problemWith(elements)` 檢查。
+  - 連結失效或白板被刪除時，伺服器沒收到的修改由 `_storeDraft()` 存成草稿：每份草稿自成一筆 localStorage（`…_recovery_<隨機 id>`），不可與快取共用鍵，因為另一個分頁可能還在用同一張白板。草稿存不下時（`draftUnsaved`）不可清掉 IndexedDB 裡待送的修改。快取的 `records` 列出它包含哪些待送修改，`_rescueWaitingEdits()` 只把這些變成草稿；雲端白板第一次同步完成之前不寫快取，因為畫面還是空的。
+  - 伺服器對每個連線只回答一次「給我整張白板」，前端也只在連線開啟時問一次。
   - 伺服器對欄位的限制不可比 `validateWhiteboardElement` 嚴格，否則使用者會被踢出白板；上限改 `WhiteboardElementValidation.js` 匯出的常數，兩邊共用。伺服器只接受讀得到的 Yjs 內容（`rejectHiddenContent()`），可見內容上限 25 MB，資料庫裡的文件壓縮後上限 50 MB。房間信任 `X-Whiteboard-*` 標頭，所以 `handleWebSocket()` 不可轉送訪客的請求標頭。
   - 測試：`tests/collaboration.test.js`、`tests/cloud-limits.test.js` 在 Node 執行真正的 `WhiteboardRoom` 與多個用戶端，新增物件類型時在 `STATES` 加入幾種合法狀態；真正的 Worker 環境用 `server/e2e.mjs`。
 
@@ -159,14 +161,14 @@ index.html → App(js/app.js)
 4. 改解析器時遵守現有上限與「輸入錯誤不可破壞舊資料」的行為；匯入 JSON 也需保留先驗證後提交的流程。
 5. Canvas 繪製應使用 `save()/restore()` 隔離 context 狀態，並只在模型變更後標記 renderer dirty。
 6. 修改 CSS 時先確認對應 DOM selector；樣式設計 token 優先放 `css/colors.css`，避免把外觀邏輯塞進模型。
-7. 雲端程式一律經過 `CloudBoards` 與 Worker API；設定留空時必須保持本機免登入模式。
+7. 雲端程式一律經過 `CloudBoards` 與 Worker API；設定留空時必須保持本機模式。
 
 ## 部署邊界
 
 - 前端靜態資產位於 repository 根目錄（`index.html`、`js/`、`css/`）；`CNAME` 記錄自訂網域。repository 內沒有 Pages build workflow/config，因此只看 Git push 不能證明靜態網站已部署；應在實際託管平台確認該 commit 的部署狀態，必要時比對線上資產。
 - `upload-to-github.cmd` 遇到未完成的合併或衝突標記會停止，所以專案檔案不要有以 `<<<<<<< ` 或 `>>>>>>> ` 開頭的行。`dev-server.mjs` 只回應 localhost、127.0.0.1 與 [::1]，並以磁碟上的實際路徑檢查封鎖的資料夾。
-- Worker 設定位於 `server/wrangler.toml`，Worker 名稱為 `whiteboard-server`，入口 `server/src/index.js`。D1 migration 在 `server/migrations/`；D1 binding、Clerk secret、ticket secret、精確 CORS/authorized parties 與前端公開設定步驟見 `server/DEPLOYMENT.md`。
-- `server/src/auth.mjs` 驗證 Clerk Bearer token 並限制 authorized parties；`server/src/api.mjs` 執行 board owner/member ACL、唯讀分享連結與單次 WebSocket ticket。Worker WebSocket 每個訊息重查 ACL，Durable Object 另以 alarm 檢查休眠後連線；不依賴記憶體 socket Map。尚未完成實際部署設定和雙使用者驗收時，不可稱為 production-ready。
+- Worker 設定位於 `server/wrangler.toml`，Worker 名稱為 `whiteboard-server`，入口 `server/src/index.js`。D1 migration 在 `server/migrations/`；D1 binding、ticket secret、精確 CORS 來源與部署步驟見 `server/DEPLOYMENT.md`。
+- `server/src/auth.mjs` 把 Bearer 同步碼換成雜湊當作 owner ID（與 `TICKET_HASH_SECRET` 無關，換密鑰不會失去白板）；`server/src/api.mjs` 處理擁有者的白板、可編輯／唯讀分享連結、單次 WebSocket ticket，以及每個網路每天的建立上限。Worker WebSocket 每個訊息重查 ACL，Durable Object 另以 alarm 檢查休眠後連線；不依賴記憶體 socket Map。尚未完成實際部署和兩台裝置的驗收時，不可稱為 production-ready。
 - Worker 若使用手動 Wrangler 部署，Git push 不會自動發布 Worker；只有 Cloudflare Workers Builds 已連接此 repository/branch 時，push 才會觸發 Worker build。部署 Worker 可能影響線上服務，沒有使用者明確要求時只檢查、不部署。
 - 前端雲端入口存在不代表生產設定或服務已部署。處理協作／資安需求時分別確認：`js/cloud-config.js` 是否設定、前端是否發請求、D1 migration 是否套用、Worker 是否部署及 ACL 是否通過負向測試。
 - repository 沒有 `.gitignore`，而根目錄與 `server/` 的 `node_modules` 合計有 5,583 個已追蹤檔案；套件安裝／更新可能造成大量 vendor 差異。調整依賴前先檢查 `git status`，若要改善此結構，需另案移除已追蹤的依賴檔並新增 ignore 規則；單加 `.gitignore` 不會停止追蹤既有檔案。

@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CloudBoards } from '../js/network/CloudBoards.js';
+import { PendingUpdates } from '../js/network/PendingUpdates.js';
+import { forgetSyncCode, rememberSharedBoard, sharedBoards, useSyncCode } from '../js/network/CloudIdentity.js';
 import { i18n } from '../js/ui/I18n.js';
 
 function deferred() {
-    let resolve;
-    const promise = new Promise(done => { resolve = done; });
-    return { promise, resolve };
+    let resolve, reject;
+    const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
+    return { promise, resolve, reject };
 }
 
 function fakeNode() {
@@ -40,88 +42,107 @@ function fakeNode() {
     };
 }
 
+const CODE = 'A'.repeat(25), OTHER_CODE = 'B'.repeat(25);
+const nextTurn = () => new Promise(resolve => setImmediate(resolve));
+
+/** A browser with one sync code that keeps things only until the test ends. */
+function useBrowser(context) {
+    const values = new Map();
+    globalThis.localStorage = {
+        getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)),
+        removeItem: key => values.delete(key), key: index => [...values.keys()][index] ?? null, get length() { return values.size; }
+    };
+    context.after(() => delete globalThis.localStorage);
+    context.mock.method(console, 'warn', () => {});                // there is no IndexedDB in Node
+    useSyncCode(CODE);
+}
+
+/** The open cloud dialog. Every request waits in `requests` until the test answers it. */
+function openPanel(context) {
+    useBrowser(context);
+    const nodes = new Map(['cloud-board-list', 'cloud-error', 'cloud-return-local'].map(id => [id, fakeNode()]));
+    globalThis.document = { getElementById: id => nodes.get(id) || null, createElement: () => fakeNode(), createTextNode: textContent => ({ textContent }) };
+    context.after(() => delete globalThis.document);
+    const requests = [];
+    const manager = Object.assign(Object.create(CloudBoards.prototype), {
+        panelRenderRevision: 0, modal: { isConnected: true }, isCloudBoard: false,
+        _api: path => { const request = { path, ...deferred() }; requests.push(request); return request.promise; },
+        _boardRow: board => Object.assign(fakeNode(), { textContent: board.title }),
+        _showError: error => { throw error; }
+    });
+    return { manager, requests, error: nodes.get('cloud-error'), rows: () => nodes.get('cloud-board-list').children };
+}
+
 /** The user does not want to leave a board whose edits would be lost. */
 function stayOnBoard(context) {
     globalThis.confirm = () => false;
     context.after(() => delete globalThis.confirm);
 }
 
-test('a stale cloud-board list response cannot replace the newly signed-in account list', async () => {
-    const previousDocument = globalThis.document;
-    const nodes = new Map([
-        ['cloud-board-list', fakeNode()],
-        ['cloud-identity', fakeNode()],
-        ['cloud-error', fakeNode()],
-        ['cloud-save-current', fakeNode()],
-        ['cloud-return-local', fakeNode()],
-        ['cloud-signout', fakeNode()]
-    ]);
-    globalThis.document = {
-        getElementById: id => nodes.get(id) || null,
-        createElement: () => fakeNode()
-    };
-
-    try {
-        const manager = Object.create(CloudBoards.prototype);
-        Object.assign(manager, {
-            panelRenderRevision: 0,
-            clerkIdentityRevision: 0,
-            modal: { isConnected: true },
-            clerk: { user: { id: 'user_a', fullName: 'Account A' } },
-            isCloudBoard: false,
-            accountRecoveryPending: false,
-            _loadClerk: async function () { return this.clerk; },
-            _localRecoveryRows: () => [],
-            _boardRow: board => `board:${board.title}`
-        });
-        const requests = [];
-        manager._api = () => {
-            const request = deferred();
-            requests.push(request);
-            return request.promise;
-        };
-
-        const oldRender = manager._renderPanel();
-        await new Promise(resolve => setImmediate(resolve));
-        assert.equal(requests.length, 1);
-
-        manager.clerk.user = { id: 'user_b', fullName: 'Account B' };
-        manager.clerkIdentityRevision++;
-        const currentRender = manager._renderPanel();
-        await new Promise(resolve => setImmediate(resolve));
-        assert.equal(requests.length, 2);
-
-        requests[1].resolve({ boards: [{ title: 'B private board' }] });
-        await currentRender;
-        requests[0].resolve({ boards: [{ title: 'A private board' }] });
-        await oldRender;
-
-        assert.deepEqual(nodes.get('cloud-board-list').children, ['board:B private board']);
-        assert.equal(nodes.get('cloud-identity').children[0].textContent, 'Account B');
-    } finally {
-        if (previousDocument === undefined) delete globalThis.document;
-        else globalThis.document = previousDocument;
-    }
+test('a list that arrives late does not replace that of the sync code in use now', async context => {
+    const { manager, requests, rows } = openPanel(context);
+    const oldRender = manager._renderPanel();
+    await nextTurn();
+    useSyncCode(OTHER_CODE);
+    const currentRender = manager._renderPanel();
+    await nextTurn();
+    requests[1].resolve({ boards: [{ title: 'Board of B' }] });
+    await currentRender;
+    requests[0].resolve({ boards: [{ title: 'Board of A' }] });
+    await oldRender;
+    assert.deepEqual(rows().map(row => row.textContent), ['Board of B']);
 });
 
-test('cloud account names are wrapped as user content', () => {
-    const previousDocument = globalThis.document;
-    globalThis.document = { createElement: () => fakeNode() };
-    try {
-        const manager = Object.create(CloudBoards.prototype);
-        const identity = fakeNode();
-        manager._setIdentity(identity, { fullName: '設定' }, '已登入');
-        assert.equal(identity.children.length, 1);
-        assert.equal(identity.children[0].className, 'whiteboard-user-content');
-        assert.equal(identity.children[0].textContent, '設定');
+test('without a sync code nothing is asked of the server, and a late list stays away', async context => {
+    const { manager, requests, rows } = openPanel(context);
+    const oldRender = manager._renderPanel();
+    await nextTurn();
+    forgetSyncCode(CODE);
+    await manager._renderPanel();
+    requests[0].resolve({ boards: [{ title: 'Private board' }] });
+    await oldRender;
+    assert.equal(requests.length, 1);
+    assert.match(rows()[0].textContent, /還沒有雲端白板/);
+});
 
-        manager._setIdentity(identity, null, '已登入');
-        assert.equal(identity.children.length, 0);
-        assert.equal(identity.textContent, '已登入');
-    } finally {
-        if (previousDocument === undefined) delete globalThis.document;
-        else globalThis.document = previousDocument;
-    }
+test('boards of others and drafts are listed even when the server cannot be reached', async context => {
+    const { manager, requests, rows, error } = openPanel(context);
+    const { locale } = i18n;
+    i18n.locale = 'zh-TW';
+    context.after(() => { i18n.locale = locale; });
+    rememberSharedBoard({ id: 'c'.repeat(32), title: 'Theirs', role: 'editor', token: 'token' });
+    manager._storeDraft('guest', { id: 'd'.repeat(32), title: 'Draft' }, { elements: [] });
+    const opened = [];
+    manager.openBoard = async (board, { shareToken }) => { opened.push([board.id, shareToken]); };
+    const rendering = manager._renderPanel();
+    await nextTurn();
+    requests[0].reject(new Error('連不到雲端伺服器，請檢查網路。'));
+    await rendering;
+    const [heading, theirs, draft] = rows();
+    assert.equal(rows().length, 3);
+    assert.equal(heading.textContent, '別人分享給我的白板');
+    assert.equal(theirs.children[0].children[0].textContent, 'Theirs');
+    assert.equal(draft.children[0].children[0].children[1].textContent, 'Draft');
+    assert.equal(error.textContent, '無法載入雲端清單：連不到雲端伺服器，請檢查網路。');
+    theirs.children[1].children[0].listeners.click();
+    assert.deepEqual(opened, [['c'.repeat(32), 'token']]);
+});
+
+test('the sync code travels only in a header, and never with a share link', async context => {
+    useBrowser(context);
+    const sent = [];
+    context.mock.method(globalThis, 'fetch', async (url, { headers, body }) => {
+        sent.push({ code: headers.get('Authorization'), rest: url + (body ?? '') });
+        return new Response('{}', { status: 200 });
+    });
+    const manager = Object.assign(Object.create(CloudBoards.prototype), { config: { apiBaseUrl: 'https://cloud.example/' } });
+    await manager._api('/api/boards');
+    await manager._requestTicket({ code: OTHER_CODE }, 'b');
+    await manager._requestTicket({ shareToken: 'token' }, 'b');
+    assert.deepEqual(sent.map(({ code }) => code), [`Bearer ${CODE}`, `Bearer ${OTHER_CODE}`, null]);
+    assert.deepEqual(sent.map(({ rest }) => rest), [
+        'https://cloud.example/api/boards', 'https://cloud.example/api/boards/b/connect-ticket{}', 'https://cloud.example/api/share/access{"token":"token"}'
+    ]);
 });
 
 test('cloud board roles follow the selected language without translating board titles', () => {
@@ -137,9 +158,7 @@ test('cloud board roles follow the selected language without translating board t
         const [title, metadata] = row.children[0].children;
 
         assert.equal(title.textContent, 'Owner');
-        assert.equal(metadata.children[0].textContent, '擁有者');
-        assert.equal(metadata.children[1].textContent, ' · ');
-        assert.ok(metadata.children[2].textContent);
+        assert.ok(metadata.children[0].textContent);
         assert.equal(manager._roleLabel('editor'), '編輯者');
         i18n.locale = 'en';
         assert.equal(manager._roleLabel('viewer'), 'Viewer');
@@ -169,7 +188,7 @@ test('cloud board dates follow the selected interface language', () => {
         const manager = Object.create(CloudBoards.prototype);
         i18n.locale = 'en';
         const row = manager._boardRow({ id: 'board_a', title: 'Owner', role: 'owner', updated_at: 0 });
-        dateLabel = row.children[0].children[1].children[2];
+        dateLabel = row.children[0].children[1].children[0];
         assert.equal(dateLabel.textContent, 'date:en-US');
         assert.equal(dateLabel.dateTime, new Date(0).toISOString());
         i18n.locale = 'zh-TW';
@@ -217,108 +236,6 @@ test('cloud status labels follow the selected language while preserving board ti
         ]);
     } finally {
         i18n.locale = previousLocale;
-        if (previousDocument === undefined) delete globalThis.document;
-        else globalThis.document = previousDocument;
-    }
-});
-
-test('signing out clears the previously rendered account board list', async () => {
-    const previousDocument = globalThis.document;
-    const nodes = new Map([
-        ['cloud-board-list', fakeNode()],
-        ['cloud-identity', fakeNode()],
-        ['cloud-error', fakeNode()],
-        ['cloud-save-current', fakeNode()],
-        ['cloud-return-local', fakeNode()],
-        ['cloud-signout', fakeNode()]
-    ]);
-    globalThis.document = {
-        getElementById: id => nodes.get(id) || null,
-        createElement: () => fakeNode()
-    };
-
-    try {
-        const manager = Object.create(CloudBoards.prototype);
-        Object.assign(manager, {
-            panelRenderRevision: 0,
-            clerkUserId: 'user_a',
-            clerkIdentityRevision: 4,
-            clerk: { user: { id: 'user_a', fullName: 'Account A' } },
-            activeUserId: null,
-            modal: { isConnected: true },
-            isCloudBoard: false,
-            accountRecoveryPending: false,
-            _loadClerk: async function () { return this.clerk; },
-            _localRecoveryRows: () => [],
-            _api: async () => ({ boards: [{ id: 'private-board', title: 'Private board' }] }),
-            _boardRow: board => `private:${board.title}`,
-            _showError: error => { throw error; }
-        });
-
-        await manager._renderPanel();
-        assert.ok(nodes.get('cloud-board-list').children.includes('private:Private board'));
-
-        manager.clerk.user = null;
-        manager._handleClerkIdentityChange(null);
-        await new Promise(resolve => setImmediate(resolve));
-
-        assert.equal(manager.clerkUserId, null);
-        assert.equal(manager.clerkIdentityRevision, 5);
-        assert.equal(nodes.get('cloud-identity').textContent, '登入後查看雲端白板。');
-        assert.equal(nodes.get('cloud-board-list').children.includes('private:Private board'), false);
-    } finally {
-        if (previousDocument === undefined) delete globalThis.document;
-        else globalThis.document = previousDocument;
-    }
-});
-
-test('a pending board-list response cannot restore private boards after sign-out', async () => {
-    const previousDocument = globalThis.document;
-    const nodes = new Map([
-        ['cloud-board-list', fakeNode()],
-        ['cloud-identity', fakeNode()],
-        ['cloud-error', fakeNode()],
-        ['cloud-save-current', fakeNode()],
-        ['cloud-return-local', fakeNode()],
-        ['cloud-signout', fakeNode()]
-    ]);
-    globalThis.document = {
-        getElementById: id => nodes.get(id) || null,
-        createElement: () => fakeNode()
-    };
-
-    try {
-        const manager = Object.create(CloudBoards.prototype);
-        Object.assign(manager, {
-            panelRenderRevision: 0,
-            clerkIdentityRevision: 0,
-            clerkUserId: 'user_a',
-            clerk: { user: { id: 'user_a', fullName: 'Account A' } },
-            modal: { isConnected: true },
-            isCloudBoard: false,
-            accountRecoveryPending: false,
-            _loadClerk: async function () { return this.clerk; },
-            _localRecoveryRows: () => [],
-            _boardRow: board => `private:${board.title}`,
-            _showError: error => { throw error; }
-        });
-        const request = deferred();
-        manager._api = () => request.promise;
-
-        const oldRender = manager._renderPanel();
-        await new Promise(resolve => setImmediate(resolve));
-        manager.clerk.user = null;
-        manager._handleClerkIdentityChange(null);
-        await new Promise(resolve => setImmediate(resolve));
-        request.resolve({ boards: [{ title: 'Private account board' }] });
-        await oldRender;
-
-        assert.equal(nodes.get('cloud-identity').textContent, '登入後查看雲端白板。');
-        assert.equal(
-            nodes.get('cloud-board-list').children.includes('private:Private account board'),
-            false
-        );
-    } finally {
         if (previousDocument === undefined) delete globalThis.document;
         else globalThis.document = previousDocument;
     }
@@ -380,53 +297,13 @@ test('cloud board pages load before recovery drafts until the list is complete',
     }
 });
 
-test('initial cloud board render offers the next page when more boards exist', async () => {
-    const previousDocument = globalThis.document;
-    const nodes = new Map([
-        ['cloud-board-list', fakeNode()],
-        ['cloud-identity', fakeNode()],
-        ['cloud-error', fakeNode()],
-        ['cloud-save-current', fakeNode()],
-        ['cloud-return-local', fakeNode()],
-        ['cloud-signout', fakeNode()]
-    ]);
-    globalThis.document = {
-        getElementById: id => nodes.get(id) || null,
-        createElement: () => fakeNode()
-    };
-
-    try {
-        const manager = Object.create(CloudBoards.prototype);
-        Object.assign(manager, {
-            panelRenderRevision: 0,
-            clerkIdentityRevision: 0,
-            clerk: { user: { id: 'user_a', fullName: 'Account A' } },
-            modal: { isConnected: true },
-            isCloudBoard: false,
-            accountRecoveryPending: false,
-            _loadClerk: async function () { return this.clerk; },
-            _localRecoveryRows: () => [],
-            _api: async () => ({
-                boards: [{ id: '1', title: 'Board 1' }],
-                hasMore: true,
-                nextOffset: 200
-            }),
-            _boardRow: board => {
-                const row = fakeNode(); row.textContent = board.title; return row;
-            },
-            _showError: error => { throw error; }
-        });
-
-        await manager._renderPanel();
-
-        assert.deepEqual(
-            nodes.get('cloud-board-list').children.map(row => row.textContent),
-            ['Board 1', '載入更多白板']
-        );
-    } finally {
-        if (previousDocument === undefined) delete globalThis.document;
-        else globalThis.document = previousDocument;
-    }
+test('initial cloud board render offers the next page when more boards exist', async context => {
+    const { manager, requests, rows } = openPanel(context);
+    const rendering = manager._renderPanel();
+    await nextTurn();
+    requests[0].resolve({ boards: [{ id: '1', title: 'Board 1' }], hasMore: true, nextOffset: 200 });
+    await rendering;
+    assert.deepEqual(rows().map(row => row.textContent), ['Board 1', '載入更多白板']);
 });
 
 test('partial share URLs scrub bearer tokens while preserving unrelated URL fragments', async () => {
@@ -472,91 +349,90 @@ test('partial share URLs scrub bearer tokens while preserving unrelated URL frag
     }
 });
 
-test('opening a cloud board is blocked while its unsynced recovery draft is pending', async () => {
-    const previousLocalStorage = globalThis.localStorage;
-    const boardId = 'a'.repeat(32);
-    const manager = Object.create(CloudBoards.prototype);
-    let appTouched = false;
-    Object.assign(manager, {
-        boardOpenRevision: 0,
-        accountRecoveryPending: false,
-        clerk: { user: { id: 'user_a' } },
-        app: { _finishTextEditing() { appTouched = true; } }
-    });
-    const recoveryKey = manager._cloudRecoveryKey('user_a', boardId);
-    globalThis.localStorage = {
-        getItem: key => key === recoveryKey ? JSON.stringify({ boardId, title: 'Unsynced' }) : null
+test('an error is shown in the open dialog, and as a message when there is none', context => {
+    const box = Object.assign(fakeNode(), { scrolled: 0, scrollIntoView() { this.scrolled++; } }), toasts = [];
+    globalThis.document = { getElementById: () => box };
+    context.after(() => delete globalThis.document);
+    const manager = Object.assign(Object.create(CloudBoards.prototype), { app: { _toast: text => toasts.push(text) }, modal: { hidden: false } });
+    manager._showError(new Error('first'));
+    manager.modal.hidden = true;
+    manager._showError(new Error('second'));
+    assert.deepEqual([box.textContent, box.scrolled, toasts], ['first', 1, ['second']]);
+});
+
+test('a board known by the sync code and by a link is listed once, unless the link still has edits to upload', async context => {
+    const { manager, requests, rows } = openPanel(context);
+    const [mine, theirs] = ['c', 'd'].map(letter => letter.repeat(32));
+    for (const id of [mine, theirs]) rememberSharedBoard({ id, title: id === mine ? 'Mine' : 'Theirs', role: 'editor', token: `token-${id}` });
+    let unsent = new Set();
+    context.mock.method(PendingUpdates, 'boardIds', async userId => (userId === 'guest' ? unsent : new Set()));
+    const list = async () => {
+        const rendering = manager._renderPanel();
+        await nextTurn();
+        requests.at(-1).resolve({ boards: [{ id: mine, title: 'Mine (own)' }] });
+        await rendering;
+        return rows().slice(2).map(row => row.children[0].children.map(child => child.textContent || '').join('|'));
     };
+    assert.deepEqual((await list()).map(text => text.split('|')[0]), ['Theirs']);
 
-    try {
-        await assert.rejects(
-            manager.openBoard({ id: boardId, role: 'owner' }),
-            /尚未同步/
-        );
-        assert.equal(appTouched, false);
-    } finally {
-        if (previousLocalStorage === undefined) delete globalThis.localStorage;
-        else globalThis.localStorage = previousLocalStorage;
-    }
+    unsent = new Set([mine, theirs]);
+    assert.deepEqual((await list()).map(text => /尚未上傳/.test(text)), [true, true]);
+    // The board is open, but by the sync code: what the link left behind is not being uploaded.
+    Object.assign(manager, { activeBoard: { id: mine }, access: { code: CODE } });
+    assert.deepEqual((await list()).map(text => /尚未上傳/.test(text)), [true, true]);
+    Object.assign(manager, { activeBoard: { id: theirs }, access: { shareToken: `token-${theirs}` } });
+    assert.deepEqual((await list()).map(text => /尚未上傳/.test(text)), [false, true]);
+
+    // Taking a board with waiting edits off the list deletes them, so that takes a yes.
+    const clear = context.mock.method(PendingUpdates, 'clear', async () => {});
+    const remove = () => rows().at(-1).children[1].children[1].listeners.click();
+    globalThis.confirm = () => false;
+    context.after(() => delete globalThis.confirm);
+    manager._renderPanel = async () => {};
+    await remove();
+    assert.deepEqual([clear.mock.callCount(), sharedBoards().length], [0, 2]);
+    globalThis.confirm = () => true;
+    await remove();
+    assert.deepEqual([clear.mock.calls[0].arguments, sharedBoards().length], [['guest', mine], 1]);
 });
 
-test('opening a cloud board fails clearly when local storage blocks recovery checks', async () => {
-    const previousLocalStorage = globalThis.localStorage;
-    let appTouched = false;
-    const manager = Object.create(CloudBoards.prototype);
-    Object.assign(manager, {
-        boardOpenRevision: 0,
-        accountRecoveryPending: false,
-        clerk: { user: { id: 'user_a' } },
-        app: { _finishTextEditing() { appTouched = true; } }
+test('edits that wait for a board deleted on another device are saved, once the whole list is known', async context => {
+    const { manager, requests } = openPanel(context);
+    const [listed, gone, open] = ['a', 'b', 'c'].map(letter => letter.repeat(32)), rescued = [];
+    context.mock.method(PendingUpdates, 'boardIds', async userId => new Set(userId === 'guest' ? [] : [listed, gone, open]));
+    manager._rescueWaitingEdits = async (userId, { id }) => { rescued.push(id); };
+    manager.activeBoard = { id: open };
+    for (const hasMore of [true, false]) {
+        assert.deepEqual(rescued, []);
+        const rendering = manager._renderPanel();
+        await nextTurn();
+        requests.at(-1).resolve({ boards: [{ id: listed, title: '' }], hasMore });
+        await rendering;
+    }
+    assert.deepEqual(rescued, [gone]);
+});
+
+test('the sync code is covered again whenever it goes out of sight', () => {
+    let covered = 0;
+    const manager = Object.assign(Object.create(CloudBoards.prototype), {
+        modal: { setAttribute() {} }, syncCodePanel: { root: {}, reset() { covered++; } }
     });
-    globalThis.localStorage = { getItem() { throw new Error('storage blocked'); } };
-
-    try {
-        await assert.rejects(
-            manager.openBoard({ id: 'a'.repeat(32), role: 'owner' }),
-            /無法檢查本機草稿/
-        );
-        assert.equal(appTouched, false);
-    } finally {
-        if (previousLocalStorage === undefined) delete globalThis.localStorage;
-        else globalThis.localStorage = previousLocalStorage;
-    }
+    manager._showBoardList(true);
+    assert.equal(covered, 0);
+    manager._showBoardList(false);
+    assert.equal(covered, 1);
+    manager.closePanel();
+    assert.equal(covered, 2);
 });
 
-test('cloud-board cleanup preserves a cached snapshot while a recovery marker exists', () => {
-    const previousLocalStorage = globalThis.localStorage;
-    const values = new Map();
-    const manager = Object.create(CloudBoards.prototype);
-    const cacheKey = manager._cloudCacheKey('user_a', 'a'.repeat(32));
-    const recoveryKey = manager._cloudRecoveryKey('user_a', 'a'.repeat(32));
-    values.set(cacheKey, '{"elements":["unsynced"]}');
-    values.set(recoveryKey, '{"boardId":"' + 'a'.repeat(32) + '"}');
-    globalThis.localStorage = {
-        getItem: key => values.get(key) || null,
-        removeItem: key => values.delete(key)
-    };
-
-    try {
-        assert.equal(manager._removeCloudCacheUnlessRecovery('user_a', 'a'.repeat(32)), false);
-        assert.equal(values.get(cacheKey), '{"elements":["unsynced"]}');
-        values.delete(recoveryKey);
-        assert.equal(manager._removeCloudCacheUnlessRecovery('user_a', 'a'.repeat(32)), true);
-        assert.equal(values.has(cacheKey), false);
-    } finally {
-        if (previousLocalStorage === undefined) delete globalThis.localStorage;
-        else globalThis.localStorage = previousLocalStorage;
-    }
-});
-
-test('a damaged recovery marker still exposes its draft for download or cleanup', async () => {
+test('a damaged draft is still listed, and clearing it leaves the cached board alone', async () => {
     const previousDocument = globalThis.document;
     const previousLocalStorage = globalThis.localStorage;
     const previousConfirm = globalThis.confirm;
     const boardId = 'b'.repeat(32);
     const manager = Object.create(CloudBoards.prototype);
     const cacheKey = manager._cloudCacheKey('user_a', boardId);
-    const recoveryKey = manager._cloudRecoveryKey('user_a', boardId);
+    const recoveryKey = `${cacheKey}_recovery_1`;
     const values = new Map([[cacheKey, '{"elements":[]}'], [recoveryKey, '{damaged']]);
     const makeNode = () => ({
         children: [],
@@ -582,21 +458,20 @@ test('a damaged recovery marker still exposes its draft for download or cleanup'
     let downloaded = null;
     Object.assign(manager, {
         _renderPanel: async () => {},
-        _downloadRecoveryDraft(userId, id) { downloaded = [userId, id]; }
+        _downloadRecoveryDraft(key, id) { downloaded = [key, id]; }
     });
 
     try {
-        const [row] = manager._localRecoveryRows('user_a');
+        const [row] = manager._draftRows();
         assert.ok(row);
         const info = row.children[0];
         const actions = row.children[1];
         assert.equal(info.children[0].textContent, '未同步草稿：白板復原草稿');
         assert.equal(actions.children.length, 2);
         actions.children[0].listeners.click();
-        assert.deepEqual(downloaded, ['user_a', boardId]);
+        assert.deepEqual(downloaded, [recoveryKey, boardId]);
         await actions.children[1].listeners.click();
-        assert.equal(values.has(cacheKey), false);
-        assert.equal(values.has(recoveryKey), false);
+        assert.deepEqual([...values.keys()], [cacheKey]);
     } finally {
         if (previousDocument === undefined) delete globalThis.document;
         else globalThis.document = previousDocument;
@@ -631,6 +506,7 @@ test('undo and redo can flush a pending local cloud change before history runs',
 
 test('opening another cloud board blocks edits while flushing and restores access on failure', async context => {
     stayOnBoard(context);
+    useBrowser(context);
     let resolveFlush;
     const readOnlyStates = [];
     const manager = Object.create(CloudBoards.prototype);
@@ -646,17 +522,14 @@ test('opening another cloud board blocks edits while flushing and restores acces
     Object.assign(manager, {
         app,
         activeBoard: { id: 'board-a', role: 'owner' },
-        activeUserId: 'user-1',
+        access: { userId: 'user-1', code: CODE },
         boardOpenRevision: 0,
-        clerkIdentityRevision: 0,
-        clerk: { user: { id: 'user-1' } },
         isCloudBoard: true,
         isReadOnly: false,
         connection: {
             everSynced: true, hasUnconfirmed: true, syncLocalState() { return true; }, async savePending() { return false; },
             flush() { return new Promise(resolve => { resolveFlush = resolve; }); }
         },
-        _hasCloudRecoveryDraft() { return false; },
         _cloudCacheKey() { return 'cloud-b'; },
         _setReadOnly(readOnly) { readOnlyStates.push(readOnly); }
     });
@@ -670,8 +543,9 @@ test('opening another cloud board blocks edits while flushing and restores acces
     assert.deepEqual(readOnlyStates, [true, false]);
 });
 
-test('saving a cloud copy blocks edits until creation completes and unlocks after failure', async () => {
-    let resolveClerk;
+test('saving a cloud copy blocks edits until creation completes and unlocks after failure', async context => {
+    useBrowser(context);
+    const creating = deferred();
     const readOnlyStates = [];
     const originalPrompt = globalThis.prompt;
     globalThis.prompt = () => 'copy';
@@ -684,14 +558,10 @@ test('saving a cloud copy blocks edits until creation completes and unlocks afte
             _finishTextEditing() {},
             _dismissPendingDialogs() {}
         },
-        accountRecoveryPending: false,
-        clerkIdentityRevision: 0,
         isCloudBoard: false,
         isReadOnly: false,
         connection: null,
-        _loadClerk() { return new Promise(resolve => { resolveClerk = resolve; }); },
-        _token: async () => 'owner-token',
-        _api: async () => { throw new Error('create failed'); },
+        _api: () => creating.promise,
         _setReadOnly(readOnly) { readOnlyStates.push(readOnly); },
         _showError() {}
     });
@@ -700,7 +570,7 @@ test('saving a cloud copy blocks edits until creation completes and unlocks afte
         const saving = manager.saveCurrentBoard();
         assert.equal(manager.isReadOnly, true);
         assert.deepEqual(readOnlyStates, [true]);
-        resolveClerk({ user: { id: 'user-1' } });
+        creating.reject(new Error('create failed'));
         await saving;
         assert.equal(manager.isReadOnly, false);
         assert.deepEqual(readOnlyStates, [true, false]);
@@ -725,7 +595,6 @@ test('returning to local restores autosave state when the saved local snapshot i
     Object.assign(manager, {
         app,
         boardOpenRevision: 0,
-        accountRecoveryPending: false,
         isCloudBoard: true,
         isReadOnly: false,
         connection,
@@ -761,7 +630,6 @@ test('returning to local blocks edits until cloud changes are acknowledged', asy
             _flushAutosave() {}
         },
         boardOpenRevision: 0,
-        accountRecoveryPending: false,
         isCloudBoard: true,
         isReadOnly: false,
         connection,
@@ -797,7 +665,6 @@ test('returning to local restores edit access when the cloud flush rejects', asy
             _flushAutosave() {}
         },
         boardOpenRevision: 0,
-        accountRecoveryPending: false,
         isCloudBoard: true,
         isReadOnly: false,
         connection,
@@ -842,7 +709,6 @@ test('returning to local restores the saved board before disconnecting the cloud
     Object.assign(manager, {
         app,
         boardOpenRevision: 0,
-        accountRecoveryPending: false,
         isCloudBoard: true,
         isReadOnly: false,
         connection,
@@ -867,7 +733,6 @@ test('returning to local restores the saved board before disconnecting the cloud
     assert.deepEqual(app.camera, { x: 3, y: 4, zoom: 1 });
     assert.equal(app._skipAutosave, false);
 });
-
 
 test('without a connection, edits kept on this device let the user leave the board', async () => {
     const toasts = [];

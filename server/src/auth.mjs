@@ -1,48 +1,24 @@
 const ALLOWED_ORIGIN_SEPARATOR = /\s*,\s*/;
+/** 25 characters of Crockford's Base32: 125 random bits from the browser (js/network/CloudIdentity.js). */
+const SYNC_CODE = /^[0-9A-HJKMNP-TV-Z]{25}$/;
 
 export function getAllowedOrigins(env) {
   const raw = typeof env?.ALLOWED_ORIGINS === 'string' ? env.ALLOWED_ORIGINS.trim() : '';
   return new Set(raw ? raw.split(ALLOWED_ORIGIN_SEPARATOR).filter(Boolean) : []);
 }
 
-/** Verify a Clerk session token and return its stable user ID. */
-export async function authenticateRequest(request, env, verifyToken) {
-  const secretKey = typeof env?.CLERK_SECRET_KEY === 'string'
-    ? env.CLERK_SECRET_KEY.trim()
-    : '';
-  if (!secretKey) return { error: { status: 503, message: 'Authentication is not configured.' } };
-  const authorizedParties = [...getAllowedOrigins(env)];
-  if (!authorizedParties.length) {
-    return { error: { status: 503, message: 'Authentication origins are not configured.' } };
-  }
-
-  const authorization = request.headers.get('Authorization') || '';
-  const token = authorization.match(/^Bearer\s+(\S+)$/i)?.[1];
-  if (!token) return { error: { status: 401, message: 'Unauthorized.' } };
-
-  try {
-    // CLERK_JWT_KEY (the instance's PEM public key) is optional. With it, tokens are verified
-    // without a network request to Clerk, so sign-in checks are faster and survive a Clerk outage.
-    const jwtKey = typeof env.CLERK_JWT_KEY === 'string' ? env.CLERK_JWT_KEY.replace(/\\n/g, '\n').trim() : '';
-    const claims = await verifyToken(token, {
-      secretKey,
-      ...(jwtKey ? { jwtKey } : {}),
-      authorizedParties
-    });
-    if (typeof claims?.sub !== 'string' || !claims.sub) {
-      return { error: { status: 401, message: 'Unauthorized.' } };
-    }
-    return { userId: claims.sub };
-  } catch {
-    // Do not return verifier details: they can expose account or configuration data.
-    return { error: { status: 401, message: 'Unauthorized.' } };
-  }
+export function hex(bytes) {
+  return [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-/** Kept for existing callers/tests that only need a fail-closed auth result. */
-export async function authorizeRequest(request, env, verifyToken) {
-  const result = await authenticateRequest(request, env, verifyToken);
-  return result.error ?? null;
+/**
+ * Who sent this request, or null. There are no accounts: whoever knows a sync code owns the boards saved with it.
+ * The code itself is never stored. No secret goes into the hash, so replacing the server's secret loses nobody's boards.
+ */
+export async function getUserId(request) {
+  const code = (request.headers.get('Authorization') || '').match(/^Bearer\s+(\S+)$/i)?.[1] || '';
+  if (!SYNC_CODE.test(code)) return null;
+  return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`whiteboard-user:${code}`)));
 }
 
 export function isAllowedOrigin(origin, env) {

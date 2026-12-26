@@ -4,7 +4,7 @@
  * The page always comes from the network when there is one, so a new version shows up at the next load as usual;
  * the copy in the cache is only used when the network fails. The page asks for its files as `name?v=<publish time>`
  * (see index.html), which never change under the same address and are served from the cache; so are the versioned
- * libraries and fonts from CDNs. Nothing else (cloud API, sign-in) passes through here.
+ * libraries and fonts from CDNs. Nothing else (such as the cloud API) passes through here.
  *
  * The offline copy moves on to a new version in one step (keepVersion), once the app has started with it. A visit
  * that is cut off after an update leaves the page and the files of the version before as they were.

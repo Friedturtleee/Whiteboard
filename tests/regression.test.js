@@ -29,7 +29,7 @@ import { TreeLayout } from '../js/tree/TreeLayout.js';
 import { TreeParser } from '../js/tree/TreeParser.js';
 import { TreeRenderer } from '../js/tree/TreeRenderer.js';
 import { MarkdownElement } from '../js/elements/MarkdownElement.js';
-import { authorizeRequest, getRoomId } from '../server/src/auth.mjs';
+import { getUserId, getRoomId } from '../server/src/auth.mjs';
 import { formatDataToken, splitDataTokens } from '../js/core/DataTokens.js';
 import { i18n, translateText } from '../js/ui/I18n.js';
 import { labelTooltipControls } from '../js/ui/Interface.js';
@@ -73,7 +73,6 @@ test('interface text translates both ways between Traditional Chinese and Englis
     assert.equal(translateText('Owner', 'zh-TW'), '擁有者');
     assert.equal(translateText('編輯者', 'en'), 'Editor');
     assert.equal(translateText('Viewer', 'zh-TW'), '檢視者');
-    assert.equal(translateText('帳號已切換。請先匯出尚未同步的白板 JSON。', 'en'), 'Account changed. Export the unsynced board as JSON first.');
     assert.equal(translateText('Settings', 'zh-TW'), '設定');
     assert.equal(translateText('確認', 'en'), 'Confirm');
     assert.equal(translateText('Confirm', 'zh-TW'), '確認');
@@ -84,8 +83,6 @@ test('interface text translates both ways between Traditional Chinese and Englis
     assert.equal(translateText('Rename', 'zh-TW'), '重新命名');
     assert.equal(translateText('樹資料格式無效。', 'en'), 'Tree data format is invalid.');
     assert.equal(translateText('Tree data format is invalid.', 'zh-TW'), '樹資料格式無效。');
-    assert.equal(translateText('切換白板前，請先匯出或清除舊帳號的復原草稿。', 'en'), 'Before switching boards, export or clear the previous account\'s recovery draft.');
-    assert.equal(translateText('Before switching boards, export or clear the previous account\'s recovery draft.', 'zh-TW'), '切換白板前，請先匯出或清除舊帳號的復原草稿。');
     assert.equal(translateText('矩陣'), 'Matrix');
     assert.equal(translateText('繁體中文'), 'Traditional Chinese');
     assert.equal(translateText('字型載入失敗'), 'Font loading failed');
@@ -339,13 +336,12 @@ test('cloud and collaboration prompts translate in both languages', () => {
         ['確定刪除白板「Demo」？', 'Delete board “Demo”?'],
         ['雲端服務回應 503；新白板的清理尚未完成：雲端服務回應 500', 'Cloud service returned 503; cleanup of the new board is still pending: Cloud service returned 500'],
         ['未同步草稿：', 'Unsynced draft:'],
-        ['唯讀分享連結', 'Read-only share link'],
+        ['建立唯讀連結', 'Create view-only link'],
         ['7 天後到期', 'Expires in 7 days'],
-        ['無法開啟上次的雲端白板：請先登入帳號。', 'Could not open your last cloud board: ' + translateText('請先登入帳號。', 'en')],
+        ['無法開啟上次的雲端白板：連不到雲端伺服器，請檢查網路。', 'Could not open your last cloud board: Cannot reach the cloud server. Check your network.'],
+        ['正在開啟分享的白板…', 'Opening the shared board…'],
+        ['無法載入雲端清單：連不到雲端伺服器，請檢查網路。', 'Could not load cloud boards: Cannot reach the cloud server. Check your network.'],
         ['目前沒有有效的分享連結。', 'No active share links.'],
-        ['目前沒有受邀成員。', 'No invited members.'],
-        ['帳號已切換。未同步修改已存為舊帳號的本機草稿。', 'Account changed. Unsynced edits are saved locally under the previous account.'],
-        ['白板過大，無法保存在本機。已設為唯讀，請匯出 JSON。', 'This board is too large to save locally. It is read-only; export a JSON backup.'],
         ['貼上資料不得超過 1 MB。', 'Pasted data must not exceed 1 MB.'],
         ['貼上資料超出矩陣範圍，或每列欄數不一致。', 'Pasted data exceeds the matrix bounds or has inconsistent row widths.'],
         ['輸入資料不得超過 1 MB。已保留原值。', 'Input exceeds 1 MB. Original value retained.'],
@@ -616,15 +612,14 @@ test('changing the interface language updates and persists the setting', () => {
     }
 });
 
-test('cloud identity labels translate while account names remain unchanged', () => {
+test('labels translate while what the user wrote next to them remains unchanged', () => {
     const previousDocument = globalThis.document;
     const previousNodeFilter = globalThis.NodeFilter;
     const previousLocale = i18n.locale;
-    const label = { nodeType: 3, data: '登入後查看雲端白板。', parentElement: null };
-    const accountName = { nodeType: 3, data: '設定', parentElement: null };
-    const account = fakeI18nElement('whiteboard-user-content', [accountName]);
-    const identity = fakeI18nElement('cloud-identity', [label, account]);
-    label.parentElement = identity;
+    const label = { nodeType: 3, data: '同步碼', parentElement: null };
+    const boardName = { nodeType: 3, data: '設定', parentElement: null };
+    const row = fakeI18nElement('cloud-board-row', [label, fakeI18nElement('whiteboard-user-content', [boardName])]);
+    label.parentElement = row;
 
     globalThis.NodeFilter = { SHOW_TEXT: 4 };
     globalThis.document = {
@@ -642,16 +637,13 @@ test('cloud identity labels translate while account names remain unchanged', () 
     };
     i18n.locale = 'en';
     try {
-        i18n.apply(identity);
-        assert.equal(label.data, 'Sign in to view cloud boards.');
-        assert.equal(accountName.data, '設定');
+        i18n.apply(row);
+        assert.deepEqual([label.data, boardName.data], ['Sync code', '設定']);
 
-        label.data = 'Sign in to view cloud boards.';
-        accountName.data = 'Settings';
+        boardName.data = 'Settings';
         i18n.locale = 'zh-TW';
-        i18n.apply(identity);
-        assert.equal(label.data, '登入後查看雲端白板。');
-        assert.equal(accountName.data, 'Settings');
+        i18n.apply(row);
+        assert.deepEqual([label.data, boardName.data], ['同步碼', 'Settings']);
     } finally {
         i18n.locale = previousLocale;
         if (previousDocument === undefined) delete globalThis.document;
@@ -2391,53 +2383,17 @@ test('Markdown rendering bounds input size before invoking the parser', () => {
     assert.equal(MarkdownElement.renderToHTML(null), '');
 });
 
-test('Worker authentication fails closed and does not expose verifier errors', async () => {
-    let verifyCalls = 0;
-    const verify = async () => { verifyCalls++; };
-    const missingSecret = await authorizeRequest(
-        new Request('https://worker.example/room?token=valid'),
-        {},
-        verify
-    );
-    assert.deepEqual(missingSecret, { status: 503, message: 'Authentication is not configured.' });
-    assert.equal(verifyCalls, 0);
-
-    const missingToken = await authorizeRequest(
-        new Request('https://worker.example/room'),
-        { CLERK_SECRET_KEY: 'test-secret', ALLOWED_ORIGINS: 'https://whiteboard.example' },
-        verify
-    );
-    assert.deepEqual(missingToken, { status: 401, message: 'Unauthorized.' });
-    assert.equal(verifyCalls, 0);
-
-    const authorized = await authorizeRequest(
-        new Request('https://worker.example/room?token=query-token', {
-            headers: { Authorization: 'Bearer header-token' }
-        }),
-        { CLERK_SECRET_KEY: 'test-secret', ALLOWED_ORIGINS: 'https://whiteboard.example' },
-        async (token, options) => {
-            verifyCalls++;
-            assert.equal(token, 'header-token');
-            assert.equal(options.secretKey, 'test-secret');
-            return { sub: 'user_123' };
-        }
-    );
-    assert.equal(authorized, null);
-
-    const legacyWebSocketToken = await authorizeRequest(
-        new Request('https://worker.example/room?token=websocket-token'),
-        { CLERK_SECRET_KEY: 'test-secret', ALLOWED_ORIGINS: 'https://whiteboard.example' },
-        async () => assert.fail('Query-string tokens must not reach the Clerk verifier.')
-    );
-    assert.deepEqual(legacyWebSocketToken, { status: 401, message: 'Unauthorized.' });
-
-    const invalid = await authorizeRequest(
-        new Request('https://worker.example/room?token=invalid'),
-        { CLERK_SECRET_KEY: 'test-secret', ALLOWED_ORIGINS: 'https://whiteboard.example' },
-        async () => { throw new Error('secret verifier diagnostics'); }
-    );
-    assert.deepEqual(invalid, { status: 401, message: 'Unauthorized.' });
-    assert.equal(JSON.stringify(invalid).includes('secret verifier diagnostics'), false);
+test('the Worker knows people only by a whole sync code in the header', async () => {
+    const code = '0123456789ABCDEFGHJKMNPQR';
+    const from = (authorization, url = 'https://worker.example/') =>
+        getUserId(new Request(url, { headers: authorization ? { Authorization: authorization } : {} }));
+    const userId = await from(`Bearer ${code}`);
+    assert.match(userId, /^[a-f0-9]{64}$/);
+    assert.equal(await from(`Bearer ${code}`), userId);
+    assert.notEqual(await from(`Bearer ${code.slice(1)}0`), userId);
+    for (const refused of ['', code, 'Bearer', `Bearer ${code}0`, `Bearer ${code.slice(1)}`, `Bearer ${code.toLowerCase()}`, `Bearer ${userId}`, `Basic ${code}`]) {
+        assert.equal(await from(refused, `https://worker.example/?token=${code}`), null, refused);
+    }
 });
 
 test('Worker room names are bounded and reject encoded or path-like IDs', () => {

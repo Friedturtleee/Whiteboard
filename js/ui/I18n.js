@@ -26,7 +26,7 @@ const translationLines = String.raw`CP WhiteBoard — 競程白板|CP WhiteBoard
 靠下對齊|Align bottom
 垂直均分間距|Distribute vertically
 拖曳時暫停對齊|Drag without snapping
-帳號與雲端白板|Account and cloud boards
+雲端白板與分享|Cloud boards and sharing
 設定|Settings
 選取|Select
 平移|Pan
@@ -137,20 +137,11 @@ CP WhiteBoard (檢查中...)|CP WhiteBoard (checking…)
 移至最上層|Bring to front
 移至最下層|Send to back
 刪除|Delete
-帳號與白板|Account and boards
 關閉|Close
 將目前白板另存到雲端|Save current board to cloud
 返回本機白板|Return to local board
 重新整理清單|Refresh list
-登出|Sign out
-請先登入帳號。|Sign in first.
-無法取得登入憑證。請重新登入。|Could not get an access token. Sign in again.
-帳號已切換|Account changed
-帳號已切換。請先匯出尚未同步的白板 JSON。|Account changed. Export the unsynced board as JSON first.
 載入白板清單…|Loading boards…
-登入後查看雲端白板。|Sign in to view cloud boards.
-登入|Sign in
-已登入|Signed in
 擁有者|Owner
 編輯者|Editor
 檢視者|Viewer
@@ -248,7 +239,39 @@ Safari 會刪除七天沒有使用的網站資料，請記得下載備份。|Saf
 協作者|Collaborator
 存取權已變更|Access changed
 載入更多白板|Load more boards
-尚無雲端白板。可將目前白板另存至雲端。|No cloud boards yet. Save the current board to get started.
+還沒有雲端白板。按「將目前白板另存到雲端」就能開始，不用註冊帳號。|No cloud boards yet. “Save current board to cloud” creates the first one; no account is needed.
+別人分享給我的白板|Boards shared with me
+從清單移除|Remove from list
+分享連結已失效，現在只能看。|The share link has ended. You can only look at the board now.
+分享連結已失效，現在只能看。沒上傳的修改存成草稿，可以在「雲端白板與分享」下載。|The share link has ended. You can only look at the board now. Edits that were not uploaded are kept as a draft; download it under “Cloud boards and sharing”.
+你可以直接編輯這張白板，大家會立刻看到。|You can edit this board directly; everybody sees it at once.
+連不到雲端伺服器，請檢查網路。|Cannot reach the cloud server. Check your network.
+正在開啟分享的白板…|Opening the shared board…
+白板已存到雲端。請打開「雲端白板與分享」，把同步碼存起來。|The board is saved to the cloud. Open “Cloud boards and sharing” and store the sync code.
+沒上傳的修改存成草稿，可以在「雲端白板與分享」下載。|Edits that were not uploaded are kept as a draft; download it under “Cloud boards and sharing”.
+同步碼|Sync code
+顯示同步碼|Show code
+隱藏同步碼|Hide code
+複製同步碼|Copy sync code
+先把同步碼存起來|Store your sync code first
+在其他裝置輸入同步碼，就會看到同樣的白板。請像密碼一樣保管：拿到它的人可以開啟、修改和刪除你所有的雲端白板。|Enter the sync code on another device to see the same boards there. Keep it like a password: whoever has it can open, change and delete all your cloud boards.
+沒有帳號，所以沒有人能幫你找回同步碼。瀏覽器資料被清除時它也會消失（Safari 會自動刪除七天沒有使用的網站資料），沒有另外存好，雲端白板就再也打不開。|There is no account, so nobody can recover the code for you. It also disappears when the browser data is cleared (Safari deletes the data of sites that were not used for seven days). Unless you have stored it somewhere else, your cloud boards can never be opened again.
+已複製同步碼。請貼到只有你看得到的地方存好。|Sync code copied. Paste it somewhere only you can see.
+無法自動複製，請手動複製。|Could not copy automatically. Please copy it by hand.
+從這台裝置移除同步碼|Remove sync code from this device
+從這台裝置移除同步碼？如果沒有存到別的地方，這組同步碼的雲端白板就再也打不開。|Remove the sync code from this device? Unless it is stored somewhere else, its cloud boards can never be opened again.
+有些修改還沒上傳，移除後就會消失。仍要移除嗎？|Some edits are not uploaded yet and will be lost. Remove anyway?
+輸入已有的同步碼|Enter a sync code you already have
+已有的同步碼|Sync code you already have
+使用|Use
+換回|Switch back to
+同步碼的格式不對，應該是 25 個英文字母和數字。|This is not a sync code. It has 25 letters and digits.
+這台裝置已經在用這組同步碼。|This device already uses this sync code.
+這組同步碼沒有任何白板。請檢查有沒有打錯，並先在原本的裝置把一張白板存到雲端。|This sync code has no boards. Check it for typing mistakes, and save a board to the cloud on the original device first.
+換成這組同步碼？清單會改成它的白板。原本的同步碼會留在這台裝置，可以隨時換回來。|Switch to this sync code? The list will show its boards. The previous code stays on this device, so you can switch back at any time.
+已換成這組同步碼。|Now using this sync code.
+瀏覽器不讓這個網站儲存資料，同步碼留不住。請先允許，再試一次。|The browser does not let this site store data, so the sync code would be lost. Allow it and try again.
+一起編輯時顯示的名字（可不填）|Name shown while editing together (optional)
 白板已封鎖，尚未完成清除。|Board access is blocked until cleanup is complete.
 重試清除|Retry cleanup
 開啟|Open
@@ -290,29 +313,13 @@ Markdown 原始碼|Markdown source
 已匯出 JSON|JSON export complete.
 前綴和|Prefix sum
 差分|Difference array
-Clerk 公開金鑰格式錯誤。|Invalid Clerk publishable key.
-無法從 Clerk 公開金鑰讀取網域。|Could not read the domain from the Clerk publishable key.
-無法載入 Clerk 登入服務。|Could not load the Clerk sign-in service.
-無法啟動 Clerk 登入服務。|Could not start the Clerk sign-in service.
 雲端功能尚未設定。請執行 setup-cloud.cmd。|Cloud boards are not set up. Run setup-cloud.cmd.
-未同步草稿仍保存在此瀏覽器。請先下載或清除，再登出；共用裝置請留意。確定登出？|This browser has an unsynced draft. Download or delete it before signing out, especially on a shared device. Sign out?
-舊帳號仍有草稿。請先匯出 JSON，或返回本機並放棄草稿。|The previous account has a draft. Export JSON, or return to the local board and discard it.
-復原期間已停用雲端操作，以防止跨帳號存取。|Cloud actions are disabled during recovery to prevent cross-account access.
 修改尚未同步，請同步完成後再建立副本。|Changes are unsynced. Finish syncing before creating a copy.
-建立白板前帳號已變更。請重新操作。|The account changed before the board was created. Try again.
-建立期間帳號已切換，正以原帳號清理新白板。|Account changed during creation. Removing the new board from the original account.
-切換白板前，請先匯出或清除舊帳號的復原草稿。|Before switching boards, export or clear the previous account's recovery draft.
-此白板尚未同步。請下載 JSON 或清除草稿，再開啟雲端版。|This board has unsynced changes. Download JSON or clear the draft before opening the cloud copy.
 修改尚未同步。請恢復連線或匯出資料，再切換白板。|Changes are unsynced. Reconnect or export before switching boards.
-開啟期間帳號已變更。請重新選取白板。|The account changed while opening the board. Select it again.
 分享連結與白板不相符。|The share link does not match this board.
 連線無法啟動。請返回本機白板。|Could not start the connection. Return to the local board.
-無法檢查本機草稿。請允許瀏覽器使用本機儲存，再開啟雲端白板。|Could not check for a local draft. Allow browser storage before opening a cloud board.
 權限已變更，草稿未能保存在本機。請立即匯出 JSON。|Permissions changed; the draft could not be saved locally. Export JSON now.
-白板過大，無法保存在本機。已設為唯讀，請匯出 JSON。|This board is too large to save locally. It is read-only; export a JSON backup.
-帳號已切換。未同步修改已存為舊帳號的本機草稿。|Account changed. Unsynced edits are saved locally under the previous account.
 目前沒有有效的分享連結。|No active share links.
-目前沒有受邀成員。|No invited members.
 發生未知錯誤。|An unknown error occurred.
 有些修改沒有同步到雲端，離開後就會消失。|Some changes are not in the cloud and will be lost when you leave.
 「確定」：先下載 JSON，再決定是否離開。|OK: download a JSON file first, then decide whether to leave.
@@ -395,13 +402,9 @@ N 須大於 0。|N must be greater than 0.
 上移|Move up
 下移|Move down
 （無堆疊資訊）|(No stack information)
-請先匯出或清除舊帳號的復原草稿，再使用其他帳號。|Export or clear the previous account's recovery draft before using another account.
-請先匯出或清除舊帳號的復原草稿，再切換白板。|Export or clear the previous account's recovery draft before switching boards.
-無法載入雲端清單|Could not load cloud boards
 未同步草稿|Unsynced draft
 未同步草稿：|Unsynced draft:
 正在建立雲端白板|Creating cloud board
-輸入 remove 移除；輸入 editor 或 viewer 設定權限。|Enter remove to remove the member, or editor/viewer to set their role.
 樹資料格式無效。|Tree data format is invalid.
 邊列表含循環，無法構成樹。|Edges contain a cycle and cannot form a tree.
 父節點編號須為安全整數。|Parent IDs must be safe integers.
@@ -460,7 +463,6 @@ Enter 換行 · Ctrl / ⌘ + Enter 或 Esc 完成|Enter for new line · Ctrl/⌘
 Enter 換行 · Ctrl / ⌘ + Enter 完成 · Esc 取消|Enter for new line · Ctrl/⌘+Enter to finish · Esc to cancel
 Enter 完成 · Tab 下一個 · Esc 取消|Enter to finish · Tab for the next one · Esc to cancel
 Enter 完成 · Shift + Enter 換行 · Esc 取消|Enter to finish · Shift+Enter for new line · Esc to cancel
-無法完成登入，請再試一次。|Could not finish signing in. Please try again.
 自動儲存失敗：瀏覽器儲存空間不足，目前內容尚未儲存。請立即匯出 JSON 備份。|Autosave failed: browser storage is full and your latest changes are not saved. Export a JSON backup now.
 自動儲存失敗，目前內容尚未儲存。請立即匯出 JSON 備份。|Autosave failed and your latest changes are not saved. Export a JSON backup now.
 未儲存（自動儲存已暫停）|Unsaved (autosave paused)
@@ -545,26 +547,21 @@ SVG 無法解析，或內容不安全。|The SVG could not be parsed or is unsaf
 匯入請求過多，請稍後再試。|Too many import requests; try again shortly.
 雲端白板的單一物件不得超過 4 MB；請縮小圖片後再匯入。|Objects on cloud boards are limited to 4 MB each; shrink the image and try again.
 返回清單|Back to list
-成員|Members
-唯讀連結|Read-only links
-可編輯|Can edit
-僅檢視|Can view
-對方的電子郵件|Their email address
-權限|Permission
-加入|Add
-對方須先登入過本站。加入後會出現在對方的雲端白板清單，不會寄送通知信。|They must have signed in here before. The board then appears in their cloud list; no email is sent.
-移除|Remove
+可以編輯|Can edit
+只能看|View only
+建立可編輯連結|Create editing link
+建立唯讀連結|Create view-only link
+拿到連結的人不用登入就能打開白板。可編輯連結也能刪除內容，請只給信任的人。|Anyone with a link can open the board without signing in. An editing link can also delete content, so give it only to people you trust.
+有效的連結|Active links
+分享連結|Share link
+連結只會顯示這一次，請現在複製。|The link is shown only once. Copy it now.
 有效期限|Link expiry
 1 天後到期|Expires in 1 day
 7 天後到期|Expires in 7 days
 30 天後到期|Expires in 30 days
 90 天後到期|Expires in 90 days
-建立連結|Create link
-唯讀分享連結|Read-only share link
 複製連結|Copy link
 已複製連結。|Link copied.
-無法自動複製，請手動複製連結。|Could not copy automatically. Please copy the link manually.
-任何人拿到連結都能檢視，不必登入。連結只會顯示這一次。|Anyone with the link can view without signing in. The link is shown only once.
 到期|Expires
 撤銷|Revoke
 正在開啟上次的雲端白板…|Opening your last cloud board…
@@ -793,27 +790,20 @@ Importer 結果缺少 elements。|The importer result has no elements.
 瀏覽器裡沒有這張白板的存檔。|IndexedDB has no saved board.
 瀏覽器資料庫被其他分頁占用。|IndexedDB is blocked.
 瀏覽器資料庫存取失敗。|IndexedDB transaction failed.
-登入已失效，請重新登入。|Unauthorized.
-雲端登入尚未設定。|Authentication is not configured.
-雲端尚未設定允許的網址。|Authentication origins are not configured.
+同步碼無效。|Unauthorized.
 雲端儲存尚未設定。|Cloud board storage is not configured.
 這個網址不能使用雲端功能。|Origin is not allowed.
 雲端服務無法完成這個操作。|The request could not be completed.
 雲端不支援這個操作。|Method not allowed.
 找不到這個白板。|Board not found.
 找不到這個項目。|Not found.
-只有擁有者可以這麼做。|Owner access is required.
 白板數量已達上限。|Board limit reached.
+這個網路今天建立的白板太多了，請明天再試。|Too many new boards from this network today.
+連結只能是可編輯或唯讀。|A link must allow editing or viewing.
 白板清單的位置無效。|Board list offset is invalid.
 送出的資料過大。|Request body is too large.
 送出的資料格式錯誤。|Invalid JSON body.
 白板已刪除，但內容尚未清除完畢。請再刪除一次。|Board access is revoked, but stored content cleanup failed. Retry deletion to finish cleanup.
-請輸入有效的電子郵件。|Enter a valid email address.
-找不到已驗證這個電子郵件的帳號。|No account with that verified email was found.
-權限只能是編輯者或檢視者。|Role must be editor or viewer.
-擁有者不需要加入成員。|The owner does not need a member entry.
-找不到這位成員，請先用電子郵件加入。|Member not found. Add members by verified email first.
-成員人數已達上限。|Board member limit reached.
 分享連結無效或已過期。|Share link is invalid or expired.
 分享連結的期限須為 1 到 90 天。|Link expiry must be between 1 and 90 days.
 分享連結數量已達上限。|Active share link limit reached.
@@ -831,6 +821,7 @@ const PREFIXES = [
     ["匯入失敗：", "Import failed: "],
     ["無法開啟上次的雲端白板：", "Could not open your last cloud board: "],
     ["無法開啟分享白板：", "Could not open shared board: "],
+    ["無法載入雲端清單：", "Could not load cloud boards: "],
     ["樹的資料無效：", "Saved tree data is invalid: "],
     ["未知的圖輸入格式：", "Unknown graph input format: "],
     ["不支援的白板物件類型：", "Unsupported board item type: "],
@@ -881,7 +872,6 @@ function translateLine(value, locale) {
         if ((match = value.match(/^第 (\d+) 行鄰居編號須介於 (\d+) 至 (\d+)。$/))) return "Neighbor IDs on line " + match[1] + " must be between " + match[2] + " and " + match[3] + ".";
         if ((match = value.match(/^未同步草稿：(.+)$/))) return "Unsynced draft: " + match[1];
         if ((match = value.match(/^確定清除「(.+)」的未同步草稿？此操作無法復原。$/))) return "Clear unsynced draft “" + match[1] + "”? This cannot be undone.";
-        if (value.startsWith("無法載入雲端清單（") && value.endsWith("）。仍可下載本機草稿。")) return "Could not load cloud boards (" + translateLine(value.slice("無法載入雲端清單（".length, -"）。仍可下載本機草稿。".length), locale) + "). The local draft is still available to download.";
         if (value.includes("；新白板的清理尚未完成：")) {
             const parts = value.split("；新白板的清理尚未完成：");
             return translateLine(parts[0], locale) + "; cleanup of the new board is still pending: " + translateLine(parts[1], locale);
@@ -973,7 +963,6 @@ function translateLine(value, locale) {
         if ((match = value.match(/^Neighbor IDs on line (\d+) must be between (\d+) and (\d+)\.$/))) return "第 " + match[1] + " 行鄰居編號須介於 " + match[2] + " 至 " + match[3] + "。";
         if ((match = value.match(/^Unsynced draft: (.+)$/))) return "未同步草稿：" + match[1];
         if ((match = value.match(/^(\d+) nodes? (?:are|is) unreachable from the root\.$/))) return "有 " + match[1] + " 個節點無法從根節點到達。";
-        if (value.startsWith("Could not load cloud boards (") && value.endsWith("). The local draft is still available to download.")) return "無法載入雲端清單（" + translateLine(value.slice("Could not load cloud boards (".length, -"). The local draft is still available to download.".length), locale) + "）。仍可下載本機草稿。";
         if (value.includes("; cleanup of the new board is still pending: ")) {
             const parts = value.split("; cleanup of the new board is still pending: ");
             return translateLine(parts[0], locale) + "；新白板的清理尚未完成：" + translateLine(parts[1], locale);
@@ -1028,9 +1017,6 @@ export function translateText(value, locale = "en") {
     return text.split("\n").map(translate).join("\n");
 }
 
-/** Clerk's sign-in window brings its own texts; translating them again turned "Continue" into something else. */
-const FOREIGN_UI = "#clerk-components, [class^='cl-'], [class*=' cl-'], ";
-
 /** The language picked in the settings, else the browser's: Chinese of any kind means zh-TW, otherwise English. */
 export function detectLocale(stored, languages) {
     if (stored === "zh-TW" || stored === "en") return stored;
@@ -1070,12 +1056,12 @@ class I18n {
     }
 
     shouldSkip(element) {
-        return !element || Boolean(element.closest(FOREIGN_UI + "script, style, textarea, code, pre, [contenteditable='true'], [data-no-i18n], .md-render-container, .layer-name, .whiteboard-user-content"));
+        return !element || Boolean(element.closest("script, style, textarea, code, pre, [contenteditable='true'], [data-no-i18n], .md-render-container, .layer-name, .whiteboard-user-content"));
     }
 
     shouldSkipAttributes(element, name = null) {
         if (!element) return true;
-        if (element.closest(FOREIGN_UI + "script, style, code, pre, [contenteditable='true'], [data-no-i18n], .whiteboard-user-content")) return true;
+        if (element.closest("script, style, code, pre, [contenteditable='true'], [data-no-i18n], .whiteboard-user-content")) return true;
         const layerName = element.closest('.layer-name');
         if (layerName && (layerName !== element || (name && name !== 'aria-label'))) return true;
         return Boolean(element.closest('.md-render-container'));

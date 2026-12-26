@@ -1,17 +1,16 @@
-# 白板帳號、分享與多人協作實作規劃
+# 雲端白板、分享與多人協作實作規劃
 
-> 狀態：程式已完成並在本機以真正的 Worker（`wrangler dev`）和兩個瀏覽器驗證過：另存雲端、跨裝置開啟、即時同步、個人復原、成員與唯讀連結權限、斷線與伺服器重啟後恢復。尚未部署到正式的 Cloudflare 與 Clerk 帳號；部署步驟見 `server/DEPLOYMENT.md`。
+> 狀態：程式已完成並在本機以真正的 Worker（`wrangler dev`）和兩個瀏覽器驗證過：另存雲端、跨裝置開啟、即時同步、個人復原、可編輯與唯讀連結的權限、斷線與伺服器重啟後恢復。尚未部署到正式的 Cloudflare 帳號；部署步驟見 `server/DEPLOYMENT.md`。
 >
 > 本文件保留設計理由與權限規則。「現況／進度」章節已移除，目前行為以程式與 `server/e2e.mjs` 為準。
 
 ## 1. 目標與第一版界線
 
-- 免登入仍能建立、編輯、匯入／匯出本機白板。
-- 登入後可將**使用者明確選擇**的白板另存到雲端，在「我的白板」跨裝置開啟。
-- 擁有者可邀請指定帳號為 `editor` 或 `viewer`；可移除成員。
-- 擁有者可建立可撤銷、可到期的**唯讀分享連結**。持連結者可以不登入，但不能寫入、改權限或列出其他白板。
-- 有編輯權的成員能即時協作；游標／在線狀態是暫時資料，內容則持久保存。
-- 第一版**不做**匿名編輯連結、團隊／組織、公開搜尋、留言、檔案附件、完整版本歷史或保證離線編輯。這些不應拖延權限正確性。
+- 不用雲端也能建立、編輯、匯入／匯出本機白板。
+- 沒有帳號。使用者可將**明確選擇**的白板另存到雲端；瀏覽器此時產生一組同步碼，在其他裝置輸入它就能開啟同樣的白板。
+- 擁有者可建立可撤銷、可到期的分享連結，分為**可編輯**與**唯讀**。持連結者不能管理連結、改名、刪除白板或列出其他白板；唯讀者另外不能寫入。
+- 有編輯權的人能即時協作；游標／在線狀態是暫時資料，內容則持久保存。
+- 第一版**不做**帳號、指定成員、團隊／組織、公開搜尋、留言、檔案附件、完整版本歷史或保證離線編輯。這些不應拖延權限正確性。
 - 保留現有 JSON／PNG 匯出；雲端保存不應是唯一的資料取回方式。
 
 ## 2. 架構與資料流
@@ -21,10 +20,10 @@
 
 雲端模式：Canvas/App → 統一白板操作層 → Y.Doc ↔ Worker ↔ 每板 Durable Object/SQLite
                                       │          │
-                                      │          └→ D1：白板索引、成員、分享連結
+                                      │          └→ D1：白板索引、分享連結、建立次數
                                       └→ 暫時 presence：游標／在線狀態（只轉送，不儲存）
 
-Clerk：確認登入身分；Worker：針對每個 boardId 決定是否可讀、可寫、可管理。
+同步碼或連結：說明來者是誰；Worker：針對每個 boardId 決定是否可讀、可寫、可管理。
 ```
 
 這是**建議採用的架構**，不是現有部署狀態。D1 管跨白板查詢和權限索引；Durable Object 以不可猜測的 `boardId` 定位一塊白板並保存 Yjs 更新。不可再把使用者輸入的房間名稱當權限，也不可用固定的 `default-room`。身分驗證和白板授權是兩道不同的檢查。
@@ -46,25 +45,25 @@ Yjs 的巢狀共享型別與 `UndoManager` 規則請以[共享型別文件](http
 
 | 表 | 主要欄位 | 約束／用途 |
 | --- | --- | --- |
-| `boards` | `id`, `owner_user_id`, `title`, `created_at`, `updated_at`, `deleted_at`, `cleanup_pending`, `schema_version` | `id` 為隨機不透明 ID；列表依 owner/member 查詢；刪除先封鎖並標記，DO 清除失敗時 owner 可重試，完成後清除 pending 狀態。 |
-| `board_members` | `board_id`, `user_id`, `email_address`, `role`, `created_at` | 唯一鍵 `(board_id,user_id)`；僅由 owner 以 Clerk 已驗證 email 加入既有帳號，`role` 僅 `editor/viewer`，owner 由 `boards` 決定。 |
-| `share_links` | `id`, `board_id`, `token_hash`, `expires_at`, `revoked_at`, `created_at` | 第一版角色固定 `viewer`；資料庫只存權杖雜湊，原始權杖只在建立時展示。 |
+| `boards` | `id`, `owner_user_id`, `title`, `created_at`, `updated_at`, `deleted_at`, `cleanup_pending`, `schema_version` | `id` 為隨機不透明 ID；列表依 owner 查詢；刪除先封鎖並標記，DO 清除失敗時 owner 可重試，完成後清除 pending 狀態。 |
+| `board_creations` | `network_hash`, `day`, `count` | 每個網路當天建立的白板數。只存 IP 位址加上日期的雜湊，隔天刪除。 |
+| `share_links` | `id`, `board_id`, `role`, `token_hash`, `expires_at`, `revoked_at`, `created_at` | `role` 為 `editor` 或 `viewer`；資料庫只存權杖雜湊，原始權杖只在建立時展示。 |
 
-帳號身分使用 Clerk 穩定 user ID，不以可變 email 當主鍵。刪除帳號／白板時須處理成員關係、連結和實際內容的保留期或刪除流程；這項政策在上線前確認。D1 需新增遷移檔、開發／正式環境綁定及最小權限設定，不把金鑰提交到 Git。[Cloudflare D1 Worker 綁定文件](https://developers.cloudflare.com/d1/worker-api/d1-database/)
+`owner_user_id` 是同步碼的 SHA-256 雜湊，不含伺服器密鑰，所以更換密鑰不會失去白板；同步碼有 125 位元的隨機性，無法從雜湊猜回。弄丟同步碼無法復原，介面必須說清楚。D1 需新增遷移檔、開發／正式環境綁定及最小權限設定，不把金鑰提交到 Git。[Cloudflare D1 Worker 綁定文件](https://developers.cloudflare.com/d1/worker-api/d1-database/)
 
 ### API 與權限契約草案
 
 | 路徑／動作 | 身分 | 權限／結果 |
 | --- | --- | --- |
-| `GET /api/boards`, `POST /api/boards` | Clerk 使用者 | 只列自己擁有或加入的板；新建板 owner 為本人。 |
-| `GET /api/boards/:id` | owner/editor/viewer，或有效唯讀連結 | 回傳允許檢視的中繼資料，不洩漏成員信箱、權杖雜湊或其他板。 |
+| `GET /api/boards`, `POST /api/boards` | 同步碼 | 只列這組同步碼擁有的板；新建板 owner 為這組同步碼。每組碼與每個網路每天都有上限。 |
+| `GET /api/boards/:id` | owner | 回傳中繼資料，不洩漏權杖雜湊或其他板。 |
 | `PATCH/DELETE /api/boards/:id` | owner | 改名／刪除；刪除後拒絕新連線並關閉既有連線。 |
-| `GET/POST/PUT/DELETE /api/boards/:id/members` | owner | 列出／以已驗證 email 加入既有帳號（不寄送通知信）／調整角色／移除成員。 |
-| `GET/POST/DELETE /api/boards/:id/links` | owner | 列出／建立／撤銷唯讀連結；可設定到期時間。 |
-| `POST /api/boards/:id/connect-ticket` | 有效板級身分或唯讀連結 | 驗證後給短效、限板、限角色的單次 WebSocket ticket。 |
+| `GET/POST/DELETE /api/boards/:id/links` | owner | 列出／建立／撤銷可編輯或唯讀連結；可設定到期時間。 |
+| `POST /api/boards/:id/connect-ticket` | owner | 驗證後給短效、限板、限角色的單次 WebSocket ticket。 |
+| `POST /api/share/access` | 有效連結的權杖（放在內文） | 同上，角色由連結決定。 |
 | `GET /api/boards/:id/connect?ticket=...` | 有效 ticket | Worker 再次判權後轉到該板 DO；DO 綁定 `userId/role/ACL revision` 到 socket。 |
 
-API 名稱是建議草案，實作可調整，但每條路徑的驗證、授權和測試不可省略。HTTP 使用 Clerk 身分憑證；WebSocket 不能靠「前端把編輯按鈕藏起來」保護。避免把長效 Clerk token 放入 URL：URL 可能進入瀏覽器歷史、代理記錄或分析系統。短效 ticket 也需防重放，且不能成為繞過分享連結到期／撤銷的永久授權。Clerk 驗證須設定適用的來源限制並取出可信 user ID；以[Clerk request authentication 文件](https://clerk.com/docs/reference/backend/authenticate-request)核對實際 SDK API。
+API 名稱是建議草案，實作可調整，但每條路徑的驗證、授權和測試不可省略。HTTP 以 `Authorization` 標頭帶同步碼；WebSocket 不能靠「前端把編輯按鈕藏起來」保護。不可把同步碼放入 URL：URL 可能進入瀏覽器歷史、代理記錄或分析系統。短效 ticket 也需防重放，且不能成為繞過分享連結到期／撤銷的永久授權。分享連結的權杖放在 `#` 之後，瀏覽器不會送給網頁伺服器，開啟後立刻從網址列移除。
 
 Worker 在握手與**每則寫入訊息**都要區分 editor/viewer；唯讀連線只接受必要讀取協定，不能把 Yjs sync 寫入封包丟給可修改文件的 handler。不要信任 awareness 內客戶端自稱的 user ID、名稱或角色。變更權限／撤銷連結時通知 DO 關閉受影響 socket，並在重連時重新檢查；重啟或休眠後要能從 socket attachment 恢復最低必要授權資訊，再檢查有效性。Cloudflare 的 WebSocket 休眠會重建記憶體狀態，需依其[attachment 文件](https://developers.cloudflare.com/durable-objects/best-practices/websockets/)設計。對訊息大小、頻率、連線數、元素數和更新後文件大小設上限；儲存失敗時不能回報「已儲存」。
 
@@ -73,26 +72,26 @@ Durable Object 的更新壓縮、快照和故障復原必須先測過。現有 `
 ## 3. 使用者流程與 UI
 
 1. **本機**：首次進站直接使用；頂部顯示「本機白板」。本機資料仍保存在目前 localStorage 鍵，直到使用者主動另存雲端；不自動把私有內容上傳。
-2. **登入／另存雲端**：登入後可進「我的白板」。第一次另存時建立**新板**並複製目前內容，不自動合併、不清除本機原稿；成功後才切換雲端板。
+2. **另存雲端**：不用登入。第一次另存時產生同步碼並請使用者存好，同時建立**新板**並複製目前內容，不自動合併、不清除本機原稿；成功後才切換雲端板。
 3. **開啟雲端板**：明確顯示板名、角色及「連線中／已同步／離線／儲存失敗」。連線失敗不能讓使用者誤以為修改已寫入雲端；第一版可暫停雲端編輯並提供 JSON 匯出，而不是承諾未實作的離線合併。
-4. **分享**：owner 在對話框管理成員、複製唯讀連結、設定到期與撤銷。editor 可編輯但不能管理權限；viewer 不顯示可操作編輯工具，但後端仍須拒絕任何寫入。
-5. **協作**：顯示在線成員及游標（避免在畫布上遮住內容）；個人 undo 只撤銷自己的操作。切換板、登出、權限被撤銷時清理 provider、awareness 和本機敏感快取。
+4. **分享**：owner 在對話框建立可編輯或唯讀連結、設定到期與撤銷。editor 可編輯但不能管理權限；viewer 不顯示可操作編輯工具，但後端仍須拒絕任何寫入。
+5. **協作**：顯示在線的人及游標（避免在畫布上遮住內容）；個人 undo 只撤銷自己的操作。切換板、移除同步碼、連結被撤銷時清理 provider、awareness 和本機敏感快取。
 
-目前全站只有一個 autosave key。雲端模式不可繼續把多塊板寫到同一鍵；若要做本機快取，至少按 account ID + board ID 分隔，並定義登出／撤權時的清除政策。不要讓雲端板蓋掉匿名本機白板。
+目前全站只有一個 autosave key。雲端模式不可繼續把多塊板寫到同一鍵；若要做本機快取，至少按同步碼的本機 ID + board ID 分隔，並定義移除同步碼／撤權時的清除政策。不要讓雲端板蓋掉匿名本機白板。
 
 ## 4. 測試矩陣（至少）
 
 | 情境 | 期待 |
 | --- | --- |
-| 匿名本機、新帳號、登出後返回 | 本機功能仍可用；雲端內容不因登出而洩漏到另一帳號。 |
-| A 擁有板、B 未受邀、C 為 viewer、D 為 editor | B 拒絕讀／連接；C 可讀不可寫；D 可寫不可改分享；A 可管理。 |
+| 只用本機、第一次另存、移除同步碼 | 本機功能仍可用；移除同步碼後，這台裝置打不開它的白板。 |
+| A 擁有板、B 沒有連結、C 有唯讀連結、D 有可編輯連結 | B 拒絕讀／連接；C 可讀不可寫；D 可寫不可改分享；A 可管理。 |
 | 猜 board ID、竄改 `role`／awareness、重送過期 ticket | 都不能升權；拒絕結果不洩漏白板內容。 |
-| 撤銷分享連結、移除成員、板被刪除 | 新請求立即拒絕；已連線 socket 被終止或在下一次操作前重新判權。 |
+| 撤銷分享連結、連結到期、板被刪除 | 新請求立即拒絕；已連線 socket 被終止或在下一次操作前重新判權。 |
 | 雙人同時移動／改文字／改矩陣格／改圖邊／改樹邊 | 文件收斂，不漏元素、不整板覆寫；符合預定同欄位衝突語義。 |
 | A 改動、B 改動、A undo/redo | A 只影響自己追蹤的 transaction；雙方畫面一致。 |
 | Worker 休眠／重建、100+ 次更新、SQLite 壓縮、網路中斷 | 重連後完整恢復；寫入失敗不顯示已儲存。 |
 | 本機板另存雲端、切換兩板、匯出 JSON 再匯入 | 原本機稿保留；板間內容與 localStorage 不串版。 |
-| 切換 Clerk 帳號／外部登出時仍開著雲端板 | 離開舊帳號的雲端板；已確認內容安全切回本機，未確認修改留在舊帳號專屬快取並提示。 |
+| 換成另一組同步碼時仍開著雲端板 | 開著的板繼續以原本的同步碼連線；清單改為新碼的白板，舊碼可以換回。 |
 
 ## 同步協定的注意事項
 
@@ -105,7 +104,6 @@ Durable Object 的更新壓縮、快照和故障復原必須先測過。現有 `
 
 ## 5. 參考資料
 
-- [Clerk request authentication](https://clerk.com/docs/reference/backend/authenticate-request)
 - [Yjs shared types](https://docs.yjs.dev/getting-started/working-with-shared-types)／[Yjs UndoManager](https://docs.yjs.dev/api/undo-manager)
 - [Cloudflare D1 Worker API](https://developers.cloudflare.com/d1/worker-api/d1-database/)
 - [Cloudflare Durable Object WebSocket hibernation](https://developers.cloudflare.com/durable-objects/best-practices/websockets/)

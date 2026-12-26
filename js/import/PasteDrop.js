@@ -81,7 +81,7 @@ export class PasteDropController {
         return this.service.readOnly || Boolean(target?.closest?.(EDITABLE)) ||
             Boolean(app._pendingElementDialogElement || app._textEditing || app._inlineEdit) ||
             Boolean(app._selectedMatrixWithCells?.()) ||
-            Boolean(document.querySelector?.('.modal-overlay, #settings-modal.open'));
+            Boolean(document.querySelector?.('.modal-overlay, #settings-modal.open, .cloud-modal:not([hidden])'));
     }
 
     /** From the app's Ctrl+V keydown. Returns true when the native paste event will handle it. */

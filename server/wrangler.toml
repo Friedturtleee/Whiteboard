@@ -17,4 +17,9 @@ new_sqlite_classes = ["WhiteboardRoom"]
 [observability]
 enabled = true
 
+# Only what the code itself logs. The log of every request would keep the visitors' IP addresses.
+[observability.logs]
+enabled = true
+invocation_logs = false
+
 # setup-cloud.cmd creates the D1 database and adds its [[d1_databases]] block below.

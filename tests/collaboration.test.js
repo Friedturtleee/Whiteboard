@@ -644,20 +644,23 @@ test('a change by someone else ends a drag of a node, whose return would undo th
     assert.deepEqual([cancelled, ann.get('g').color], [1, '#ff0000']);
 });
 
-test('a role that changed while the line was down is noticed when it comes back', async t => {
+test('access that ended while the line was down is noticed when it comes back, a broken line is not that', async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const { clients: [ann] } = await openBoard(t, 1);
-    for (const role of ['owner', 'viewer']) {
+    for (const [status, expected] of [[200, ['connecting', ['next']]], [404, ['revoked', ['discarded']]], [401, ['revoked', ['discarded']]], [503, ['connecting', []]]]) {
         const boards = Object.assign(Object.create(CloudBoards.prototype), {
-            app: ann.app, isCloudBoard: true, activeUserId: 'u', clerkIdentityRevision: 1, clerk: { user: { id: 'u' } }, guestShareToken: null,
-            activeBoard: { id: 'b1' }, reconnectDelay: 1, _renderStatus() {}, _api: async () => ({ ticket: 'next', board: { role } })
+            app: ann.app, isCloudBoard: true, access: { userId: 'guest', shareToken: 'token' },
+            activeBoard: { id: 'b1', role: 'editor' }, reconnectDelay: 1, _renderStatus() {},
+            _api: async () => { if (status !== 200) throw Object.assign(new Error('No.'), { status }); return { ticket: 'next' }; }
         });
         const seen = [];
-        const connection = boards.connection = { role: 'owner', status: 'connecting', reconnect: ticket => seen.push(ticket), discardPending: () => seen.push('discarded') };
+        const connection = boards.connection = { status: 'connecting', reconnect: ticket => seen.push(ticket), discardPending: () => seen.push('discarded') };
         await boards.reconnect(connection);
         t.mock.timers.tick(5);
         await new Promise(resolve => setImmediate(resolve));
-        assert.deepEqual([connection.status, seen], role === 'owner' ? ['connecting', ['next']] : ['revoked', ['discarded']]);
+        assert.deepEqual([connection.status, seen], expected, status);
+        assert.equal(boards.reconnectTimer === null, status !== 503, 'only a broken line is tried again');
+        clearTimeout(boards.reconnectTimer);
     }
 });
 

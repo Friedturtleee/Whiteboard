@@ -346,6 +346,11 @@ export class BoardCollaboration {
         if (keys.length) this.pendingUpdates?.remove(keys);
     }
 
+    /** Keys of the records whose edits are on screen now. */
+    get recordsOnScreen() {
+        return [this.pendingUpdates?.key, ...this.unsentRecords.filter(record => record.applied).map(record => record.key)];
+    }
+
     /** Write the unconfirmed edits to disk. Resolves to true when nothing would be lost by closing the tab. */
     async savePending() {
         clearTimeout(this.savePendingTimer);
@@ -863,6 +868,8 @@ export class BoardCollaboration {
         this.outbox = [];
         clearTimeout(this.savePendingTimer);
         this.savePendingTimer = null;
+        // The draft found no room, so the records are the only copy on disk. A new link to the board still delivers them.
+        if (this.app.cloudBoards?.draftUnsaved && this.closeReason !== 'rejected') return;
         // Records that were never applied (opened as a viewer) are not part of what was refused.
         const keys = this.unsentRecords.filter(record => record.applied).map(record => record.key);
         this.unsentRecords = this.unsentRecords.filter(record => !record.applied);
