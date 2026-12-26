@@ -81,6 +81,15 @@ function editToml(edit) {
     fs.writeFileSync(TOML, edit(text.replace(/\r\n/g, '\n')).replace(/\n/g, newline));
 }
 
+/** The first run downloads Wrangler. Do that visibly: every later step would wait for it in silence. */
+function prepareWrangler() {
+    step('準備 Cloudflare 的工具');
+    console.log('第一次執行要先下載，約一分鐘。請不要關閉視窗。');
+    if (!wrangler(['--version'], { allowFailure: true }).ok) {
+        throw new SetupError('Cloudflare 的工具無法執行，可能是上次下載到一半就中斷。請把上面的訊息傳給 Claude。');
+    }
+}
+
 async function signIn() {
     step('1/5 登入 Cloudflare');
     let account = parseJson(wrangler(['whoami', '--json'], { capture: true, allowFailure: true }).output);
@@ -180,6 +189,7 @@ try {
         const install = run(['npm', 'ci'], { stdio: 'inherit' });
         if (install.status !== 0) throw new SetupError('npm ci 失敗。');
     }
+    prepareWrangler();
     await signIn();
     prepareDatabase();
     const url = deploy();

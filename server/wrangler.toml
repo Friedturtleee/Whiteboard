@@ -23,3 +23,8 @@ enabled = true
 invocation_logs = false
 
 # setup-cloud.cmd creates the D1 database and adds its [[d1_databases]] block below.
+
+[[d1_databases]]
+binding = "DB"
+database_name = "whiteboard-metadata"
+database_id = "646b9232-8826-459d-ac52-5ec0962a8891"
