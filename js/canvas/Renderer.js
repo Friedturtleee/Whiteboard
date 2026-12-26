@@ -70,7 +70,7 @@ export class Renderer {
         };
     }
 
-    get isLive() { return Boolean((this._liveSet || this._transformLiveSet())?.size); }
+    get isLive() { return Boolean(this._liveElements()); }
 
     _loop() {
         this._rafId = null;
@@ -202,8 +202,8 @@ export class Renderer {
         const h = canvas.height;
         const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
 
-        const live = this._liveSet || this._transformLiveSet();
-        if (live && live.size && typeof document !== 'undefined') {
+        const live = this._liveElements();
+        if (live && typeof document !== 'undefined') {
             let ids = '';
             for (const el of live) ids += el.id + ',';
             const key = `${camera.x}|${camera.y}|${camera.zoom}|${w}|${h}|${dpr}|${ids}`;
@@ -241,15 +241,32 @@ export class Renderer {
         this._drawSelectionOverlay(ctx, dpr);
     }
 
+    /** The only elements that change until the current gesture ends (perhaps none), or null when anything may change. */
+    _liveElements() {
+        const live = this._liveSet || this._transformLiveSet();
+        if (live?.size) return live;
+        // A small board is painted directly: text may move by a fraction of a pixel in another bitmap (see SceneCache).
+        return this._scene.isHeavy ? this._gestureLiveSet() : null;
+    }
+
+    /** A selection box, a new edge, an element being drawn or a node being moved. */
+    _gestureLiveSet() {
+        const { selectionManager, _edgePreview, _creatingElement, _nodeDrag } = this.app, box = selectionManager.rubberBand;
+        if (_creatingElement) return new Set([_creatingElement]);
+        if (_nodeDrag?.started) return this._withConnectors(new Set([_nodeDrag.graph]));
+        return _edgePreview || box?.w || box?.h ? new Set() : null;
+    }
+
+    _withConnectors(elements) { return this.app._withConnectors?.(elements) || elements; }
+
     /** Elements being dragged / resized / rotated: only they change until the gesture ends. */
     _transformLiveSet() {
         const t = this.app?.transform;
         if (!t || !t.mode) return null;
-        const withConnectors = elements => this.app._withConnectors?.(elements) || elements;
         if (t.mode === 'drag' && Array.isArray(t.startPositions) && t.startPositions.length) {
-            return withConnectors(new Set(t.startPositions.map(position => position.el)));
+            return this._withConnectors(new Set(t.startPositions.map(position => position.el)));
         }
-        if ((t.mode === 'resize' || t.mode === 'rotate') && t.targetElement) return withConnectors(new Set([t.targetElement]));
+        if ((t.mode === 'resize' || t.mode === 'rotate') && t.targetElement) return this._withConnectors(new Set([t.targetElement]));
         return null;
     }
 

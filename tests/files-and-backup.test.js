@@ -364,7 +364,7 @@ function startPage({ session = new MemoryStorage() } = {}) {
     const [source] = [...read('index.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]).filter(text => text.includes('REFRESHED_KEY ='));
     const context = vm.createContext({
         document: {
-            readyState: 'complete', fonts: { ready: Promise.resolve() }, body: { appendChild(script) { page.script = script; } },
+            readyState: 'complete', fonts: { ready: Promise.resolve(), load: async () => [] }, querySelectorAll: () => [], body: { appendChild(script) { page.script = script; } },
             getElementById: id => elements[id] ??= element(id), createElement: element
         },
         WHITEBOARD_FILES: { app: 'js/app.js', all: ['js/app.js'], version: '' }, sessionStorage: session, localStorage,
@@ -397,7 +397,7 @@ test('an app that fails late in its start is reloaded once; then the error scree
     assert.deepEqual([second.reloads, second.elements['error-overlay'].style.display], [0, 'flex']);
 
     const third = startPage({ session: first.session });
-    third.window.appInstance = third.window.__whiteboard = {};
+    third.window.appInstance = third.window.__whiteboard = { firstPicture: async () => {} };
     third.script.onload();
     assert.equal(third.session.length, 0, 'after a good start the next failure may reload again');
     assert.equal(third.messages.length, 1, 'and the worker keeps this version for offline use');
@@ -429,11 +429,11 @@ test('the page for missing addresses works at any depth', () => {
 test('the dev server survives odd addresses and serves nothing it should hide', async t => {
     const probe = http.createServer();
     await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
-    const { port } = probe.address();
+    const free = probe.address().port;
     await new Promise(resolve => probe.close(resolve));
-    const child = spawn(process.execPath, [fileURLToPath(new URL('../dev-server.mjs', import.meta.url)), String(port)], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const child = spawn(process.execPath, [fileURLToPath(new URL('../dev-server.mjs', import.meta.url)), String(free)], { stdio: ['ignore', 'pipe', 'inherit'] });
     t.after(() => child.kill());
-    await new Promise(resolve => child.stdout.once('data', resolve));
+    const [, port] = /localhost:(\d+)/.exec(await new Promise(resolve => child.stdout.once('data', resolve)));     // the next one if another program was faster
     const status = (path, host = 'localhost') => new Promise((resolve, reject) => {
         http.get({ host: '127.0.0.1', port, path, headers: { host: `${host}:${port}` } }, response => { response.resume(); resolve(response.statusCode); }).on('error', reject);
     });

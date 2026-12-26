@@ -206,6 +206,8 @@ Safari 會刪除七天沒有使用的網站資料，請記得下載備份。|Saf
 演算法逐步示範|Algorithm steps
 標記節點與邊|Mark nodes and edges
 清除標記|Clear marks
+索引|Indices
+不顯示|Hidden
 標記顏色|Mark colour
 整張圖的顏色|Colour of the whole graph
 整個矩陣的顏色|Colour of the whole matrix

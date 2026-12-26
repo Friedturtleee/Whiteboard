@@ -19,6 +19,7 @@ export class History {
         if (this.undoStack.length > this.maxSize) this.undoStack.shift();
         this.redoStack = [];
         this.app.cloudBoards?.connection?.markUndoBoundary?.();
+        this.app.renderer?.invalidateLiveCache?.();
         this.app._autosave?.();
     }
 
@@ -42,6 +43,7 @@ export class History {
             throw error;
         }
         this.redoStack.push(cmd);
+        this.app.renderer.invalidateLiveCache?.();     // a key can undo while a selection box is drawn
         this.app.renderer.markDirty();
         this.app._autosave?.();
     }
@@ -61,6 +63,7 @@ export class History {
             throw error;
         }
         this.undoStack.push(cmd);
+        this.app.renderer.invalidateLiveCache?.();     // a key can undo while a selection box is drawn
         this.app.renderer.markDirty();
         this.app._autosave?.();
     }

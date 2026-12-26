@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GRID_ALGORITHMS, gridAlgorithmProblem, gridStartName, runGridAlgorithm } from '../js/graph/GridAlgorithms.js';
 import { MatrixElement } from '../js/elements/MatrixElement.js';
+import { validateWhiteboardElement } from '../js/core/WhiteboardElementValidation.js';
 
 const grid = text => text.trim().split('\n').map(line => line.includes(' ') ? line.trim().split(' ') : [...line.trim()]);
 const usable = data => GRID_ALGORITHMS.filter(item => !gridAlgorithmProblem(item, { data })).map(item => item.id).join();
@@ -169,6 +170,36 @@ test('the largest grid stays quick to compute and to show', () => {
         assert.equal(steps.at(-1).cells.size, 1600);
     }
     assert.ok(performance.now() - started < 2000);
+});
+
+test('the sentences count from 0 when the matrix shows such indices', () => {
+    const text = (id, input) => runGridAlgorithm(id, input).steps.map(step => step.text.zh + step.text.en).join('\n');
+    const maze = grid('S.\n#E'), row = grid('1 3 5 7 9');
+    assert.match(text('bfs', { data: maze }), /從 \(1, 1\) 開始[^]*終點 \(2, 2\)/);
+    assert.match(text('bfs', { data: maze, base: 0 }), /從 \(0, 0\) 開始[^]*終點 \(1, 1\)/);
+    assert.match(text('minpath', { data: row, base: 0 }), /dp\[0\]\[4\] = /);
+    assert.match(text('kadane', { data: grid('-1 3 5'), base: 0 }), /第 1～2 格/);
+    const search = text('binary', { data: row, start: '0,4', base: 0 });
+    assert.match(search, /l = 0，r = 4[^]*m = \(0 \+ 4\) \/ 2 = 2，a\[2\] = 5 太小[^]*l = 3。[^]*m = \(3 \+ 4\) \/ 2 = 3，a\[3\] = 7/);
+    assert.match(text('binary', { data: row, start: '0,0' }), /l = 1，r = 5[^]*m = \(1 \+ 5\) \/ 2 = 3，a\[3\] = 5 太大[^]*r = 2。/);
+    assert.equal(gridStartName('bfs', { data: maze, base: 0 }), '(0, 0)');
+});
+
+test('indices of a matrix: kept in the file, both kinds only for a table, and checked when read', () => {
+    const matrix = new MatrixElement(), written = [];
+    const ctx = new Proxy({}, { get: (_, name) => name === 'fillText' ? text => written.push(text) : name === 'measureText' ? text => ({ width: text.length * 6 })
+        : name === 'getTransform' ? undefined : () => {}, set: () => true });
+    const drawn = (text, indexBase) => { written.length = 0; matrix.setFromText(text); matrix.indexBase = indexBase; matrix.draw(ctx, { zoom: 1 }); return written.join(''); };
+    assert.deepEqual([drawn('a b\nc d', 0), drawn('a b c', 1), drawn('a b', null)], ['abcd0101', 'abc123', 'ab']);
+    matrix.indexBase = 0;
+    const saved = JSON.parse(JSON.stringify(matrix.serialize()));
+    assert.equal(new MatrixElement().deserialize(saved).indexBase, 0);
+    validateWhiteboardElement(saved);
+    assert.throws(() => validateWhiteboardElement({ ...saved, indexBase: '0' }));
+    // Hidden, the file is the same as before there were indices; undo and other people hide them by that.
+    matrix.indexBase = null;
+    assert.equal('indexBase' in matrix.serialize(), false);
+    assert.equal(new MatrixElement().deserialize(saved).deserialize(matrix.serialize()).indexBase, null);
 });
 
 test('marks of a matrix follow its size, and an overlay is never saved', () => {

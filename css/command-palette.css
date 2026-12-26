@@ -1,7 +1,7 @@
 /* Ctrl+K (js/ui/CommandPalette.js) */
 .command-overlay { align-items: flex-start; padding-top: min(14vh, 120px); }
 .command-palette {
-    display: flex; flex-direction: column; width: min(560px, calc(100vw - 16px)); max-height: min(60dvh, 480px); overflow: hidden;
+    display: flex; flex-direction: column; width: min(560px, calc(100vw - 16px)); max-height: min(60dvh, 480px, var(--free-height) - 136px); overflow: hidden;
     background: var(--bg-panel); border: 1px solid var(--border-color); border-radius: var(--radius-panel); box-shadow: var(--shadow-panel);
 }
 .command-palette:focus { outline: none; }

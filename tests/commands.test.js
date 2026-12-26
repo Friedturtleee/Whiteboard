@@ -139,6 +139,9 @@ test('Delete clears cells only when the matrix is the only selected object', () 
     app.selectionManager.select(matrix);
     press(app, 'Delete', 'Delete');
     assert.deepEqual(matrix.data, [['', '2']]);
+    assert.deepEqual([...matrix.selectedCells], ['0,0'], 'a new value can be typed right away');
+    press(app, 'Delete', 'Delete');
+    assert.deepEqual([app.elements.length, matrix.selectedCells.size, app.history.undoStack.length], [2, 0, 1], 'an empty cell: only lets go of it');
     matrix.selectedCells = new Set(['0,1']);
     press(app, 'a', 'KeyA', { ctrlKey: true });
     press(app, 'Delete', 'Delete');

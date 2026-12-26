@@ -236,6 +236,7 @@ export class DataEditorModule {
 
     _showDataStructureDialog(element, isNew = false) {
         const isMatrix = element.type === 'matrix';
+        if (isMatrix && isNew) element.indexBase = this._usualIndexBase();
         const { title, icon } = {
             matrix: { title: '矩陣', icon: 'grid_on' }, stack: { title: '堆疊', icon: 'layers' }, queue: { title: '佇列', icon: 'view_column' }
         }[element.type];

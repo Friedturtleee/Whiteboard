@@ -2,7 +2,7 @@
 #right-panels {
     position: absolute;
     top: 10px;
-    bottom: var(--edge);
+    bottom: max(var(--edge), calc(var(--keyboard) + 8px));
     right: var(--edge);
     width: 228px;
     display: flex;
@@ -478,7 +478,7 @@ button:disabled { opacity: 0.45; cursor: default; }
     align-items: center;
     justify-content: center;
     z-index: 2000;
-    padding: 16px;
+    padding: 16px 16px calc(16px + var(--keyboard));
     overflow-y: auto;
 }
 
@@ -489,7 +489,7 @@ button:disabled { opacity: 0.45; cursor: default; }
     padding: 0 20px 18px;
     width: 480px;
     max-width: 94vw;
-    max-height: calc(100dvh - 32px);
+    max-height: calc(var(--free-height) - 32px);
     overflow-y: auto;
     overscroll-behavior: contain;
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55);
@@ -894,6 +894,7 @@ button:disabled { opacity: 0.45; cursor: default; }
     .color-popover .color-hex { font-size: 16px; }
     .settings-row { min-height: 44px; font-size: 15px; }
     .settings-row input[type="checkbox"] { width: 24px; height: 24px; }
+    .settings-row select { min-height: 40px; }
     .dialog-close { width: 44px; height: 44px; }
     .dialog-close .material-symbols-outlined { font-size: 24px; }
     select, input[type="number"], input[type="text"] { font-size: 16px; }
@@ -907,7 +908,7 @@ button:disabled { opacity: 0.45; cursor: default; }
         position: fixed;
         left: 8px;
         right: 8px;
-        bottom: calc(var(--phone-bar) + 16px);
+        bottom: max(calc(var(--phone-bar) + 16px), calc(var(--keyboard) + 8px));
         width: auto;
         max-height: 45dvh;
     }
@@ -979,4 +980,12 @@ button:disabled { opacity: 0.45; cursor: default; }
     .algo-head, .algo-controls { flex-wrap: wrap; }
     .algo-range { order: -1; flex-basis: 100%; }
     .algo-text { font-size: 13px; }
+}
+/* Phones: as few rows as possible, so that the graph keeps the screen. The list is only as wide as the chosen name. */
+@media (max-width: 480px) {
+    #algorithm-player .algo-head > select { flex: 1 1 auto; field-sizing: content; }
+    .algo-controls { display: grid; grid-template-columns: repeat(4, 1fr) auto; justify-items: center; }
+    .algo-controls > * { grid-row: 2; }
+    .algo-controls > .algo-range, .algo-controls > .algo-keep { grid-row: 1; }
+    .algo-controls > .algo-range { grid-column: 1 / 5; width: 100%; }
 }

@@ -97,7 +97,9 @@ export class ImportUI {
             return;
         }
         const count = result.count > 1 ? ` ×${result.count}` : '';
-        const toast = this._toast(labelled('已匯入', result.label) + count, FEEDBACK_MS);
+        // Queries below a graph or an array are left out: say so.
+        const unread = Number.isInteger(result.unread) ? ` · ${i18n.t(`已忽略第 ${result.unread} 行起的資料`)}` : '';
+        const toast = this._toast(labelled('已匯入', result.label) + count + unread, FEEDBACK_MS);
         const alternatives = (result.alternatives || []).filter(item => this.service.registry.get(item.id));
         if (!toast || !alternatives.length || !this.service.canSwitchLast()) return;
         const group = element('span', { class: 'import-switch', role: 'group', 'aria-label': '改為其他匯入類型' },

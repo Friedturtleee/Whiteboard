@@ -4,7 +4,7 @@
     z-index: 900;
     top: 12px;
     right: 12px;
-    bottom: 12px;
+    bottom: calc(12px + var(--keyboard));
     width: min(var(--side-panel-width, 380px), calc(100vw - 24px));
     display: flex;
     flex-direction: column;
@@ -45,7 +45,7 @@ body.side-panel-open #right-panels { visibility: hidden; }
 
 @media (max-width: 640px) {
     /* Bottom sheet: the board stays visible above it. */
-    .side-panel { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; height: 52vh; }
+    .side-panel { top: auto; left: 8px; right: 8px; bottom: calc(8px + var(--keyboard)); width: auto; height: min(52vh, var(--free-height) - 130px); }
     .side-panel-grip { display: none; }
 }
 @media (pointer: coarse) {

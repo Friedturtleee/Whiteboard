@@ -1,9 +1,12 @@
 /**
- * Colouring the selected cells of a matrix ("visited", "on the path"…) and the entry to its step-by-step
- * algorithms. Marks are stored in `matrix.highlights` ({ 'r,c': '#rrggbb' }), a field boards always had.
+ * Colouring the selected cells of a matrix ("visited", "on the path"…), its row and column numbers and the entry to
+ * its step-by-step algorithms. Marks are stored in `matrix.highlights` ({ 'r,c': '#rrggbb' }), a field boards always had.
  * Installed onto App.prototype (see installAppModules in ./index.js).
  */
 import { MARK_COLORS } from '../ui/palette.js';
+
+const INDEX_KEY = 'wb_matrix_index';        // the last choice, for new matrices
+const baseOf = text => ({ 0: 0, 1: 1 })[text] ?? null;
 
 export class MatrixMarksModule {
     /** The only selected element, if it is a matrix that may be changed. */
@@ -20,6 +23,8 @@ export class MatrixMarksModule {
         const matrix = this._markableMatrix(), cells = [...(matrix?.selectedCells || [])];
         const marked = Boolean(matrix && Object.keys(matrix.highlights).length);
         document.getElementById('play-matrix-algorithm').hidden = !matrix?.rows;
+        document.getElementById('matrix-index').hidden = !matrix?.rows;
+        document.getElementById('matrix-index-base').value = String(matrix?.indexBase ?? '');
         document.getElementById('matrix-marks-head').hidden = !cells.length && !marked;
         document.getElementById('clear-matrix-marks').hidden = !marked;
         row.hidden = document.getElementById('matrix-marks-label').hidden = !cells.length;
@@ -51,6 +56,30 @@ export class MatrixMarksModule {
             const matrix = this._markableMatrix();
             if (matrix) this.algorithmPlayer.open(matrix, { near: matrix._activeCellKey });
         });
+        document.getElementById('matrix-index-base').addEventListener('change', event => {
+            const matrix = this._markableMatrix(), base = baseOf(event.target.value);
+            if (!matrix || matrix.indexBase === base) return;
+            this._setMatrixIndices(matrix, base);
+            try { localStorage.setItem(INDEX_KEY, event.target.value); } catch { /* private mode */ }
+        });
+    }
+
+    /** What was chosen last: whoever counts from 0 does so in the next matrix too. */
+    _usualIndexBase() {
+        try { return baseOf(localStorage.getItem(INDEX_KEY)); } catch { return null; }
+    }
+
+    _setMatrixIndices(matrix, base) {
+        const before = matrix.indexBase;
+        const apply = value => {
+            matrix.indexBase = value;
+            this._updateMatrixMarkControls();
+            this.algorithmPlayer?.refresh();        // its sentences count the same way
+            this.renderer.markDirty();
+        };
+        apply(base);
+        this.history.push({ description: 'Matrix indices', undo: () => apply(before), redo: () => apply(base) });
+        this._autosave();
     }
 
     /** Colour the selected cells; when all of them already have this colour, clear it. */

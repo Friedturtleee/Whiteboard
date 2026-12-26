@@ -20,7 +20,8 @@ export function searchableText(element) {
 
 /**
  * Every word of the query must occur in the label or the content. Better matches first: the label starts with
- * the query, a word of it does, it contains the query, only the content does. Equal ones keep their order.
+ * the query, a word of it does, it contains the query, only the content does. Equal ones keep their order;
+ * `isExtra` ones never come before a command that begins with the query too.
  */
 export function rankCommands(commands, query) {
     const wanted = fold(query).trim(), words = wanted.split(/\s+/).filter(Boolean);
@@ -29,7 +30,7 @@ export function rankCommands(commands, query) {
     commands.forEach((command, order) => {
         const label = fold(command.label), content = fold(command.content);
         if (!words.every(word => label.includes(word) || content.includes(word))) return;
-        const score = label.startsWith(wanted) ? 0 : label.split(/[\s/]+/).some(word => word.startsWith(words[0])) ? 1
+        const score = label.startsWith(wanted) && !command.isExtra ? 0 : label.split(/[\s/]+/).some(word => word.startsWith(words[0])) ? 1
             : words.every(word => label.includes(word)) ? 2 : 3;
         scored.push({ command, score, order });
     });
@@ -68,10 +69,18 @@ export class CommandPalette {
         const centre = () => app.camera.screenToWorld(app.canvas.clientWidth / 2, app.canvas.clientHeight / 2);
         const command = (icon, label, run, key = '') => ({ icon, label: i18n.t(label), run, key });
         const readOnly = app.cloudBoards?.isReadOnly;
-        const graph = app._markableGraph?.() || app._markableMatrix?.();
+        // The selected graph or matrix, or the only one there is: "dijkstra" and Enter plays it.
+        const playable = app.elements.filter(element => ['graph', 'matrix'].includes(element.type) && !element.hidden && !element.locked);
+        const graph = app._markableGraph?.() || app._markableMatrix?.() || (playable.length === 1 ? playable[0] : null);
+        const near = graph?._activeCellKey;
+        const algorithms = graph ? app.algorithmPlayer.algorithmsFor(graph).map(({ id, zh, en }) => ({
+            icon: 'play_circle', label: i18n.locale === 'zh-TW' ? zh : en, content: `${zh}\n${en}`, detail: i18n.t('逐步示範演算法'),
+            // "tree" and Enter still makes a tree instead of playing "Tree diameter".
+            searchOnly: true, isExtra: true, run: () => app.algorithmPlayer.open(graph, { near, algorithm: id })
+        })) : [];
         const data = app._inputTarget?.();
         const edit = readOnly ? [] : [
-            ...(graph ? [command('play_circle', '逐步示範演算法', () => app.algorithmPlayer.open(graph))] : []),
+            ...(graph ? [command('play_circle', '逐步示範演算法', () => app.algorithmPlayer.open(graph, { near }))] : []),
             command('hub', '圖 / 樹', () => { const { x, y } = centre(); app._createGraph(x, y); }, '4'),
             command('grid_on', '矩陣', () => { const { x, y } = centre(); app._createDataStructure('matrix', x - 60, y - 60); }, '1'),
             command('draw', '畫筆', tool('pen'), 'P'), command('ink_eraser', '橡皮擦', tool('eraser'), 'E'),
@@ -98,7 +107,8 @@ export class CommandPalette {
             command('download', '匯出 JSON', press('btn-export-json'), 'Ctrl+S'), command('image', '匯出 PNG', press('btn-export-png')),
             ...(cloudButton?.hidden ? [] : [command('cloud', '雲端白板', press('btn-cloud-boards'))]),
             command('settings', '設定', press('btn-settings')),
-            command('help', '快捷鍵', press('btn-shortcuts'), '?'), ...objects];
+            command('help', '快捷鍵', press('btn-shortcuts'), '?'),
+            ...(readOnly ? [] : algorithms), ...objects];
     }
 
     _goTo(element) {

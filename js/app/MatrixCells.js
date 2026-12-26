@@ -57,18 +57,25 @@ export class MatrixCellsModule {
             return;
         }
 
+        // Nothing to clear: let go of the cells, so that Delete once more removes the matrix itself.
+        if (selectedKeys.every(key => { const [r, c] = key.split(',').map(Number); return /^\u3000?$/.test(el.data[r][c] ?? ''); })) {
+            el.selectedCells.clear();
+            el._lastCellKey = null;
+            this._refreshUI();
+            return;
+        }
+
         const oldData = el.data.map(row => [...row]);
         const oldHighlights = { ...el.highlights };
 
         // Delete clears only the selected values. Row and column removal is
         // reserved for the explicit grid controls so an empty cell never
-        // changes the shape of the matrix.
+        // changes the shape of the matrix. The cells stay selected: the next
+        // thing typed is their new value.
         for (const key of selectedKeys) {
             const [r, c] = key.split(',').map(Number);
             el.data[r][c] = '';
         }
-        el.selectedCells.clear();
-        el._lastCellKey = null;
         el.updateTextFromData();
 
         const newData = el.data.map(row => [...row]);

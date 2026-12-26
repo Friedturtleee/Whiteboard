@@ -75,4 +75,6 @@
     --range-track: 4px;
     --phone-bar: calc(var(--tool-btn-size) + 10px);   /* height of the bottom toolbar on phones */
     --bottom-ui-offset: 64px;   /* distance from the bottom edge to the top of the zoom bar + gap */
+    --keyboard: 0px;            /* height of the on-screen keyboard over the page (watchKeyboard in js/ui/Interface.js) */
+    --free-height: calc(100dvh - var(--keyboard));
 }

@@ -422,7 +422,8 @@ export class GraphLayout {
         // Polish: structured layouts rarely need it, but stress layouts of
         // dense graphs and big leaf fans can leave a few close pairs.
         const margin = nodeRadius + 4;
-        GraphLayout._resolveOverlaps(nodesArr, minDistance, degrees);
+        // Only the coarse work here: the passes after it move nodes again and end with a full one.
+        GraphLayout._resolveOverlaps(nodesArr, minDistance, degrees, 40);
         // Dense neighborhoods can squeeze adjacent nodes until their edge is
         // hidden between the circles; keep every edge visibly long.
         GraphLayout._enforceEdgeLength(nodesArr, attractionFirstIndexes, attractionSecondIndexes,

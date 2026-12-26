@@ -14,6 +14,7 @@ import { StackElement } from '../js/elements/StackElement.js';
 import { TextElement } from '../js/elements/TextElement.js';
 import { CommandPalette } from '../js/ui/CommandPalette.js';
 import { translateText } from '../js/ui/I18n.js';
+import { keyboardHeight } from '../js/ui/Interface.js';
 import { LayerPanel } from '../js/ui/LayerPanel.js';
 import { PropertyEdit } from '../js/ui/PropertyEdit.js';
 import { readRecentColors, rememberColor } from '../js/ui/palette.js';
@@ -202,6 +203,15 @@ test('every message in the code exists in both languages', () => {
         }
     }
     assert.deepEqual(missing, []);
+});
+
+test('panels move up by the height of an on-screen keyboard, and by nothing else', () => {
+    const height = (height, more = {}) => keyboardHeight({ scale: 1, offsetTop: 0, height, ...more }, 844);
+    assert.equal(height(508), 336);
+    assert.equal(height(508, { offsetTop: 100 }), 236);     // iOS moved the page up to the text field
+    assert.equal(height(844), 0);
+    assert.equal(height(422, { scale: 2 }), 0);             // zoomed in with two fingers
+    assert.equal(keyboardHeight({ scale: 1, offsetTop: 0, height: 190 }, 390), 0);     // a phone on its side: no room for a panel
 });
 
 test('answers of the cloud service exist in Chinese', () => {

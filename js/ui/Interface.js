@@ -122,6 +122,31 @@ export function labelTooltipControls(root) {
     });
 }
 
+/** How much of the bottom of the page the on-screen keyboard covers, in CSS pixels. `viewport`: window.visualViewport. */
+export function keyboardHeight(viewport, pageHeight) {
+    if (Math.abs(viewport.scale - 1) > 0.01) return 0;       // zoomed into the page: that says nothing about a keyboard
+    const height = Math.round(pageHeight - viewport.offsetTop - viewport.height);
+    // Less than 240 px left (a phone on its side) is no room for a panel: the browser moves the page to the text instead.
+    return height > 0 && viewport.height >= 240 ? height : 0;
+}
+
+/** Phones and tablets lay their keyboard over the page without a resize. Panels and dialogs use --keyboard to stay above it. */
+function watchKeyboard() {
+    const viewport = window.visualViewport, root = document.documentElement;
+    let last = 0;
+    const update = () => {
+        const height = keyboardHeight(viewport, root.clientHeight);
+        if (height === last) return;
+        last = height;
+        root.style.setProperty('--keyboard', `${height}px`);
+        // The panel around the text field became shorter.
+        const field = document.activeElement;
+        if (height && field?.closest('.side-panel, .modal-dialog, .cloud-panel, #property-panel')) field.scrollIntoView({ block: 'nearest' });
+    };
+    viewport?.addEventListener('resize', update);
+    viewport?.addEventListener('scroll', update);
+}
+
 /** Labels, bounded tooltips, number steppers, shortcut help and collapsible panels for the canvas UI. */
 export function initInterface(app) {
     labelTooltipControls(document);
@@ -156,6 +181,7 @@ export function initInterface(app) {
     });
 
     initFileMenu(app);
+    watchKeyboard();
 
     // On phones the property panel is a drawer over the board, so it starts as just its header.
     const panel = document.getElementById('property-panel');

@@ -67,10 +67,12 @@ try {
     if (!response?.ok()) {
         throw new Error(`Whiteboard page returned HTTP ${response?.status() ?? 'no response'}.`);
     }
-    const cdnIntegrity = await page.evaluate(() => [...document.querySelectorAll(
-        'script[src^="https://cdn."], link[rel="stylesheet"][href^="https://cdn."]'
-    )].every(element => /^sha384-[A-Za-z0-9+/]+=*$/.test(element.integrity) &&
-        element.crossOrigin === 'anonymous'));
+    const cdnIntegrity = await page.evaluate(async () => {
+        await (await import('/js/elements/MarkdownLibraries.js')).loadMarkdownLibraries();
+        const files = [...document.querySelectorAll('script[src^="https://cdn"], link[rel="stylesheet"][href^="https://cdn"]')];
+        return files.length === 5 && files.every(element => /^sha384-[A-Za-z0-9+/]+=*$/.test(element.integrity) &&
+            element.crossOrigin === 'anonymous');
+    });
     if (!cdnIntegrity) {
         throw new Error('External CDN assets must use SHA-384 Subresource Integrity and anonymous CORS.');
     }

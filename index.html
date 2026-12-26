@@ -28,21 +28,21 @@
             core/LayerManager.js core/LayerNames.js core/LocalBoardIndex.js core/MarkdownEditing.js
             core/MatrixClipboard.js core/SelectionManager.js core/Serializer.js core/Snapping.js core/StoredBoard.js
             core/Transform.js core/WebFonts.js core/WhiteboardElementValidation.js elements/ImageElement.js
-            elements/MarkdownElement.js elements/MarkdownLayout.js elements/MatrixElement.js elements/MermaidElement.js
-            elements/PenElement.js elements/QueueElement.js elements/ShapeElement.js elements/StackElement.js
-            elements/TextElement.js graph/AlgorithmSteps.js graph/Algorithms.js graph/FlowAlgorithms.js
-            graph/GraphAutoLayout.js graph/GraphElement.js graph/GraphLayout.js graph/GraphRenderer.js
-            graph/GridAlgorithms.js graph/StructureGenerators.js graph/StructureInput.js graph/TestCases.js
-            graph/TreeAlgorithms.js import/ExternalBridge.js import/ImportInput.js import/ImportRegistry.js
-            import/ImportService.js import/ImportUI.js import/PasteDrop.js import/importers/boardImporter.js
-            import/importers/contentImporters.js import/importers/matrixImporter.js import/importers/structureImporter.js
-            import/index.js import/mediaUtils.js import/textUtils.js network/CloudBoards.js network/CloudIdentity.js
-            network/DialogParts.js network/SharePanel.js network/SyncCodePanel.js tools/EraserTool.js tools/PenTool.js
-            tools/ToolRegistry.js tools/index.js tree/TreeElement.js tree/TreeLayout.js tree/TreeParser.js
-            tree/TreeRenderer.js ui/AlgorithmPlayer.js ui/BrushCursor.js ui/ColorPalette.js ui/CommandPalette.js
-            ui/DataTextArea.js ui/Flyout.js ui/I18n.js ui/Interface.js ui/LayerPanel.js ui/Modal.js ui/PropertyEdit.js
-            ui/PropertyPanel.js ui/ShortcutKey.js ui/SidePanel.js ui/ToolOptions.js ui/ToolSettings.js ui/Toolbar.js
-            ui/palette.js vendor/perfect-freehand.js`;
+            elements/MarkdownElement.js elements/MarkdownLayout.js elements/MarkdownLibraries.js elements/MatrixElement.js
+            elements/MermaidElement.js elements/PenElement.js elements/QueueElement.js elements/ShapeElement.js
+            elements/StackElement.js elements/TextElement.js graph/AlgorithmSteps.js graph/Algorithms.js
+            graph/FlowAlgorithms.js graph/GraphAutoLayout.js graph/GraphElement.js graph/GraphLayout.js
+            graph/GraphRenderer.js graph/GridAlgorithms.js graph/StructureGenerators.js graph/StructureInput.js
+            graph/TestCases.js graph/TreeAlgorithms.js import/ExternalBridge.js import/ImportInput.js
+            import/ImportRegistry.js import/ImportService.js import/ImportUI.js import/PasteDrop.js
+            import/importers/boardImporter.js import/importers/contentImporters.js import/importers/matrixImporter.js
+            import/importers/structureImporter.js import/index.js import/mediaUtils.js import/textUtils.js
+            network/CloudBoards.js network/CloudIdentity.js network/DialogParts.js network/SharePanel.js
+            network/SyncCodePanel.js tools/EraserTool.js tools/PenTool.js tools/ToolRegistry.js tools/index.js
+            tree/TreeElement.js tree/TreeLayout.js tree/TreeParser.js tree/TreeRenderer.js ui/AlgorithmPlayer.js
+            ui/BrushCursor.js ui/ColorPalette.js ui/CommandPalette.js ui/DataTextArea.js ui/Flyout.js ui/I18n.js
+            ui/Interface.js ui/LayerPanel.js ui/Modal.js ui/PropertyEdit.js ui/PropertyPanel.js ui/ShortcutKey.js
+            ui/SidePanel.js ui/ToolOptions.js ui/ToolSettings.js ui/Toolbar.js ui/palette.js vendor/perfect-freehand.js`;
         var LAZY = `
             core/SharedElement.js core/TreeSourceValidation.js network/BoardCollaboration.js network/PendingUpdates.js
             network/Presence.js vendor/yjs.js`;
@@ -61,7 +61,7 @@
             modules.concat(list(LAZY)).forEach(function (name) { map['./js/' + name] = './js/' + name + version; });
             html += '<script type="importmap">' + JSON.stringify({ imports: map }) + '<\/script>';
         }
-        html += '<script src="js/cloud-config.js' + version + '"><\/script>';
+        html += '<script defer src="js/cloud-config.js' + version + '"><\/script>';
         list(STYLES).forEach(function (name) { html += '<link rel="stylesheet" href="css/' + name + '.css' + version + '">'; });
         modules.forEach(function (name) { html += '<link rel="modulepreload" href="js/' + name + version + '">'; });
         document.write(html);
@@ -79,21 +79,13 @@
     <meta name="theme-color" content="#1e1e1e">
     <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <!-- The start must not wait for other servers: a blocked or very slow one would leave the page blank for minutes. A
+         stylesheet for "print" holds nothing up; it applies once it is here. Markdown: js/elements/MarkdownLibraries.js -->
     <!-- crossorigin: sw.js can only tell a font stylesheet from an error page when it may read the status. -->
     <!-- Only the icons listed here are downloaded (the whole font is 4 MB). A new icon has to be added, in alphabetical order. -->
-    <link rel="stylesheet" id="icon-font" crossorigin="anonymous" href="https://fonts.googleapis.com/css2?display=block&family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,300..400,0,0&icon_names=account_tree,add,align_horizontal_center,align_horizontal_left,align_horizontal_right,align_vertical_bottom,align_vertical_center,align_vertical_top,arrow_right_alt,arrow_selector_tool,category,check,checklist,chevron_left,chevron_right,circle,close,cloud,cloud_upload,code,code_blocks,content_copy,content_paste_go,delete,difference,download,draft,drag_indicator,draw,edit,edit_note,error,expand_less,expand_more,first_page,fit_screen,flip_to_back,flip_to_front,folder_open,format_bold,format_italic,format_list_bulleted,format_list_numbered,format_quote,function,functions,grid_on,help,horizontal_distribute,hub,image,ink_eraser,input,keyboard_arrow_down,keyboard_arrow_up,layers,link,lock,lock_open,markdown,my_location,north_east,pan_tool,pause,pen_size_2,photo_library,play_arrow,play_circle,rectangle,redo,refresh,remove,schema,search,settings,table,table_rows,timeline,title,undo,vertical_distribute,view_column,view_week,visibility,visibility_off,warning">
+    <link rel="stylesheet" media="print" onload="this.media='all'" onerror="this.remove()" crossorigin="anonymous" href="https://fonts.googleapis.com/css2?display=block&family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,300..400,0,0&icon_names=account_tree,add,align_horizontal_center,align_horizontal_left,align_horizontal_right,align_vertical_bottom,align_vertical_center,align_vertical_top,arrow_right_alt,arrow_selector_tool,category,check,checklist,chevron_left,chevron_right,circle,close,cloud,cloud_upload,code,code_blocks,content_copy,content_paste_go,delete,difference,download,draft,drag_indicator,draw,edit,edit_note,error,expand_less,expand_more,first_page,fit_screen,flip_to_back,flip_to_front,folder_open,format_bold,format_italic,format_list_bulleted,format_list_numbered,format_quote,function,functions,grid_on,help,horizontal_distribute,hub,image,ink_eraser,input,keyboard_arrow_down,keyboard_arrow_up,layers,link,lock,lock_open,markdown,my_location,north_east,pan_tool,pause,pen_size_2,photo_library,play_arrow,play_circle,rectangle,redo,refresh,remove,schema,search,settings,table,table_rows,timeline,title,undo,vertical_distribute,view_column,view_week,visibility,visibility_off,warning">
     <!-- Interface, Markdown and code. Fonts that only some text objects use: js/core/WebFonts.js -->
-    <link rel="stylesheet" crossorigin="anonymous" href="https://fonts.googleapis.com/css2?display=swap&family=Chiron+GoRound+TC:wght@400..700&family=Inter:wght@400..700&family=JetBrains+Mono:wght@400..700">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.47/dist/katex.min.css"
-          integrity="sha384-nH0MfJ44wi1dd7w6jinlyBgljjS8EJAh2JBoRad8a3VDw2K69vfaaqm4WnR+gXtA" crossorigin="anonymous">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.2/styles/atom-one-dark.min.css"
-          integrity="sha384-oaMLBGEzBOJx3UHwac0cVndtX5fxGQIfnAeFZ35RTgqPcYlbprH9o9PUV/F8Le07" crossorigin="anonymous">
-    <script defer src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"
-            integrity="sha384-/TQbtLCAerC3jgaim+N78RZSDYV7ryeoBCVqTuzRrFec2akfBkHS7ACQ3PQhvMVi" crossorigin="anonymous"></script>
-    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.2/highlight.min.js"
-            integrity="sha384-pZ4gLQJIEk/VKnGk59xUSQK8Ne/erZQR9cpnPXPLB9iN1tXsVkRVfHYGdFYrSkv1" crossorigin="anonymous"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.47/dist/katex.min.js"
-            integrity="sha384-CwjPRVHTvLiMBFjEoij+QZViMV5rhTOIp7CJzl24JEqpRDA1sJFHVXXLURktbYYp" crossorigin="anonymous"></script>
+    <link rel="stylesheet" media="print" onload="this.media='all'" onerror="this.remove()" crossorigin="anonymous" href="https://fonts.googleapis.com/css2?display=swap&family=Chiron+GoRound+TC:wght@400..700&family=Inter:wght@400..700&family=JetBrains+Mono:wght@400..700">
 </head>
 <body>
     <!-- Loading Screen -->
@@ -297,6 +289,10 @@
             </div>
             <div id="matrix-selection-actions" hidden>
                 <button id="play-matrix-algorithm" type="button"><span class="material-symbols-outlined" aria-hidden="true">play_circle</span><span>逐步示範演算法</span></button>
+                <div class="panel-row" id="matrix-index" hidden>
+                    <label for="matrix-index-base">索引</label>
+                    <select id="matrix-index-base"><option value="">不顯示</option><option value="0">從 0 開始</option><option value="1">從 1 開始</option></select>
+                </div>
                 <p id="selected-cells-status" role="status"></p>
                 <div class="selection-action-buttons" id="selected-cells-buttons">
                     <button id="edit-selected-cells" type="button">編輯選取格</button>
@@ -786,7 +782,11 @@
             tryDismiss();
         }, 1500);
 
-        document.fonts.ready.then(() => {
+        // The font stylesheets do not block the page, so without them there would be no fonts to wait for yet.
+        Promise.all([...document.querySelectorAll('link[media="print"]')].map(link => new Promise(resolve => {
+            link.addEventListener('load', resolve);
+            link.addEventListener('error', resolve);
+        }))).then(() => document.fonts.load('24px "Material Symbols Outlined"')).then(() => document.fonts.ready).then(() => {
             clearTimeout(fontTimeout);
             setProgress(60, inChinese ? '字型就緒' : 'Fonts ready');
             fontsReady = true;
@@ -816,14 +816,13 @@
             try { sessionStorage.removeItem(REFRESHED_KEY); } catch { /* private mode */ }
             navigator.serviceWorker?.controller?.postMessage(window.WHITEBOARD_FILES);      // sw.js: keepVersion()
             setProgress(90, inChinese ? '初始化…' : 'Initializing…');
-            // A very large local board is read asynchronously; nothing may be drawn before it is there.
-            Promise.resolve(window.appInstance?.restoring).finally(() => {
+            Promise.resolve(window.appInstance?.firstPicture()).finally(() => {
                 appReady = true;
                 tryDismiss();
             });
         };
         script.onerror = () => startFailed(`A file of the application could not be loaded (${script.src}).`);
-        // The deferred libraries in <head> (Markdown, formulas, code colours) run before DOMContentLoaded.
+        // The app needs the whole page.
         if (document.readyState === 'loading') {
             document.addEventListener('DOMContentLoaded', () => document.body.appendChild(script), { once: true });
         } else document.body.appendChild(script);

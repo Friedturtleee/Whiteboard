@@ -12,6 +12,7 @@ import { Element } from '../core/Element.js';
 import { scanLines } from '../core/MarkdownEditing.js';
 import { i18n } from '../ui/I18n.js';
 import { layoutMarkdown, paintMarkdown, canLayoutMarkdown, getFontEpoch } from './MarkdownLayout.js';
+import { getLibraryEpoch, librariesPending, loadMarkdownLibraries } from './MarkdownLibraries.js';
 
 const MAX_LAYOUT_HEIGHT = 120_000;
 const MIN_RENDER_WIDTH = 80;
@@ -264,8 +265,8 @@ export class MarkdownElement extends Element {
                 const language = tag ? normalizeCodeLanguage(tag) : '';
                 const source = expandTabs(code.replace(/\n$/, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
                     .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&'));
-                const body = cached(highlightCache, MAX_CODE_BLOCKS, `${language}\n${source}`, () => {
-                    if (typeof hljs === 'undefined' || language === 'text') return escapeHTML(source);
+                const body = typeof hljs === 'undefined' ? escapeHTML(source) : cached(highlightCache, MAX_CODE_BLOCKS, `${language}\n${source}`, () => {
+                    if (language === 'text') return escapeHTML(source);
                     try {
                         if (!language) return hljs.highlightAuto(source, CODE_LANGUAGES.map(([id]) => id).filter(id => id !== 'text')).value;
                         return hljs.getLanguage(language) ? hljs.highlight(source, { language }).value : escapeHTML(source);
@@ -298,7 +299,8 @@ export class MarkdownElement extends Element {
         if (!canLayoutMarkdown()) return null;
         const hasText = Boolean(this.markdownText?.trim());
         const current = this._layout;
-        const epoch = getFontEpoch();
+        if (hasText) loadMarkdownLibraries();
+        const epoch = getFontEpoch() + getLibraryEpoch();
         if (current && current.text === this.markdownText && current.width === this.renderWidth &&
             current.fontSize === this.fontSize && current.epoch === epoch &&
             !current.waiting.some(entry => entry.ready)) return current;
@@ -340,8 +342,10 @@ export class MarkdownElement extends Element {
     _adoptHeight(height) {
         const change = Math.abs(height - this.height);
         // Another computer's fonts may differ by a pixel or two, and web fonts arrive late. Keeping the saved
-        // height then avoids meaningless edits on a shared board.
-        if (this._trustHeight && (document.fonts?.status === 'loading' || change <= Math.max(2, height * 0.03))) return;
+        // height then avoids meaningless edits on a shared board. The same goes for libraries that are not here yet,
+        // and for the font stylesheets of index.html ("print" until they arrive): before them no font is 'loading'.
+        if (this._trustHeight && (librariesPending() || document.fonts?.status === 'loading' ||
+            document.querySelector?.('link[media="print"]') || change <= Math.max(2, height * 0.03))) return;
         if (change > 0.01) this._setHeight(height);
     }
 

@@ -7,6 +7,7 @@
  * edit when the session ends (MarkdownElement.serialize, `_sharedDraft`).
  */
 import { MarkdownElement, CODE_LANGUAGES, normalizeCodeLanguage } from '../elements/MarkdownElement.js';
+import { loadMarkdownLibraries } from '../elements/MarkdownLibraries.js';
 import { HitTest } from '../canvas/HitTest.js';
 import { isImeKey } from '../core/InputMethod.js';
 import { openSidePanel, getOpenSidePanel } from '../ui/SidePanel.js';
@@ -139,6 +140,7 @@ export class MarkdownEditorModule {
         }
         getOpenSidePanel()?.confirm();
         if (!isNew && !this.elements.includes(el)) return;
+        loadMarkdownLibraries();
 
         const isCloud = Boolean(this.cloudBoards?.isCloudBoard);
         const { undoStack } = this.history;

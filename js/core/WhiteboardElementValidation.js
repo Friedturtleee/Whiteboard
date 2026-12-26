@@ -124,6 +124,7 @@ export function validateWhiteboardElement(ed) {
                 (typeof ed.inputText !== 'string' || ed.inputText.length > MAX_IMPORTED_TEXT_LENGTH)) ||
             (ed.cellSize !== undefined && (!Number.isFinite(ed.cellSize) || ed.cellSize <= 0 || ed.cellSize > MAX_CELL_SIZE)) ||
             (ed.fontSize !== undefined && (!Number.isFinite(ed.fontSize) || ed.fontSize <= 0 || ed.fontSize > 500)) ||
+            ![undefined, 0, 1].includes(ed.indexBase) ||
             !isValidHighlightMap(ed.highlights, /^\d+,\d+$/)) {
             throw new TypeError('矩陣尺寸或儲存格資料無效。');
         }

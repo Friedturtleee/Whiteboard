@@ -2,9 +2,9 @@
  * Matrix / array importers.
  *
  * matrix: whitespace, CSV or TSV rows → MatrixElement. Contest headers are
- *   recognized and dropped ("R C" + R rows, "N" + one row of N values), and
- *   character grids ("#..#") become one character per cell. A single line
- *   of values becomes a 1×N matrix.
+ *   recognized and dropped ("R C" + R rows, "N" + one row of N values, see
+ *   contestTables()), and character grids ("#..#") become one character per
+ *   cell. A single line of values becomes a 1×N matrix.
  * stack / queue: a flat list of values (offered as alternatives; JSON arrays
  *   with an explicit hint are accepted too).
  */
@@ -12,6 +12,8 @@ import { MatrixElement } from '../../elements/MatrixElement.js';
 import { StackElement } from '../../elements/StackElement.js';
 import { QueueElement } from '../../elements/QueueElement.js';
 import { parsePastedMatrixRows, formatDataToken, isTabularMatrixInput } from '../../core/DataTokens.js';
+import { layInRows } from '../../core/FreeSpot.js';
+import { MAX_TEST_CASES } from '../../graph/TestCases.js';
 import { importError, IMPORT_LIMITS } from '../ImportInput.js';
 import { inputText, splitWhitespace, isIntegerToken, isNumberToken, trimRow, trimRowEnd } from '../textUtils.js';
 
@@ -32,9 +34,94 @@ function pad(rows) {
     return rows.map(row => row.length === cols ? row : [...row, ...new Array(cols - row.length).fill('')]);
 }
 
+const isWall = line => /[^\p{L}\p{N}+-]/u.test(line) || /^0\d/.test(line);      // "#..#" or "0110": no word, no number
+
+/**
+ * The ways to write a table below a header of numbers: (header, rows below it, arrays) → { rows, used }, `used`
+ * being how many rows below the header belong to it, or null. `arrays` is the number of them in every test case, or
+ * null when the text is a single table; that one is not taken for a table when it has a single row or column.
+ */
+const TABLES = [
+    // "H W" + H lines of W characters, with up to three rows of numbers in between (start, goal …); "N" + N lines.
+    function charGrid([h, w, ...more], below) {
+        const from = w ? below.slice(0, 4).findIndex(row => row.length === 1 && graphemes(row[0]).length === w) : 0;
+        const lines = from < 0 ? [] : below.slice(from, from + h);
+        const width = w || graphemes(lines[0]?.[0] ?? '').length;
+        if (h < 1 || width < 2 || lines.length !== h || !lines.every(row => row.length === 1 && graphemes(row[0]).length === width)) return null;
+        if (!below.slice(0, from).every(row => row.length > 1 && row.every(isIntegerToken))) return null;
+        if (lines.every(([line]) => isValue(line))) return null;
+        return w || lines.some(([line]) => isWall(line)) ? { rows: lines.map(([line]) => graphemes(line)), used: from + h, confidence: 0.9 } : null;
+    },
+    // "R C" or "N" + that many rows of numbers of the same length.
+    function numberGrid([h, w, ...more], below, count) {
+        const rows = below.slice(0, h), width = rows[0]?.length, isAlike = count === null && width === 2 + more.length;
+        // A header as wide as the rows may be the first row of the table: better a row too many than one lost.
+        if (isAlike && (w === 0 || (width > 2 && width !== w))) return null;
+        if (rows.length !== h || Math.min(h, width) < (count === null ? 2 : 1) || !rows.every(row => row.length === width) || !allNumeric(rows)) return null;
+        // Two or three numbers in a row may be an edge as well.
+        return { rows, used: h, confidence: width === w ? isAlike && width > 2 ? 0.6 : 0.8 : width <= 3 && rows.every(row => row.slice(0, 2).every(isIntegerToken)) ? 0.56 : 0.72 };
+    },
+    // "N …" + arrays of N numbers.
+    function arrays([n, ...more], below, count) {
+        if (count === null && n === 1 + more.length) return null;            // as above
+        let used = 0;
+        while (used < (count ?? below.length) && below[used]?.length === n && allNumeric([below[used]])) used++;
+        return used && (count ? used === count : n > 1) ? { rows: below.slice(0, used), used, confidence: 0.7 } : null;
+    },
+    // "N …" + a word of N letters.
+    function word([n], below) {
+        const letters = below[0]?.length === 1 ? graphemes(below[0][0]) : [];
+        return n > 1 && letters.length === n && !isNumberToken(below[0][0]) ? { rows: [letters], used: 1, confidence: 0.7 } : null;
+    }
+];
+
+// 1.5, 10:30, 2024/01/05: values, one on each line.
+const isValue = line => /^[+-]?\d+(?:[.:/-]\d+)+$/.test(line);
+
+const headerOf = row => row?.length <= 4 && row.every(token => /^\d{1,6}$/.test(token)) ? row.map(Number) : null;
+
+/** "T" + T tables that are all written in the same way, or null. */
+function readCases(rows) {
+    const total = headerOf(rows[0]);
+    if (total?.length !== 1 || !(total[0] >= 1 && total[0] <= MAX_TEST_CASES)) return null;
+    for (const read of TABLES.slice(0, 3)) for (const count of read.name === 'arrays' ? [1, 2, 3] : [0]) {
+        const tables = [];
+        let at = 1;
+        while (at < rows.length && tables.length < total[0]) {
+            const header = headerOf(rows[at]), table = header && header.length === rows[1].length && read(header, rows.slice(at + 1), count);
+            if (!table) break;
+            tables.push(table.rows);
+            at += 1 + table.used;
+        }
+        if (at === rows.length && tables.length === total[0] && tables.every(fits)) return tables;
+    }
+    return null;
+}
+
+/**
+ * Contest input that holds tables: { tables, confidence, unread } or null. `unread` is the index of the first row
+ * after a single table: queries, which are no part of the picture.
+ */
+function contestTables(rows) {
+    const cases = readCases(rows), header = headerOf(rows[0]);
+    if (cases) return { tables: cases, confidence: 0.75 };
+    if (!header || rows.length < 2) return null;
+    for (const read of TABLES) {
+        const table = read(header, rows.slice(1), null);
+        if (!table || !fits(table.rows)) continue;
+        const unread = 1 + table.used, left = rows.length - unread;
+        if (!left) return { tables: [table.rows], confidence: table.confidence };
+        // As many queries as the header says, or their number on a line of its own.
+        const isCounted = header.slice(1).includes(left) || (rows[unread].length === 1 && Number(rows[unread][0]) === left - 1);
+        if (isCounted) return { tables: [table.rows], confidence: Math.min(table.confidence, 0.7), unread };
+    }
+    return null;
+}
+
 /**
  * Work out a matrix for text: { rows, confidence } or null.
- * rows are arrays of cell strings ('' = empty cell).
+ * rows are arrays of cell strings ('' = empty cell). Several test cases: `tables` has the rows of each.
+ * `unread`: the line (from 1) from which on the text is not part of the matrix.
  */
 export function analyzeMatrixText(source) {
     if (typeof source !== 'string' || !source.trim() || source.length > IMPORT_LIMITS.maxTextLength) return null;
@@ -64,6 +151,12 @@ export function analyzeMatrixText(source) {
     if (!tabular && header.length === 1 && isIntegerToken(header[0]) && rows.length === 2 &&
         rows[1].length === Number(header[0]) && rows[1].length > 1 && fits([rows[1]])) {
         return { rows: [rows[1]], confidence: 0.7 };
+    }
+    const found = tabular || normalized.includes('\u3000') || lines[0].includes(',') ? null : contestTables(rows);
+    if (found) {
+        const { tables, confidence, unread } = found;
+        const at = unread && source.replace(/\r\n?/g, '\n').split('\n').map((line, index) => trimRow(line) && index + 1).filter(Boolean)[unread];
+        return { rows: tables[0], tables, confidence, unread: at };
     }
     // Character grid without a header (e.g. AtCoder "#..#" maps).
     if (!tabular && rows.length >= 2 && rows.every(row => row.length === 1)) {
@@ -131,10 +224,15 @@ export const matrixImporter = {
     parse(input) {
         const found = matrixPlan(input);
         if (!found) throw importError('無法解析為矩陣：每行的欄數需一致，且不超過 200 × 200、10,000 格。');
-        const el = new MatrixElement(0, 0);
-        const error = el.setFromText(rowsToText(found.rows));
-        if (error) throw importError(error);
-        return { elements: [el] };
+        const elements = (found.tables || [found.rows]).map(rows => {
+            const el = new MatrixElement(0, 0);
+            el.rows = 0;               // otherwise a single value fills the grid of a new matrix
+            const error = el.setFromText(rowsToText(rows));
+            if (error) throw importError(error);
+            return el;
+        });
+        if (elements.length > 1) layInRows(elements);
+        return { elements, unread: found.unread };
     }
 };
 
@@ -149,7 +247,7 @@ function listItems(input) {
     const text = inputText(input);
     if (!text.trim() || text.length > IMPORT_LIMITS.maxTextLength) return null;
     const found = analyzeMatrixText(text);
-    if (!found || (found.rows.length > 1 && found.rows[0].length > 1)) return null;
+    if (!found || found.tables?.length > 1 || (found.rows.length > 1 && found.rows[0].length > 1)) return null;
     const items = found.rows.flat();
     return items.length && items.length <= MAX_ITEMS ? items : null;
 }

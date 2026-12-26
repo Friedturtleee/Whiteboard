@@ -79,6 +79,7 @@ export class MatrixSumsModule {
         delete data.id;
         Object.assign(data, { x: data.x + 50, y: data.y + 50, data: result, inputText, rows, cols });
         data.highlights = {};       // the marks belong to the original values
+        if (transformType === 'prefix' && data.indexBase === 1) data.indexBase = 0;      // the zeros in front are number 0
         const newEl = MatrixElement.fromData(data);
         newEl.deserialize(data);
         newEl._updateSize();

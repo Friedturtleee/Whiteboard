@@ -8,6 +8,7 @@ import { SelectionManager } from '../js/core/SelectionManager.js';
 import { getTextLodStride } from '../js/core/CanvasTextFit.js';
 import { ShapeElement } from '../js/elements/ShapeElement.js';
 import { PenElement } from '../js/elements/PenElement.js';
+import { MatrixElement } from '../js/elements/MatrixElement.js';
 
 function fakeCtx() {
     const calls = [];
@@ -208,4 +209,42 @@ test('grid batches lines into two strokes', () => {
 test('text LOD stride helper', () => {
     assert.equal(getTextLodStride({ getTransform: () => ({ c: 0, d: 0.01 }) }, 10), 5);
     assert.equal(getTextLodStride({}, 10), 1);
+});
+
+test('matrix values stay in the middle of their cells at any angle, and drawing them again measures nothing', () => {
+    let matrix = [1, 0, 0, 1, 0, 0];
+    const times = ([a, b, c, d, e, f], [g, h, i, j, k, l]) =>
+        [a * g + c * h, b * g + d * h, a * i + c * j, b * i + d * j, a * k + c * l + e, b * k + d * l + f];
+    const saved = [], drawn = [], counts = { measured: 0, fontsRead: 0 };
+    let font = '';
+    const ctx = {
+        canvas: { width: 2000, height: 2000 },
+        get font() { counts.fontsRead++; return font; },
+        set font(value) { font = value; },
+        save() { saved.push(matrix); }, restore() { matrix = saved.pop(); },
+        translate(x, y) { matrix = times(matrix, [1, 0, 0, 1, x, y]); },
+        rotate(angle) { matrix = times(matrix, [Math.cos(angle), Math.sin(angle), -Math.sin(angle), Math.cos(angle), 0, 0]); },
+        getTransform() { const [a, b, c, d, e, f] = matrix; return { a, b, c, d, e, f }; },
+        measureText(text) { counts.measured++; return { width: text.length * 8, fontBoundingBoxAscent: 12, fontBoundingBoxDescent: 12 }; },
+        fillText(text, x, y) { const at = times(matrix, [1, 0, 0, 1, x, y]); drawn.push({ text, x: at[4], y: at[5], angle: Math.atan2(matrix[1], matrix[0]) }); },
+        fillRect() {}, strokeRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}
+    };
+    const element = new MatrixElement(400, 300);
+    element.setFromText('1 22\n333 4');
+    for (const rotation of [0, 0.4, Math.PI / 2]) {
+        element.rotation = rotation;
+        drawn.length = 0;
+        element.draw(ctx);
+        assert.deepEqual(drawn.map(({ text }) => text), ['1', '22', '333', '4']);
+        drawn.forEach(({ x, y, angle }, index) => {
+            const size = element.cellSize, middle = element.toWorldPoint(
+                410 + (index % 2 + 0.5) * size, 310 + (index >> 1) * size + size / 2);
+            // With as much ascent as descent the baseline is in the middle.
+            assert.ok(Math.hypot(x - middle.x, y - middle.y) < 1e-6, `${index} at ${rotation}`);
+            assert.ok(Math.abs(angle - (rotation > 1 ? Math.PI / 2 : 0)) < 1e-9);
+        });
+    }
+    Object.assign(counts, { measured: 0, fontsRead: 0 });
+    element.draw(ctx);
+    assert.deepEqual(counts, { measured: 0, fontsRead: 0 });
 });

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseStructure, structureToText } from '../js/graph/StructureInput.js';
 import { GraphElement } from '../js/graph/GraphElement.js';
+import { stressCoordinates } from '../js/graph/GraphAutoLayout.js';
+import { GraphLayout } from '../js/graph/GraphLayout.js';
 import { TreeElement } from '../js/tree/TreeElement.js';
 import { TreeParser } from '../js/tree/TreeParser.js';
 import { validateWhiteboardElement } from '../js/core/WhiteboardElementValidation.js';
@@ -272,4 +274,25 @@ test('weights where edges cross do not cover each other', () => {
     for (let a = 0; a < places.length; a++) for (let b = 0; b < a; b++) {
         assert.ok(Math.abs(places[a].x - places[b].x) >= 16 || Math.abs(places[a].y - places[b].y) >= 16, `${graph.edges[a].w} on ${graph.edges[b].w}`);
     }
+});
+
+test('a general graph is drawn at even lengths, and a large one without overlaps', () => {
+    // 12 × 12 grid: every edge has room to be exactly as long as asked, and the opposite corners are far apart.
+    const side = 12, count = side * side, nbrs = Array.from({ length: count }, () => []);
+    const join = (a, b) => { nbrs[a].push(b); nbrs[b].push(a); };
+    for (let i = 0; i < count; i++) {
+        if (i % side < side - 1) join(i, i + 1);
+        if (i + side < count) join(i, i + side);
+    }
+    const xs = new Float64Array(count), ys = new Float64Array(count);
+    stressCoordinates({ n: count, nbrs }, { L: 84 }, xs, ys);
+    const distance = (a, b) => Math.hypot(xs[a] - xs[b], ys[a] - ys[b]);
+    nbrs.forEach((list, a) => list.forEach(b => assert.ok(Math.abs(distance(a, b) / 84 - 1) < 0.25, `${a}–${b}: ${distance(a, b)}`)));
+    assert.ok(distance(0, count - 1) > 84 * side * 1.2);
+
+    const nodes = new Map(Array.from({ length: 400 }, (_, i) => [String(i), { id: String(i), x: 0, y: 0 }]));
+    const edges = Array.from({ length: 399 }, (_, i) => ({ u: String(i * 7 % (i + 1)), v: String(i + 1) }));
+    for (let i = 0; i < 300; i++) edges.push({ u: String(i), v: String((i * 37 + 11) % 400) });
+    GraphLayout.layout(nodes, edges, { width: 1, height: 1, aspectRatio: 1.2, nodeRadius: 20, iterations: 80 });
+    assert.equal(GraphLayout.hasOverlaps(nodes, 47.9), false);
 });

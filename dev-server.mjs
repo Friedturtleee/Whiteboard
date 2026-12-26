@@ -118,7 +118,7 @@ function listen(port, triesLeft = 20) {
         if (error.code === 'EADDRINUSE' && await isRunningOn(port)) {
             console.log(`CP Whiteboard 已經在執行：${url}`);
             if (OPEN) openBrowser(url);
-        } else if (error.code === 'EADDRINUSE' && triesLeft > 0) {
+        } else if (['EADDRINUSE', 'EACCES'].includes(error.code) && triesLeft > 0) {    // EACCES：Windows 保留或被獨占的 port
             listen(port + 1, triesLeft - 1);
         } else {
             console.error('無法啟動伺服器：', error.message);

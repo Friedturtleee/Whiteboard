@@ -74,8 +74,8 @@ const GRID = {
     storageKeyOf: () => 'wb_grid_algorithm', keepHint: '把這一步的顏色留在矩陣上', keptMessage: '顏色已留在矩陣上，可在右側面板清除。',
     firstStart: () => null,         // each algorithm knows where to begin until the user clicks a cell
     startName: gridStartName,
-    input: (matrix, { start, near }) => ({ data: matrix.data, start, near }),
-    keyOf: ({ data }) => JSON.stringify(data),
+    input: (matrix, { start, near }) => ({ data: matrix.data, start, near, base: matrix.indexBase ?? 1 }),
+    keyOf: ({ data, base }) => JSON.stringify([data, base]),
     pick(matrix, x, y) {
         const cell = matrix.hitTestCell(x, y);
         return cell ? `${cell.row},${cell.col}` : null;
@@ -121,8 +121,14 @@ export class AlgorithmPlayer {
 
     get _algorithm() { return this.kind.algorithmsOf(this.element).find(item => item.id === this.algorithm); }
 
+    /** The algorithms that suit `element`, for the command palette: [{ id, zh, en }]. */
+    algorithmsFor(element) {
+        const kind = kindOf(element), input = kind.input(element, {});
+        return kind.algorithmsOf(element).filter(item => !kind.problemOf(item, input));
+    }
+
     /** `near`: a cell ('r,c') to begin with when a matrix does not say where to start. */
-    open(element, { near = null } = {}) {
+    open(element, { near = null, algorithm = null } = {}) {
         if (this.isOpen) this.close();
         this.elementId = element.id;
         this.kind = kindOf(element);
@@ -130,6 +136,7 @@ export class AlgorithmPlayer {
         this._forgetChoice();
         this.picksEnd = false;
         this._chooseAlgorithm();
+        if (algorithm) this._remember(algorithm);
         this.app._clearAllCellSelections();
         this.app.selectionManager.clear();
         this.app.toolbar.setTool('select');
@@ -155,6 +162,11 @@ export class AlgorithmPlayer {
         const usable = algorithms.filter(item => !problemOf(item, input));
         // Any matrix can be flood filled, but that is rarely what a table of numbers is for.
         this.algorithm = (usable.find(item => item.id === saved) || usable.find(item => item.id !== 'flood') || usable[0] || algorithms[0]).id;
+    }
+
+    _remember(algorithm) {
+        this.algorithm = algorithm;
+        try { localStorage.setItem(this.kind.storageKeyOf(this.element), algorithm); } catch { /* private mode */ }
     }
 
     close() {
@@ -274,11 +286,10 @@ export class AlgorithmPlayer {
             make('div', 'algo-head', {},
                 select('演算法', algorithms.map(item => [item.id, text(item), problemOf(item, input)]), this.algorithm, value => {
                     const { points } = this._algorithm;
-                    this.algorithm = value;
+                    this._remember(value);
                     this.picksEnd = false;
                     // Position 5 of an array is not node 5, and a first guess suits one algorithm only.
                     if (!this.hasChosen || this._algorithm.points !== points) this._forgetChoice();
-                    try { localStorage.setItem(this.kind.storageKeyOf(this.element), value); } catch { /* private mode */ }
                     this._build();
                     this._run();
                 }),
@@ -378,7 +389,9 @@ export class AlgorithmPlayer {
 
     _onKey(event) {
         if (!this.isOpen || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
-        if (event.target.closest?.('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], .side-panel')) return;
+        // The card's own fields too: after choosing the start there, left and right step (up and down still choose).
+        if (!this.root.contains(event.target) &&
+            event.target.closest?.('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], .side-panel')) return;
         const move = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
         if (move === undefined && event.key !== 'Escape') return;
         if (this.app.selectionManager.selectedElements.length) return;       // arrows move the selected object

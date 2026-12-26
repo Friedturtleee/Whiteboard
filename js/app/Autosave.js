@@ -5,6 +5,7 @@
 import { Serializer, downloadBlob } from '../core/Serializer.js';
 
 import { deleteLargeBoard, readLargeBoard, writeLargeBoard } from '../core/StoredBoard.js';
+import { loadMarkdownLibraries } from '../elements/MarkdownLibraries.js';
 import { i18n } from '../ui/I18n.js';
 import { AUTOSAVE_DELAY_MS, CAMERA_CLOUD_SYNC_DELAY_MS } from './constants.js';
 
@@ -282,6 +283,16 @@ export class AutosaveModule {
             console.error('[Autosave load ERROR]', result.error?.stack || result.error);
             this._handleCorruptAutosave(key, result);
         }
+    }
+
+    /**
+     * Settles when the board can be shown (index.html removes the loading screen): a large one is read asynchronously,
+     * and Markdown notes would first appear as plain text. A slow library is not waited for.
+     */
+    async firstPicture() {
+        await this.restoring;
+        if (!this.elements.some(element => element.type === 'markdown')) return;
+        await Promise.race([loadMarkdownLibraries(), new Promise(resolve => setTimeout(resolve, 1500))]);
     }
 
     /** Validate and apply autosave data; throws (leaving the board untouched) when invalid. Returns how many objects were left out. */

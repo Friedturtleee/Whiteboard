@@ -181,24 +181,32 @@ export class CameraViewModule {
         };
         const area = { left: canvas.left, top: canvas.top, right: canvas.right, bottom: canvas.bottom };
         const middle = (canvas.top + canvas.bottom) / 2;
-        // A column on the side takes width; a bar or sheet across the window takes height.
+        // A column on the side takes width; a bar or sheet across the window takes height. The side panel is on the
+        // right even where it covers more than half of a tablet or of a window beside the problem statement.
         const avoid = target => {
             const rect = rectOf(target);
             if (!rect) return;
-            const across = rect.width > canvas.width * 0.7 || ['top-bar', 'zoom-bar', 'algorithm-player'].includes(target);
+            const across = (rect.width > canvas.width * 0.7 && rect.height < canvas.height * 0.7) || ['top-bar', 'zoom-bar', 'algorithm-player'].includes(target);
             if (across) {
                 if ((rect.top + rect.bottom) / 2 < middle) area.top = Math.max(area.top, rect.bottom);
                 else area.bottom = Math.min(area.bottom, rect.top);
-            } else if (rect.left < canvas.left + canvas.width / 2) area.left = Math.max(area.left, rect.right);
+            } else if (rect.left + rect.right < canvas.left + canvas.right) area.left = Math.max(area.left, rect.right);
             else area.right = Math.min(area.right, rect.left);
         };
         const sidePanel = getOpenSidePanel()?.root;
+        // An on-screen keyboard pushes the side panel up for a while: frame things for the time after it.
+        const page = document.documentElement?.style, keyboard = page?.getPropertyValue('--keyboard');
+        if (keyboard) page.removeProperty('--keyboard');
         for (const target of ['toolbar', 'tool-options', 'top-bar', 'zoom-bar', 'algorithm-player']) avoid(target);
         if (sidePanel) avoid(sidePanel);
         else {
             avoid('property-panel');
             // Collapsed, the layer list is a small button in the corner that is not worth avoiding.
             if (this.layerPanel?.isOpen && canvas.width > 640) avoid('layer-panel');
+        }
+        if (keyboard) {
+            page.setProperty('--keyboard', keyboard);
+            if (!sidePanel) area.bottom = Math.min(area.bottom, canvas.bottom - parseFloat(keyboard));
         }
         const left = Math.max(24, area.left - canvas.left + 20);
         const top = Math.max(24, area.top - canvas.top + 20);

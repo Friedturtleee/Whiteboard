@@ -10,6 +10,7 @@ import { Serializer } from '../core/Serializer.js';
 import { freeSpot } from '../core/FreeSpot.js';
 import { validateWhiteboardElement } from '../core/WhiteboardElementValidation.js';
 import { IMPORT_LIMITS, importError, normalizeImportInput, normalizeHint, sanitizeOptions } from './ImportInput.js';
+import { readSample } from './textUtils.js';
 
 const RASTER_EXTENSIONS = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
 const TEXT_EXTENSIONS = /\.(txt|in|out|ans|csv|tsv|md|markdown|text|log)$/i;
@@ -18,6 +19,9 @@ const ALTERNATIVE_MIN_CONFIDENCE = 0.1;
 // The collaboration server rejects elements over 4 MB (server/src/index.js MAX_ELEMENT_BYTES).
 const MAX_CLOUD_ELEMENT_CHARS = 3_900_000;
 const MAX_ALTERNATIVES = 4;
+
+// They draw the data of a pasted sample; every other importer gets the text with its labels and names.
+const DATA_IMPORTERS = new Set(['graph', 'tree', 'matrix', 'stack', 'queue']);
 
 const isJson = text => { try { JSON.parse(text); return true; } catch { return false; } };
 const isElementInstance = value => Boolean(value) && typeof value === 'object' &&
@@ -111,6 +115,7 @@ export class ImportService {
             label: first.parsed.importer.label,
             count: elements.length,
             elementIds: elements.map(el => el.id),
+            unread: items.length === 1 && !first.parsed.input.isSample ? first.parsed.result.unread : undefined,
             alternatives: items.length === 1 ? first.parsed.alternatives : []
         };
     }
@@ -181,8 +186,35 @@ export class ImportService {
                     list.unshift({ ...input, kind: 'json', json: JSON.parse(trimmed), text: undefined });
                 } catch { /* not JSON */ }
             }
+            const sample = input.text.length <= IMPORT_LIMITS.maxTextLength ? readSample(input.text) : null;
+            if (sample) {
+                const { prefer, options, ...data } = sample;
+                list.push({ ...input, text: undefined, ...data, kind: data.json ? 'json' : 'text', prefer, isSample: true,
+                    options: { ...options, ...input.options } });
+            }
         }
         return list;
+    }
+
+    /** Those of `variants` that an importer may read. */
+    _readable(variants, id) {
+        const hasSample = variants.some(({ isSample }) => isSample);
+        return hasSample ? variants.filter(({ isSample }) => Boolean(isSample) === DATA_IMPORTERS.has(id)) : variants;
+    }
+
+    /** Importers for `variants`, the surest first, each with the variant it is surest of. */
+    _rank(variants, ctx) {
+        const best = new Map();
+        for (const variant of variants) {
+            for (const { importer, confidence: detected } of this.registry.rank(variant, ctx)) {
+                if (!this._readable(variants, importer.id).includes(variant)) continue;
+                const confidence = variant.prefer === importer.id ? 0.95 : detected;
+                if (!best.has(importer.id) || best.get(importer.id).confidence < confidence) {
+                    best.set(importer.id, { importer, confidence, input: variant });
+                }
+            }
+        }
+        return [...best.values()].sort((a, b) => b.confidence - a.confidence);
     }
 
     _context(opts) {
@@ -210,21 +242,12 @@ export class ImportService {
         if (forcedId) {
             const importer = this.registry.get(forcedId);
             if (!importer) throw importError('未知的匯入類型：' + forcedId);
-            const variant = variants.find(candidate => {
+            const readable = this._readable(variants, forcedId);
+            const variant = readable.find(candidate => {
                 try { return Number(importer.detect(candidate, ctx)) > 0; } catch { return false; }
-            }) || variants[variants.length - 1];
+            }) || readable[readable.length - 1];
             ranked = [{ importer, confidence: 1, input: variant }];
-        } else {
-            const best = new Map();
-            for (const variant of variants) {
-                for (const { importer, confidence } of this.registry.rank(variant, ctx)) {
-                    if (!best.has(importer.id) || best.get(importer.id).confidence < confidence) {
-                        best.set(importer.id, { importer, confidence, input: variant });
-                    }
-                }
-            }
-            ranked = [...best.values()].sort((a, b) => b.confidence - a.confidence);
-        }
+        } else ranked = this._rank(variants, ctx);
         if (!ranked.length) throw importError('無法辨識要匯入的內容。');
 
         let firstError = null;
@@ -248,14 +271,8 @@ export class ImportService {
     }
 
     _alternatives(variants, ctx, chosenId) {
-        const best = new Map();
-        for (const variant of variants) {
-            for (const { importer, confidence } of this.registry.rank(variant, ctx)) {
-                if (importer.id === chosenId || confidence < ALTERNATIVE_MIN_CONFIDENCE) continue;
-                if (!best.has(importer.id) || best.get(importer.id).confidence < confidence) best.set(importer.id, { id: importer.id, label: importer.label, confidence });
-            }
-        }
-        return [...best.values()].sort((a, b) => b.confidence - a.confidence).slice(0, MAX_ALTERNATIVES);
+        return this._rank(variants, ctx).filter(({ importer, confidence }) => importer.id !== chosenId && confidence >= ALTERNATIVE_MIN_CONFIDENCE)
+            .slice(0, MAX_ALTERNATIVES).map(({ importer, confidence }) => ({ id: importer.id, label: importer.label, confidence }));
     }
 
     /**

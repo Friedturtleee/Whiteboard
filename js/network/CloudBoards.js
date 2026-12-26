@@ -1,3 +1,4 @@
+import { loadMarkdownLibraries } from '../elements/MarkdownLibraries.js';
 import { i18n } from '../ui/I18n.js';
 import { Serializer } from '../core/Serializer.js';
 import {
@@ -528,6 +529,7 @@ export class CloudBoards {
         const access = shareToken ? { userId: GUEST, shareToken } : { userId: syncCode.id, code: syncCode.code };
         const openRevision = ++this.boardOpenRevision;
         const isCurrentOpen = () => this.boardOpenRevision === openRevision;
+        loadMarkdownLibraries();                               // its notes arrive later, and should not appear as plain text first
         if (this.app.restoring) await this.app.restoring;      // the local board must be complete before it is put aside
         if (!isCurrentOpen()) return false;
         let transitionCommitted = false;

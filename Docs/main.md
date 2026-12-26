@@ -19,11 +19,12 @@ npm run test:browser
 
 ## 從哪裡開始讀
 
-- `index.html`：頁面 DOM、工具列／面板容器、CDN 函式庫與載入流程；最後由 loader 載入 `js/app.js`。
+- `index.html`：頁面 DOM、工具列／面板容器與載入流程；最後由 loader 載入 `js/app.js`。
   - 自己的 JS／CSS 一律以 `檔名?v=發布時間` 載入（`<head>` 第一段 script：用頁面的 Last-Modified 產生 import map 與 preload），因為 Cloudflare 會讓瀏覽器保留檔案 4 小時。**import 不要自己加 `?v=`**，同一個檔案會變成兩份。新增、刪除或改名 `js/` 的檔案後執行 `node tools/module-list.mjs`（`upload-to-github.cmd` 也會執行），新增 CSS 則加進 `STYLES`；`tests/page-files.test.js` 會檢查。
   - 圖示字型只下載 `icon_names` 列出的圖示，用到新圖示要按字母順序加進去。文字物件專用的字型由 `js/core/WebFonts.js` 用到才下載。
   - 啟動失敗時先自動重新下載所有檔案一次，仍失敗才顯示錯誤畫面；啟動後的錯誤只顯示提示，不蓋住白板。
   - `window.__whiteboard` 必須在 `new App()` 之後才設定，載入流程以它判斷啟動完成。啟動後 `index.html` 才把 `WHITEBOARD_FILES` 送給 `sw.js`，整批檔案到齊後一次換成新的離線版本；不要改回逐檔取代。跨網域的樣式與字型要加 `crossorigin`，否則 `sw.js` 看不到狀態碼，就不會保存。`404.html` 會出現在任何深度的網址，連結必須以 `/` 開頭。
+- 螢幕鍵盤蓋住頁面時，`js/ui/Interface.js` 的 `watchKeyboard()` 把高度寫進 CSS 變數 `--keyboard`；靠底部或有最大高度的面板用 `--keyboard`／`--free-height`，不要直接用 `100vh`。
 - `js/app.js`：`App` 主控制器。建立所有 manager/UI 元件，負責指標／鍵盤事件分派與元素建立流程。其餘功能拆在 `js/app/`（見下方「App 模組與工具」）。
 - `js/app/`：以 mixin 方式安裝到 `App.prototype` 的功能模組——`CameraView`（縮放動畫、滾輪、雙指）、`DataEditor`（側邊編輯器的共用流程與矩陣／堆疊／佇列）、`StructureEditor`（圖／樹編輯器與畫布上的節點操作）、`MarkdownEditor`（Markdown 側欄編輯器，文字操作在 `js/core/MarkdownEditing.js`）、`ElementDialogs`（關閉目前的編輯器）、`InlineEditing`（畫布上的文字與儲存格編輯器）、`MatrixCells`（儲存格選取、導覽、剪貼簿）、`MatrixMarks`（儲存格標記，存在 `highlights`）、`MatrixSums`（矩陣的前綴和與差分，以 BigInt 精確計算，含小數）、`ObjectCommands`（複製、貼上、再製與刪除整個物件）、`LineConnections`（線段／箭頭的吸附、跟隨與脫離；端點停在節點圓周）、`SequenceKeys`（堆疊／佇列項目的鍵盤操作）、`Settings`、`Autosave`；共用常數在 `constants.js`。
 - `js/tools/`：可插拔畫布工具（`ToolRegistry`）。畫筆 `PenTool`、橡皮擦 `EraserTool` 在這裡；新工具實作 `pointerDown/Move/Up/cancel` 後 `app.tools.register()` 即可，不必改 `app.js`。
@@ -96,7 +97,7 @@ index.html → App(js/app.js)
 - 手指按下就會完成的動作（放置文字、Markdown、圖、樹，替節點上色，關閉開著的面板）要經過 `_holdPress()` 等手指放開，因為第二根手指可能把它變成雙指縮放；新增這類工具時加進 `PLACING_TOOLS`（`js/app/CameraView.js`）。觸控筆操作時忽略手指。
 - 取代整張白板之前先呼叫 `_keepOpenEdits()`，否則還開著的編輯器會把舊物件放進新白板。復原／重做按鈕走 `_stepHistory()`，會先確認開著的編輯器。在畫布上修改正在編輯的元素時呼叫 `_joinOpenEdit(element)`，回傳 `true` 表示已併入那次編輯，不要再寫入歷史。
 - 連接點：`getConnectionPorts()` 與 `findNearestConnectionPort()` 必須一起覆寫。線是否跟著別的物件由 `connectedLines()`（`js/core/Transform.js`）判斷；刪除物件時不清掉連接資料，復原後線會重新接上。
-- `Renderer` 的 live layer：畫筆繪製、拖曳／縮放／旋轉時，其他元素先畫進離屏 bitmap，每幀只重畫正在變動的元素。若某個互動期間會改變「其他」元素的外觀，需呼叫 `renderer.endLiveLayer()` 或避免使用 live layer。
+- `Renderer` 的 live layer：畫筆繪製、拖曳／縮放／旋轉時，其他元素先畫進離屏 bitmap，每幀只重畫正在變動的元素。內容很多時（`SceneCache.isHeavy`），框選、新增元素、拖曳節點與拉新的邊也是如此；其間經過 `History` 的變更會讓 bitmap 重畫。若某個互動期間會改變「其他」元素的外觀，需呼叫 `renderer.endLiveLayer()` 或避免使用 live layer。
 - 畫筆點為 `{ x, y, p? }`，`p` 是觸控筆壓力（0..1，滑鼠／觸控沒有）。外框由 `js/vendor/perfect-freehand.js`（MIT）產生並依幾何指紋快取成 `Path2D`。
 
 - 匯入的物件放在畫面中央附近的空位（`js/core/FreeSpot.js`），不會疊在既有物件上；拖放則放在游標處。
@@ -122,7 +123,7 @@ index.html → App(js/app.js)
 
 - `ShapeElement`：矩形、圓形、橢圓、線與箭頭；線端點可連到其他元素的 connection port。元素改尺寸／位置後，檢查 `App._updateConnectedLines()` 是否需同步。
 - `TextElement`：文字及自動尺寸。字型、粗體等變更可能影響寬高，undo/redo 也要重新量測並更新連接線。
-- `MatrixElement`：矩陣內容、格線、儲存格選取／高亮與內嵌編輯。文字方向依矩陣旋轉角度吸附到最近的水平或垂直方向。
+- `MatrixElement`：矩陣內容、格線、儲存格選取／高亮與內嵌編輯。`indexBase`（`null`／0／1）是括號外的列、欄索引，只畫在 `getBounds()` 之外約 10 px，不改變尺寸；演算法示範的說明用同一種編號。文字方向依矩陣旋轉角度吸附到最近的水平或垂直方向。
 - `StackElement`、`QueueElement`：陣列式資料結構，共享 `core/DataTokens.js` 的 token 規則。
 - `GraphElement`：所有以邊或父節點表示的圖與樹。`parseStructure()`（`js/graph/StructureInput.js`，純函式）自動判斷格式、編號起點、有向與帶權，回傳資料或帶行號的錯誤。`layout`（`auto`／`tree`／`general`）決定畫成有根樹或一般圖，`rootId` 為使用者指定的根（`null` 為自動），`eulerTour` 顯示進出時間，`inputFormat` 為指定的格式；這些欄位都可省略，沒有 `layout` 的舊存檔保留原本的位置。
   - 文字與畫面是同一份資料：畫布上改名、改權重、加邊後一律呼叫 `syncText()` 重寫 `inputText`（含空白或符號的名稱加雙引號）。節點 `id` 不隨改名變動，因為連接線以 `node_<id>` 對應；重複而無法寫進文字的名稱只留在節點的 `label`。
@@ -142,9 +143,11 @@ index.html → App(js/app.js)
 
 `core/DataTokens.js` 將全形／表意空格 `\u3000` 視為「明確空欄位」；一般 ASCII 空格、tab、逗號是分隔符，不代表空欄位。不要改成會把保留佔位符字串誤認成空值的 sentinel 比較。修改矩陣或 Stack/Queue 解析時，補上開頭、結尾、連續空欄及字面上類似 sentinel 的資料測試。匯入時不要用 `trim()`，改用 `js/import/textUtils.js` 的 `trimRow()`／`trimRowEnd()`；含全形空格的文字一律視為沒有大小標頭。每段貼上的文字都會跑過所有匯入器的 `detect()`，正規表示式必須是線性時間。
 
+貼上題目範例時，`js/import/textUtils.js` 的 `readSample()` 先取出「Input／Output」標籤之間或 `n = 5, edges = […]` 裡的資料；`matrixImporter.js` 的 `contestTables()` 去掉 `N`、`N M`、`T` 標頭並分開多組測資；`structureImporter.js` 認得點權、二分圖、源點匯點與父節點加查詢。原則是「看起來像標頭的第一列，仍可能是資料」：放寬規則前，先把會誤判的例子加進 `tests/paste-ambiguous.test.js`。
+
 ### Markdown 能力與渲染路徑
 
-- `index.html` 載入 Marked 12、Highlight.js 11.11.2、KaTeX 0.16.47 CDN；CDN 腳本與樣式使用 SHA-384 Subresource Integrity，更新版本或檔案時必須同步重新計算 integrity，否則瀏覽器會拒絕載入。Markdown 原始內容最多 1 MB、2,000 行。
+- `js/elements/MarkdownLibraries.js` 在第一則 Markdown 筆記需要時才載入 Marked 12、Highlight.js 11.11.2、KaTeX 0.16.47 CDN（啟動後閒置時先下載但不執行，離線副本也因此有這些檔案）。啟動不可等待其他網域：`index.html` 的 Google Fonts 樣式以 `media="print"` 載入，到了才套用；CDN 腳本與樣式使用 SHA-384 Subresource Integrity，更新版本或檔案時必須同步重新計算 integrity，否則瀏覽器會拒絕載入。Markdown 原始內容最多 1 MB、2,000 行。
 - 流程：`MarkdownElement.renderToHTML()`（跳脫原始 HTML、只留安全 URL、KaTeX 前處理會先保護程式碼）→ `MarkdownLayout.layoutMarkdown()`（離屏容器 `.md-render-container`，樣式在 `css/markdown.css`）→ 繪圖指令清單 → `paintMarkdown()`。沒有第二條渲染路徑。
 - `MarkdownLayout` 只讀取文字、顏色、背景、框線、圓角、透明度、底線／刪除線、KaTeX 的 SVG、核取方塊與圖片；陰影、漸層、transform 與 `::before` 之類不會畫出來。計算後樣式依「標籤＋class 路徑」快取，所以不要用 `:nth-child` 之類的選擇器改變顏色或框線（表格的 `td + td` 已特別處理）。
 - 元素的 `color` 用於所有未指定顏色的文字，繪製時才套用，改色不必重排。

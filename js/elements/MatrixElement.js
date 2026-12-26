@@ -3,7 +3,7 @@
  */
 import { Element } from '../core/Element.js';
 import { formatDataToken, splitDataTokens, parsePastedMatrixRows, isTabularMatrixInput } from '../core/DataTokens.js';
-import { drawCanvasCellText } from '../core/CanvasTextFit.js';
+import { fitCanvasCellText, fillCanvasCellText } from '../core/CanvasTextFit.js';
 import { MAX_CELL_SIZE } from '../core/WhiteboardElementValidation.js';
 import { getLocalViewport } from '../canvas/Viewport.js';
 
@@ -91,6 +91,7 @@ export class MatrixElement extends Element {
         this.highlights = {};     // { "r,c": color }, the marks (js/app/MatrixMarks.js)
         this.overlay = null;      // { cells: Map('r,c' → { color, note }) } of an algorithm step; never saved
         this.fontSize = 14;
+        this.indexBase = null;    // 0 or 1: row and column numbers beside the brackets, counted from there
         this.label = 'Matrix';
         this.inputText = '';
         this.selectedCells = new Set(); // "r,c" keys for cell selection
@@ -387,13 +388,7 @@ export class MatrixElement extends Element {
         ctx.fillRect(x, y, this.width, this.height);
 
         // Grid & cells
-        ctx.font = `${this.fontSize}px Consolas, monospace`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        const snappedTextAngle = Math.abs(Math.sin(rotation)) > Math.abs(Math.cos(rotation))
-            ? Math.PI / 2
-            : 0;
-
+        const isOnSide = Math.abs(Math.sin(rotation)) > Math.abs(Math.cos(rotation));
         const viewport = getLocalViewport(ctx, Math.max(4, cellSize / 4));
         const firstRow = viewport ? Math.max(0, Math.floor((viewport.minY - y - pad) / cellSize)) : 0;
         const lastRow = viewport ? Math.min(rows, Math.ceil((viewport.maxY - y - pad) / cellSize)) : rows;
@@ -406,6 +401,8 @@ export class MatrixElement extends Element {
         const hasNotes = overlay && [...overlay.values()].some(({ note }) => note);
         const shift = hasNotes ? Math.max(0, Math.min(cellSize * 0.16, noteSize * 1.2 + 2 + this.fontSize * 0.6 - cellSize / 2)) : 0;
         const upright = -Math.round(rotation / (Math.PI / 2)) * (Math.PI / 2);
+        const shiftX = -Math.sin(upright) * shift, shiftY = Math.cos(upright) * shift;
+        const values = [], notes = [];
         for (let r = firstRow; r < lastRow; r++) {
             for (let c = firstCol; c < lastCol; c++) {
                 const cx = x + pad + c * cellSize;
@@ -426,34 +423,6 @@ export class MatrixElement extends Element {
                 ctx.lineWidth = 1;
                 ctx.globalAlpha = this.opacity * 0.4;
                 ctx.strokeRect(cx, cy, cellSize, cellSize);
-                ctx.globalAlpha = this.opacity;
-
-                // Value (do not render placeholders)
-                const val = this.data[r]?.[c] ?? '';
-                if (!isEmptyCell(val) && this._editedValue !== hkey) {
-                    ctx.fillStyle = ink;
-                    ctx.save();
-                    const text = String(val);
-                    ctx.translate(cx + cellSize / 2, cy + cellSize / 2);
-                    if (shift) { ctx.rotate(upright); ctx.translate(0, shift); ctx.rotate(-upright); }
-                    ctx.rotate(snappedTextAngle - rotation);
-                    // On a matrix turned by 90° the value is vertical, so the note takes away from its width.
-                    const [side, rest] = [cellSize - 8, cellSize - 8 - 2 * shift];
-                    drawCanvasCellText(ctx, text, this.fontSize, snappedTextAngle ? rest : side, snappedTextAngle ? side : rest, 0, 0);
-                    ctx.restore();
-                }
-                if (step?.note) {
-                    ctx.save();
-                    ctx.fillStyle = ink;
-                    ctx.font = `600 ${noteSize}px Consolas, monospace`;
-                    ctx.textAlign = 'left';
-                    ctx.textBaseline = 'top';
-                    ctx.translate(cx + cellSize / 2, cy + cellSize / 2);
-                    ctx.rotate(upright);
-                    const inset = Math.min(3, cellSize * 0.08);
-                    ctx.fillText(step.note, inset - cellSize / 2, inset - cellSize / 2, cellSize - 2 * inset);
-                    ctx.restore();
-                }
 
                 // Cell selection highlight
                 if (this.selectedCells.has(hkey)) {
@@ -462,7 +431,44 @@ export class MatrixElement extends Element {
                     ctx.globalAlpha = this.opacity;
                     ctx.strokeRect(cx + 1.5, cy + 1.5, cellSize - 3, cellSize - 3);
                 }
+
+                // Value (do not render placeholders)
+                const val = this.data[r]?.[c] ?? '', middleX = cx + cellSize / 2, middleY = cy + cellSize / 2;
+                if (!isEmptyCell(val) && this._editedValue !== hkey) values.push({ text: String(val), ink, x: middleX + shiftX, y: middleY + shiftY });
+                if (step?.note) notes.push({ text: step.note, ink, x: middleX, y: middleY });
             }
+        }
+
+        // All text after the cells: changing the font and the rotation for every cell takes longer than the text itself.
+        ctx.globalAlpha = this.opacity;
+        const drawTexts = (texts, angle, draw) => {
+            const cos = Math.cos(angle), sin = Math.sin(angle);
+            ctx.save();
+            ctx.rotate(angle);
+            for (const { text, ink, x, y } of texts) {
+                ctx.fillStyle = ink;
+                draw(text, x * cos + y * sin, y * cos - x * sin);
+            }
+            ctx.restore();
+        };
+        // On a matrix turned by 90° the value is vertical, so the note takes away from its width.
+        const [side, rest] = [cellSize - 8, cellSize - 8 - 2 * shift];
+        let font = null;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'alphabetic';
+        const readable = (isOnSide ? Math.PI / 2 : 0) - rotation;
+        drawTexts(values, readable, (text, x, y) => {
+            const cell = fitCanvasCellText(ctx, text, this.fontSize, isOnSide ? rest : side, isOnSide ? side : rest);
+            if (cell.font !== font) ctx.font = font = cell.font;
+            fillCanvasCellText(ctx, cell, x, y);
+        });
+        if (notes.length) {
+            const inset = Math.min(3, cellSize * 0.08);
+            ctx.font = `600 ${noteSize}px Consolas, monospace`;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'top';
+            drawTexts(notes, upright, (text, x, y) =>
+                ctx.fillText(text, x + inset - cellSize / 2, y + inset - cellSize / 2, cellSize - 2 * inset));
         }
 
         // Brackets
@@ -480,6 +486,20 @@ export class MatrixElement extends Element {
         ctx.beginPath();
         ctx.moveTo(bx + bw - 6, by); ctx.lineTo(bx + bw, by); ctx.lineTo(bx + bw, by + bh); ctx.lineTo(bx + bw - 6, by + bh);
         ctx.stroke();
+
+        if (this.indexBase !== null) {
+            const size = Math.max(7, Math.min(12, cellSize * 0.26)), base = this.indexBase;
+            ctx.font = `${size}px Consolas, monospace`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.globalAlpha = this.opacity * 0.65;
+            const numbers = [], write = (number, x, y) => { numbers.push({ text: String(number), ink: color, x, y }); };
+            // An array of one row or one column needs only one kind of number.
+            if (cols > 1 || rows === 1) for (let c = firstCol; c < lastCol; c++) write(base + c, x + pad + (c + 0.5) * cellSize, y - size / 2);
+            const half = ctx.measureText(String(base + rows - 1)).width / 2;
+            if (rows > 1) for (let r = firstRow; r < lastRow; r++) write(base + r, x - 2 - half, y + pad + (r + 0.5) * cellSize);
+            drawTexts(numbers, readable, (text, x, y) => ctx.fillText(text, x, y));
+        }
 
         ctx.restore();
     }
@@ -510,8 +530,14 @@ export class MatrixElement extends Element {
             rows: this.rows, cols: this.cols,
             cellSize: this.cellSize, data: this.data,
             highlights: this.highlights, fontSize: this.fontSize,
-            inputText: this.inputText
+            ...(this.indexBase !== null && { indexBase: this.indexBase }), inputText: this.inputText
         };
+    }
+
+    deserialize(data) {
+        super.deserialize(data);
+        this.indexBase = data?.indexBase ?? null;
+        return this;
     }
 
     static fromData(data) {

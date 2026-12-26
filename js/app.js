@@ -26,6 +26,7 @@ import { MAX_CELL_SIZE } from './core/WhiteboardElementValidation.js';
 
 // ── Elements ────────────────────────────────────────────
 import { ShapeElement } from './elements/ShapeElement.js';
+import { prefetchMarkdownLibraries } from './elements/MarkdownLibraries.js';
 
 import { MatrixElement, MAX_MATRIX_ROWS, MAX_MATRIX_COLS, MAX_MATRIX_CELLS } from './elements/MatrixElement.js';
 import { StackElement } from './elements/StackElement.js';
@@ -190,6 +191,7 @@ export class App {
             .catch(error => console.error('[import] setup failed', error));
 
         this._fetchGitHubVersion();
+        (window.requestIdleCallback || setTimeout)(prefetchMarkdownLibraries);
     }
 
     // ═════════════════════════════════════════════════════
@@ -1570,6 +1572,7 @@ export class App {
                 toX: move.toX, toY: move.toY, toPoints: move.toPoints
             }));
             session.time = now;
+            this.renderer.invalidateLiveCache?.();     // no new command in the history, which would do it
         } else {
             this._pushMove(moves);
             this._nudgeSession = { command: this.history.undoStack[this.history.undoStack.length - 1], moves, time: now };

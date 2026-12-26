@@ -7,7 +7,7 @@
  *     → { error: { zh, en } }
  *
  * `start` is the cell the user picked ('r,c'), `near` a cell to begin with when the grid does not say where.
- * Keys count from 0, everything shown to the user counts from 1.
+ * Keys count from 0, everything shown to the user counts from `base` (1, or 0 when the matrix shows such indices).
  * States: those of Algorithms.js, plus 'wall' (ignored or ruled out) and 'path' (the answer).
  */
 export const MAX_GRID_CELLS = 1600;
@@ -24,7 +24,6 @@ export const GRID_ALGORITHMS = [
 const t = (zh, en) => ({ zh, en });
 const keyOf = (r, c) => `${r},${c}`;
 const cellOf = key => key.split(',').map(Number);
-const nameOf = key => { const [r, c] = cellOf(key); return `(${r + 1}, ${c + 1})`; };
 const SIDES = [[-1, 0], [0, 1], [1, 0], [0, -1]];
 
 // ── Reading the grid ─────────────────────────────────────────────────────
@@ -60,14 +59,15 @@ function mazeOf(rows) {
     };
 }
 
-function readGrid({ data, start = null, near = null }) {
+function readGrid({ data, start = null, near = null, base = 1 }) {
     const rows = data.map(row => row.map(textOf));
     const has = key => { if (!key) return false; const [r, c] = cellOf(key); return rows[r]?.[c] !== undefined; };
     const height = rows.length, width = rows[0]?.length || 0;
     return {
-        rows, height, width, start: has(start) ? start : null, near: has(near) ? near : null,
+        rows, height, width, base, start: has(start) ? start : null, near: has(near) ? near : null,
         numbers: numbersOf(rows), maze: mazeOf(rows),
         keys: rows.flatMap((row, r) => row.map((_, c) => keyOf(r, c))),
+        nameOf(key) { const [r, c] = cellOf(key); return `(${r + base}, ${c + base})`; },
         /** Neighbours that exist, in the order up, right, down, left. */
         around(key) {
             const [r, c] = cellOf(key);
@@ -106,7 +106,7 @@ class GridRecorder {
 
 const RUN = {
     bfs(grid, rec) {
-        const { maze, around } = grid;
+        const { maze, around, nameOf } = grid;
         const isWall = key => maze.wall(...cellOf(key));
         const start = bfsStart(grid);
         if (!start) return { error: t('整張圖都是牆，沒有起點。', 'Every cell is a wall, there is nowhere to start.') };
@@ -153,7 +153,7 @@ const RUN = {
     },
 
     flood(grid, rec) {
-        const { around } = grid, kind = key => floodKind(grid, key), target = floodTarget(grid);
+        const { around, nameOf } = grid, kind = key => floodKind(grid, key), target = floodTarget(grid);
         const name = target === '' ? t('空白', 'blank') : t(`「${target}」`, `"${target}"`);
         const wanted = grid.keys.filter(key => kind(key) === target), seen = new Set(), sizes = [];
         rec.step(t(`找出相鄰${name.zh}組成的連通塊，每塊一個顏色。點別種格子可以改數那一種。`,
@@ -209,7 +209,7 @@ const RUN = {
         return { sums: sums.map(row => row.map(show)) };
     },
 
-    minpath({ numbers, height, width }, rec) {
+    minpath({ numbers, height, width, base }, rec) {
         const best = numbers.map(row => [...row]), from = new Map();
         rec.step(t('從左上走到右下，只能往右或往下。每格記下走到這裡的最小總和。', 'Go from the top left to the bottom right, only right or down. Each cell keeps the smallest sum on the way to it.'));
         for (let r = 0; r < height; r++) for (let c = 0; c < width; c++) {
@@ -223,7 +223,7 @@ const RUN = {
                 from.set(key, useUp ? keyOf(r - 1, c) : keyOf(r, c - 1));
             }
             rec.set(key, 'done', show(best[r][c]));
-            const name = `dp[${r + 1}][${c + 1}]`, sum = `${show(own)} + ${term(previous ?? own)} = ${show(best[r][c])}`;
+            const name = `dp[${r + base}][${c + base}]`, sum = `${show(own)} + ${term(previous ?? own)} = ${show(best[r][c])}`;
             rec.step(previous === null ? t(`${name} = ${show(own)}，起點就是自己。`, `${name} = ${show(own)}: the start itself.`)
                 : r && c ? t(`${name} = ${show(own)} + min(上 ${show(up)}, 左 ${show(left)}) = ${show(best[r][c])}`, `${name} = ${show(own)} + min(up ${show(up)}, left ${show(left)}) = ${show(best[r][c])}`)
                     : t(`${name} = ${sum}，只能從${useUp ? '上面' : '左邊'}來。`, `${name} = ${sum}: only reachable from ${useUp ? 'above' : 'the left'}.`), look);
@@ -236,10 +236,10 @@ const RUN = {
         return { answer, path };
     },
 
-    kadane({ numbers, keys }, rec) {
+    kadane({ numbers, keys, base }, rec) {
         const values = numbers.flat();
         let sum = null, from = 0, best = null, range = [0, 0];
-        const span = (a, b) => a === b ? t(`第 ${a + 1} 格`, `cell ${a + 1}`) : t(`第 ${a + 1}～${b + 1} 格`, `cells ${a + 1}–${b + 1}`);
+        const span = (a, b) => a === b ? t(`第 ${a + base} 格`, `cell ${a + base}`) : t(`第 ${a + base}～${b + base} 格`, `cells ${a + base}–${b + base}`);
         rec.step(t('角落寫「以這格結尾」的最大和：接在前一段後面，或從自己重新開始。', 'The corner shows the best sum ending at that cell: extend the run before it, or start again here.'));
         values.forEach((value, at) => {
             const extend = sum !== null && sum > 0, before = sum;
@@ -249,9 +249,9 @@ const RUN = {
             if (better) { best = sum; range = [from, at]; }
             rec.set(keys[at], 'open', show(sum));
             const news = better ? t(`目前最大 ${show(best)}。`, `Best so far: ${show(best)}.`) : t(`最大還是 ${show(best)}。`, `The best is still ${show(best)}.`);
-            rec.step(before === null ? t(`從第 1 格開始，和是 ${show(sum)}。${news.zh}`, `Start at cell 1 with ${show(sum)}. ${news.en}`)
+            rec.step(before === null ? t(`從第 ${base} 格開始，和是 ${show(sum)}。${news.zh}`, `Start at cell ${base} with ${show(sum)}. ${news.en}`)
                 : extend ? t(`前一段的和 ${show(before)} 是正的，接上去：${show(before)} + ${term(value)} = ${show(sum)}。${news.zh}`, `The run before sums to ${show(before)} > 0, extend it: ${show(before)} + ${term(value)} = ${show(sum)}. ${news.en}`)
-                    : t(`前一段的和 ${show(before)} 不是正的，丟掉，從第 ${at + 1} 格重新開始：${show(sum)}。${news.zh}`, `The run before sums to ${show(before)}, which does not help: start again at cell ${at + 1} with ${show(sum)}. ${news.en}`),
+                    : t(`前一段的和 ${show(before)} 不是正的，丟掉，從第 ${at + base} 格重新開始：${show(sum)}。${news.zh}`, `The run before sums to ${show(before)}, which does not help: start again at cell ${at + base} with ${show(sum)}. ${news.en}`),
             { [keys[at]]: 'current' });
         });
         keys.forEach((key, at) => rec.set(key, at >= range[0] && at <= range[1] ? 'path' : 'wall'));
@@ -260,28 +260,28 @@ const RUN = {
     },
 
     binary(grid, rec) {
-        const { keys } = grid, values = grid.numbers.flat(), target = values[keys.indexOf(grid.start || grid.near || keys[0])];
+        const { keys, base } = grid, values = grid.numbers.flat(), target = values[keys.indexOf(grid.start || grid.near || keys[0])];
         let left = 0, right = values.length - 1, tries = 0;
         const mark = middle => {
             keys.forEach((key, at) => rec.set(key, at < left || at > right ? 'wall' : 'open',
                 [at === left && 'l', at === middle && 'm', at === right && 'r'].filter(Boolean).join(' ')));
         };
         mark(-1);
-        rec.step(t(`在排好的數列裡找 ${show(target)}：l = 1，r = ${values.length}。點別的格子可以換要找的數。`, `Look for ${show(target)} in the sorted row: l = 1, r = ${values.length}. Click another cell to look for its value.`));
+        rec.step(t(`在排好的數列裡找 ${show(target)}：l = ${base}，r = ${right + base}。點別的格子可以換要找的數。`, `Look for ${show(target)} in the sorted row: l = ${base}, r = ${right + base}. Click another cell to look for its value.`));
         while (left <= right) {
             const middle = (left + right) >> 1, value = values[middle];
-            const head = `m = (${left + 1} + ${right + 1}) / 2 = ${middle + 1}`;
+            const head = `m = (${left + base} + ${right + base}) / 2 = ${middle + base}`, item = `a[${middle + base}]`;
             tries++;
             mark(middle);
             if (value === target) {
                 rec.set(keys[middle], 'done');
-                rec.step(t(`${head}，a[${middle + 1}] = ${show(value)}，找到了，比較 ${tries} 次。`, `${head}, a[${middle + 1}] = ${show(value)}: found after ${tries} ${tries === 1 ? 'comparison' : 'comparisons'}.`));
+                rec.step(t(`${head}，${item} = ${show(value)}，找到了，比較 ${tries} 次。`, `${head}, ${item} = ${show(value)}: found after ${tries} ${tries === 1 ? 'comparison' : 'comparisons'}.`));
                 return { found: middle, tries };
             }
             const small = value < target;
             rec.step(small
-                ? t(`${head}，a[${middle + 1}] = ${show(value)} 太小，左半邊都不用看：l = ${middle + 2}。`, `${head}, a[${middle + 1}] = ${show(value)} is too small, drop the left half: l = ${middle + 2}.`)
-                : t(`${head}，a[${middle + 1}] = ${show(value)} 太大，右半邊都不用看：r = ${middle}。`, `${head}, a[${middle + 1}] = ${show(value)} is too large, drop the right half: r = ${middle}.`), { [keys[middle]]: 'current' });
+                ? t(`${head}，${item} = ${show(value)} 太小，左半邊都不用看：l = ${middle + 1 + base}。`, `${head}, ${item} = ${show(value)} is too small, drop the left half: l = ${middle + 1 + base}.`)
+                : t(`${head}，${item} = ${show(value)} 太大，右半邊都不用看：r = ${middle - 1 + base}。`, `${head}, ${item} = ${show(value)} is too large, drop the right half: r = ${middle - 1 + base}.`), { [keys[middle]]: 'current' });
             if (small) left = middle + 1; else right = middle - 1;
         }
         return { found: -1, tries };       // not reached: the value comes from the row itself
@@ -313,7 +313,7 @@ function floodTarget(grid) {
 export function gridStartName(id, input) {
     const grid = readGrid(input);
     if (gridProblem(id, grid)) return '';
-    if (id === 'bfs') { const start = bfsStart(grid); return start ? nameOf(start) : ''; }
+    if (id === 'bfs') { const start = bfsStart(grid); return start ? grid.nameOf(start) : ''; }
     if (id === 'flood') return floodTarget(grid);
     if (id !== 'binary') return '';
     const [r, c] = cellOf(grid.start || grid.near || grid.keys[0]);

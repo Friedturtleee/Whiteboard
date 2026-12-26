@@ -402,6 +402,26 @@ export async function checkInterface(page) {
         return panel.top > innerHeight * 0.3 && editor.height > 80 && editor.bottom <= footer.top && footer.bottom <= innerHeight;
     }), true, 'On narrow windows the Markdown editor must leave the board visible above it.');
     await page.keyboard.press('Escape');
+    const playerRows = await page.evaluate(async () => {
+        const app = window.__whiteboard;
+        const { GraphElement } = await import('/js/graph/GraphElement.js');
+        const graph = new GraphElement(0, 0);
+        graph.buildFromText('4 3\n1 2\n2 3\n3 4', { layout: 'general' });
+        app.elements = [graph]; app.layerManager._reindex();
+        app.algorithmPlayer.open(graph);
+        const player = document.getElementById('algorithm-player'), outer = player.getBoundingClientRect();
+        const rows = selector => {
+            const middles = [...player.querySelectorAll(selector)].map(control => {
+                const r = control.getBoundingClientRect();
+                return r.left >= outer.left && r.right <= outer.right ? Math.round((r.top + r.bottom) / 2) : NaN;
+            });
+            return Math.max(...middles) - Math.min(...middles) <= 2;
+        };
+        const result = [rows('.algo-range, .algo-keep'), rows('.algo-controls > .algo-btn, .algo-controls > select')];
+        app.algorithmPlayer.close();
+        return result;
+    });
+    assert.deepEqual(playerRows, [true, true], 'On phones the algorithm steps need two rows of controls, not more.');
     await page.click('#btn-settings');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'settings-close');
     await page.keyboard.press('Escape');
@@ -838,6 +858,42 @@ async function checkMultilineText(page) {
     });
     assert.equal(zooms[0], zooms[1]);
 
+    // Row and column numbers of a matrix: one undo step, and the next new matrix gets them too.
+    const indices = await page.evaluate(async () => {
+        const app = window.__whiteboard, { MatrixElement } = await import('/js/elements/MatrixElement.js');
+        const matrix = new MatrixElement(0, 0), field = document.getElementById('matrix-index-base');
+        matrix.setFromText('1 2 3');
+        app.elements = [matrix];
+        app.layerManager._reindex(); app.selectionManager.select(matrix); app._refreshUI();
+        field.value = '0'; field.dispatchEvent(new Event('change'));
+        const result = [matrix.indexBase, app._usualIndexBase()];
+        app.history.undo();
+        result.push(matrix.indexBase, field.value);
+        localStorage.removeItem('wb_matrix_index');
+        app.elements = []; app.history.clear(); app.selectionManager.clear(); app._refreshUI();
+        return result;
+    });
+    assert.deepEqual(indices, [0, 0, null, '']);
+    // A tablet, or a window beside the problem statement: the panel covers more than half, the graph is shown left of it.
+    await page.setViewport({ width: 768, height: 1024 });
+    const beside = await page.evaluate(async () => {
+        const app = window.__whiteboard;
+        const { GraphElement } = await import('/js/graph/GraphElement.js');
+        const graph = new GraphElement(0, 0);
+        graph.buildFromText('4 3\n1 2\n2 3\n3 4', { layout: 'general' });
+        app.elements = [graph];
+        app.layerManager._reindex();
+        app._showGraphDialog(graph);
+        app._fitView([graph], { animate: false });
+        const bounds = graph.getRotatedBounds(), right = app.camera.worldToScreen(bounds.x + bounds.w, 0).x;
+        const result = [app.camera.zoom > 0.5, right <= document.querySelector('.side-panel').getBoundingClientRect().left];
+        document.querySelector('.side-panel-close').click();
+        app.elements = []; app.history.clear(); app.selectionManager.clear(); app._refreshUI();
+        return result;
+    });
+    await page.setViewport({ width: 1000, height: 700 });
+    assert.deepEqual(beside, [true, true], 'The edited graph must stay visible beside a wide panel.');
+
     const player = await page.evaluate(async () => {
         const app = window.__whiteboard;
         const { GraphElement } = await import('/js/graph/GraphElement.js');
@@ -859,7 +915,41 @@ async function checkMultilineText(page) {
         app.elements = []; app.history.clear(); app.selectionManager.clear(); app._refreshUI();
         return result;
     });
+    // Arrow keys step also when a field of the card was used last, instead of changing what was chosen in it.
+    const keys = await page.evaluate(async () => {
+        const app = window.__whiteboard, { algorithmPlayer } = app;
+        const { GraphElement } = await import('/js/graph/GraphElement.js');
+        const graph = new GraphElement(0, 0);
+        graph.buildFromText('3 2\n1 2 4\n2 3 1', {});
+        app.elements = [graph];
+        app.layerManager._reindex();
+        algorithmPlayer.open(graph);
+        algorithmPlayer.startField.focus();
+        const press = key => { const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }); document.activeElement.dispatchEvent(event); return event.defaultPrevented; };
+        const result = [press('ArrowDown'), press('ArrowRight'), press('ArrowRight'), algorithmPlayer.at, press('Escape'), algorithmPlayer.isOpen];
+        app.elements = []; app.history.clear(); app.selectionManager.clear(); app._refreshUI();
+        return result;
+    });
+    assert.deepEqual(keys, [false, true, true, 2, true, false]);
     assert.equal(player[0], 'segquery');
     assert.match(player[1], /\[3,4\].* 9/);
     assert.deepEqual(player.slice(2), [null, true]);
+
+    // Ctrl+K finds the algorithms that suit the only graph on the board, in both languages.
+    const found = await page.evaluate(async () => {
+        const app = window.__whiteboard, { GraphElement } = await import('/js/graph/GraphElement.js');
+        const { rankCommands } = await import('/js/ui/CommandPalette.js');
+        const graph = new GraphElement(0, 0);
+        graph.buildFromText('3 2\n1 2 4\n2 3 1', {});
+        app.elements = [graph];
+        app.layerManager._reindex(); app.selectionManager.clear();
+        const search = text => rankCommands(app.commandPalette._commands(), text).filter(command => command.icon === 'play_circle');
+        const result = [search('dijk').length, search('最短路').length, search('topological').length];
+        search('dijk')[0].run();
+        result.push(app.algorithmPlayer.algorithm, app.algorithmPlayer.steps.length > 1);
+        app.algorithmPlayer.close();
+        app.elements = []; app.history.clear(); app.selectionManager.clear(); app._refreshUI();
+        return result;
+    });
+    assert.deepEqual(found, [1, 2, 0, 'dijkstra', true]);
 }

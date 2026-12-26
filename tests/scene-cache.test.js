@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Renderer } from '../js/canvas/Renderer.js';
 import { Camera } from '../js/canvas/Camera.js';
+import { History } from '../js/core/History.js';
 
 /** A renderer on fake canvases: `drawn` counts element paintings, `blits` the bitmaps shown on screen. */
 function setup(count = 400, pointsEach = 60) {
@@ -87,5 +88,28 @@ test('a change while the view stands still is painted directly; one during a ges
     let last;
     for (let steps = 0; frames.length && steps < 200; steps++) last = frame();
     assert.deepEqual(last, { drawn: elements.length, blits: 0 }, 'ends with a direct painting');
+    clearTimeout(renderer._scene._idleTimer);
+});
+
+test('on a heavy board a selection box or a new element does not repaint everything else', () => {
+    const { renderer, app, frame, elements } = setup();
+    app.selectionManager.rubberBand = { x: 0, y: 0, w: 5, h: 5 };
+    renderer.markDirty();
+    assert.deepEqual(frame(), { drawn: elements.length, blits: 1 }, 'once into the bitmap below the box');
+    app.selectionManager.rubberBand.w = 50;
+    renderer.markDirty();
+    assert.deepEqual(frame(), { drawn: 0, blits: 1 });
+    new History(Object.assign(app, { renderer })).push({});
+    renderer.markDirty();
+    assert.deepEqual(frame(), { drawn: elements.length, blits: 1 }, 'a change to the board meanwhile is shown');
+    app.selectionManager.rubberBand = null;
+    app._creatingElement = elements[7];
+    renderer.markDirty();
+    frame();
+    renderer.markDirty();
+    assert.deepEqual(frame(), { drawn: 1, blits: 1 });
+    app._creatingElement = null;
+    renderer.markDirty();
+    assert.deepEqual(frame(), { drawn: elements.length, blits: 0 }, 'ends with a direct painting');
     clearTimeout(renderer._scene._idleTimer);
 });
