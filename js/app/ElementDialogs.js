@@ -4,6 +4,11 @@
  */
 import { HitTest } from '../canvas/HitTest.js';
 import { getOpenSidePanel } from '../ui/SidePanel.js';
+import { readStructureSource } from '../graph/StructureGenerators.js';
+
+/** What an editor changes besides the text: the input of a segment tree, and values changed in place in a tree. */
+const sourceKey = ({ source, nodeValueOverrides, edgeWeightOverrides }) => JSON.stringify([readStructureSource(source),
+    ...[nodeValueOverrides, edgeWeightOverrides].map(values => Object.entries(values || {}).sort())]);
 
 export class ElementDialogsModule {
     /** Whether a press lands beside the object whose editor is open; with the Pan tool the editor stays open. */
@@ -47,9 +52,11 @@ export class ElementDialogsModule {
         }
     }
 
-    _cancelInlineEditForElement(element) {
+    _cancelInlineEditForElement(element, { byOthers = false } = {}) {
         if (this._inlineEdit?.element !== element) return false;
+        const { overlay: { value: typed }, value } = this._inlineEdit;
         this._inlineEdit.cancel();
+        if (byOthers) this._onEditTakenAway(typed, value);
         return true;
     }
 
@@ -65,9 +72,9 @@ export class ElementDialogsModule {
         if (edit) {
             // A collaborator changed the same data or deleted it.
             if (edit.timer) edit.preview();
-            const draft = !edit.isUnchanged() && edit.element.inputText ? edit.element.serialize() : null;
+            const drafts = !edit.isUnchanged() && edit.element.inputText ? [edit.element, ...edit.extras].map(one => one.serialize()) : [];
             edit.panel.close();
-            if (draft) this._keepDraftCopy(draft);
+            if (drafts.length) this._keepDraftCopy(...drafts);
         }
         this._markdownDialogClose?.();
         this._clearPendingElementDialog(element);
@@ -75,14 +82,15 @@ export class ElementDialogsModule {
     }
 
     /** Never throw away what was written: put it on the board beside the collaborator's version. */
-    _keepDraftCopy(data) {
+    _keepDraftCopy(...drafts) {
         setTimeout(() => {                                      // after the remote update has been applied
-            const copy = this._createOffsetCopy(data, 24, 24);
-            if (!copy) return;
-            this.elements.push(copy);
+            const copies = drafts.map(data => this._createOffsetCopy(data, 24, 24)).filter(Boolean);
+            if (!copies.length) return;
+            this.elements.push(...copies);
             this.layerManager._reindex();
-            this._pushCreation(copy);
-            this.selectionManager.select(copy);
+            this._pushCreation(copies);
+            this.selectionManager.select(copies[0]);
+            this.selectionManager.selectedElements = [...copies];
             this._refreshUI();
             this._toast('協作者也改了這個物件，你的內容已另存成副本。', 6000);
         });
@@ -95,7 +103,15 @@ export class ElementDialogsModule {
         if (this._textEditing === element) return this._mergeIntoTextEditor(incoming);
         const edit = this._elementEdit;
         if (edit?.element !== element) return this._inlineEdit?.element === element && this._mergeIntoInlineEditor(incoming);
-        if (edit.isNew || incoming.inputText !== edit.before.inputText) return false;
+        if (edit.isNew || incoming.inputText !== edit.before.inputText ||
+            sourceKey(incoming.serialize()) !== sourceKey(edit.before)) return false;
+        if (!edit.moved && !edit.hasError && edit.original === element) {
+            // Their marks and places, with what was typed here on top.
+            edit.before = JSON.parse(JSON.stringify(incoming.serialize()));
+            element.deserialize(incoming.serialize());
+            if (!edit.isUnchanged()) edit.preview();
+            return true;
+        }
         const dx = incoming.x - edit.before.x, dy = incoming.y - edit.before.y;
         edit.before = JSON.parse(JSON.stringify(incoming.serialize()));
         element.x += dx;

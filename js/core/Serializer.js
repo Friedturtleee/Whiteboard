@@ -242,6 +242,7 @@ export class Serializer {
         app.elements = importedElements;
         app.layerManager?._reindex();
         if (camera) {
+            app._cancelCameraAnimation?.({ save: false });
             app.camera.x = camera.x;
             app.camera.y = camera.y;
             app.camera.zoom = camera.zoom;

@@ -1,11 +1,12 @@
 /**
  * TestCases — the input of a problem with several test cases, each of them a graph or a tree. Pure (no DOM, no canvas).
  *
- *   splitTestCases(text) → { cases: [{ text, format, from, to }, …], announced } or null when the text is one graph
+ *   splitTestCases(text) → { cases: [{ text, format, from, to }, …], announced, zeroBased } or null: it is one graph
  *
  * `text` is what a single case would look like and `format` how StructureInput.js reads it; it stands in the lines
  * `from` up to (not including) `to` of the input, counted from 0. `announced` is the number on the first line, or
- * null without one. Recognised are, below a first line T:
+ * null without one. `zeroBased` is true when the vertices of all cases count from 0, whether a case has a 0 or not.
+ * Recognised are, below a first line T:
  *   "N" + N−1 edges     "N M" + M edges (or "N M K")     "N" + one row with the parents p2…pN
  * and without T, two or more cases of the first kind, or of the second with a blank line between them.
  */
@@ -27,7 +28,7 @@ function readLines(text) {
 /** Read cases of one kind until the end. The last one may lack rows; anything else that does not fit gives null. */
 function readCases(rows, { format, heads, length, width }) {
     const cases = [];
-    let columns = 0, zero = false, highest = false;
+    let columns = 0;
     for (let at = 0; at < rows.length;) {
         const { tokens } = rows[at];
         columns ||= tokens.length;
@@ -35,16 +36,18 @@ function readCases(rows, { format, heads, length, width }) {
         const head = tokens.map(Number), [n] = head, wanted = length(head), [min, max] = width(head);
         if (n < 1) return null;
         const body = rows.slice(at + 1, at + 1 + wanted);
+        let zero = false, highest = false;
         for (const row of body) {
             const ids = format === 'parents' ? row.tokens : row.tokens.slice(0, 2);
             if (row.tokens.length < min || row.tokens.length > max || !ids.every(id => isNumber(id) && Number(id) <= n)) return null;
             zero ||= ids.some(id => Number(id) === 0);
             highest ||= ids.some(id => Number(id) === n);
         }
-        cases.push({ format, n, rows: [rows[at], ...body], isComplete: body.length === wanted });
+        if (zero && highest) return null;            // vertices start at 0 or at 1
+        cases.push({ format, n, zero, highest, rows: [rows[at], ...body], isComplete: body.length === wanted });
         at += 1 + body.length;
     }
-    return zero && highest ? null : cases;           // vertices start at 0 or at 1
+    return cases;
 }
 
 export function splitTestCases(text) {
@@ -54,6 +57,7 @@ export function splitTestCases(text) {
     if (rows.length < 3) return null;
     const result = (cases, announced) => ({
         announced,
+        zeroBased: cases.some(({ zero }) => zero) && !cases.some(({ highest }) => highest) ? true : undefined,
         cases: cases.map(({ format, rows }) => {
             const from = rows[0].line, to = rows.at(-1).line + 1;
             return { text: rows.map(({ line }) => lines[line].trim()).join('\n'), format, from, to };

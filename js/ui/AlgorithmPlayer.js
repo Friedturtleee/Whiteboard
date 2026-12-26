@@ -28,7 +28,7 @@ const GRAPH = {
     /** The graph in the names the user sees. `points` are the choices for the start and the end. */
     input(graph, { start, end, hasChosen, algorithm }) {
         const structure = graph._namedStructure(), { nodes } = structure;
-        const input = { ...structure, directed: graph.directed, root: graph.isRooted ? graph.nameOf(graph.facts.root) : null, points: nodes };
+        const input = { ...structure, directed: graph.directed, root: graph.nameOf(graph.facts.root), points: nodes };
         if (isSegmentTree(graph)) {
             const ranges = [...graph.nodes.values()].map(({ label }) => splitRangeLabel(label));
             if (ranges.every(Boolean)) {
@@ -46,7 +46,7 @@ const GRAPH = {
         input.end = isPoint(end) ? end : points.at(-1);
         return input;
     },
-    keyOf: ({ nodes, edges, directed, ranges, op }) => JSON.stringify([nodes, edges, directed, ranges && [...ranges.values()], op]),
+    keyOf: ({ nodes, edges, directed, root, ranges, op }) => JSON.stringify([nodes, edges, directed, root, ranges && [...ranges.values()], op]),
     pick(graph, x, y, algorithm) {
         const node = graph.hitTestNode(x, y);
         return node ? GRAPH.pointOf(graph, node.id, algorithm) : null;
@@ -127,17 +127,9 @@ export class AlgorithmPlayer {
         this.elementId = element.id;
         this.kind = kindOf(element);
         this.near = near;
-        this.start = this.kind.firstStart(element);
-        this.end = null;
-        this.hasChosen = false;          // the user picked a start or an end
+        this._forgetChoice();
         this.picksEnd = false;
-        this.algorithm = null;
-        let saved = null;
-        try { saved = localStorage.getItem(this.kind.storageKeyOf(element)); } catch { /* private mode */ }
-        const algorithms = this.kind.algorithmsOf(element), { problemOf } = this.kind, input = this._input();
-        const usable = algorithms.filter(item => !problemOf(item, input));
-        // Any matrix can be flood filled, but that is rarely what a table of numbers is for.
-        this.algorithm = (usable.find(item => item.id === saved) || usable.find(item => item.id !== 'flood') || usable[0] || algorithms[0]).id;
+        this._chooseAlgorithm();
         this.app._clearAllCellSelections();
         this.app.selectionManager.clear();
         this.app.toolbar.setTool('select');
@@ -145,6 +137,24 @@ export class AlgorithmPlayer {
         this._run();
         this.app._updatePanels();
         this.app._fitView([element], { reveal: true });
+    }
+
+    _forgetChoice() {
+        this.start = this.kind.firstStart(this.element);
+        this.end = null;
+        this.hasChosen = false;          // the user picked a start or an end
+    }
+
+    /** The one that was used last, if it suits the element. */
+    _chooseAlgorithm() {
+        this.algorithm = null;
+        const { element } = this;
+        let saved = null;
+        try { saved = localStorage.getItem(this.kind.storageKeyOf(element)); } catch { /* private mode */ }
+        const algorithms = this.kind.algorithmsOf(element), { problemOf } = this.kind, input = this._input();
+        const usable = algorithms.filter(item => !problemOf(item, input));
+        // Any matrix can be flood filled, but that is rarely what a table of numbers is for.
+        this.algorithm = (usable.find(item => item.id === saved) || usable.find(item => item.id !== 'flood') || usable[0] || algorithms[0]).id;
     }
 
     close() {
@@ -169,7 +179,12 @@ export class AlgorithmPlayer {
     }
 
     _rebuild() {
-        const { at } = this;
+        let { at } = this;
+        if (!this._algorithm) {              // a segment tree that was changed by hand is an ordinary graph from then on
+            this._chooseAlgorithm();
+            at = 0;
+        }
+        if (!this.hasChosen) this._forgetChoice();      // the root may be another one now
         this._build();
         this._run(at);
     }
@@ -258,8 +273,11 @@ export class AlgorithmPlayer {
         this.root = make('section', '', { id: 'algorithm-player', role: 'region', 'aria-label': '演算法逐步示範' },
             make('div', 'algo-head', {},
                 select('演算法', algorithms.map(item => [item.id, text(item), problemOf(item, input)]), this.algorithm, value => {
+                    const { points } = this._algorithm;
                     this.algorithm = value;
                     this.picksEnd = false;
+                    // Position 5 of an array is not node 5, and a first guess suits one algorithm only.
+                    if (!this.hasChosen || this._algorithm.points !== points) this._forgetChoice();
                     try { localStorage.setItem(this.kind.storageKeyOf(this.element), value); } catch { /* private mode */ }
                     this._build();
                     this._run();
@@ -281,6 +299,7 @@ export class AlgorithmPlayer {
     }
 
     show(at) {
+        if (!this.element) { this.close(); return; }        // another board, or deleted by somebody else
         this.at = Math.max(0, Math.min(at, this.steps.length - 1));
         const step = this.steps[this.at], { element } = this;
         const english = i18n.locale !== 'zh-TW';

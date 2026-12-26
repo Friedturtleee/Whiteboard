@@ -12,11 +12,11 @@
  */
 import { isImeKey } from '../core/InputMethod.js';
 import { GraphElement } from '../graph/GraphElement.js';
-import { edgeLabelMetrics, nodeLabelColor, nodeLabelMetrics } from '../graph/GraphRenderer.js';
+import { EDGE_LABEL_FONT, edgeLabelMetrics, nodeLabelColor, nodeLabelMetrics } from '../graph/GraphRenderer.js';
 import {
     DEFAULT_OPTIONS, GENERATED_KINDS, generateStructure, randomSource, replaceArrayItem, splitRangeLabel, structureOptions
 } from '../graph/StructureGenerators.js';
-import { describeStructure, parseStructure } from '../graph/StructureInput.js';
+import { describeStructure, parseStructure, structureToText } from '../graph/StructureInput.js';
 import { MAX_TEST_CASES, splitTestCases } from '../graph/TestCases.js';
 import { freeSpot, layInRows } from '../core/FreeSpot.js';
 import { TreeElement } from '../tree/TreeElement.js';
@@ -47,11 +47,14 @@ const EXAMPLES = [
 ];
 const MAX_WEIGHT = 1_000_000_000;
 /** The numbers of the "random" row, as they were left the last time. */
-const randomChoice = { n: 8, m: 10, weighted: false, minWeight: 1, maxWeight: 20 };
+const randomChoice = { n: 8, m: 10, zeroBased: false, weighted: false, minWeight: 1, maxWeight: 20 };
 const inRange = (value, min, max, fallback) => Number.isFinite(value) ? Math.max(min, Math.min(max, Math.trunc(value))) : fallback;
 
-/** Values to offer in the "random" row: a connected graph with `m` edges, or a tree. Weights lie in minWeight…maxWeight. */
-export function randomStructure({ kind, n, m, weighted, minWeight = 1, maxWeight = 20 }, random = Math.random) {
+/**
+ * Values to offer in the "random" row: a connected graph with `m` edges, or a tree. Nodes count from 1, or from 0
+ * when `zeroBased`. Weights lie in minWeight…maxWeight.
+ */
+export function randomStructure({ kind, n, m, zeroBased = false, weighted, minWeight = 1, maxWeight = 20 }, random = Math.random) {
     const [least, most] = [minWeight, maxWeight].sort((a, b) => a - b);
     const pick = limit => Math.floor(random() * limit);
     const count = Math.max(1, Math.min(200, Math.floor(n) || 1));
@@ -61,7 +64,8 @@ export function randomStructure({ kind, n, m, weighted, minWeight = 1, maxWeight
         [order[index], order[other]] = [order[other], order[index]];
     }
     if (kind === 'values') return order.join(' ');
-    const row = (u, v) => weighted ? `${u} ${v} ${least + pick(most - least + 1)}` : `${u} ${v}`;
+    const shift = zeroBased ? 1 : 0;
+    const row = (u, v) => `${u - shift} ${v - shift}${weighted ? ` ${least + pick(most - least + 1)}` : ''}`;
     const rows = [], used = new Set();
     for (let v = 2; v <= count; v++) {
         const u = pick(v - 1) + 1;
@@ -202,6 +206,8 @@ export function readStructureState(element) {
         const { root } = describeStructure(found.nodes, found.edges, found.directed);
         if (state.root === found.root && state.root !== root) state.root = null;
     }
+    // It is one graph on the board, so its text was read as one.
+    if (splitTestCases(state.text)?.cases.length > 1) state.testCase = 'joined';
     return state;
 }
 
@@ -255,13 +261,14 @@ export class StructureEditorModule {
             return edit.element;
         };
 
-        const drawAs = (graph, found, text, format) =>
-            graph.setStructure(found, { text, format, layout: state.layout, root: state.root, eulerTour: state.euler });
+        const drawAs = (graph, found, text, format, { layout, root } = state) =>
+            graph.setStructure(found, { text, format, layout, root, eulerTour: state.euler });
 
-        const updateGraph = (edit, found, written = state.text, format = state.format) => {
+        const updateGraph = (edit, found, written = state.text, format = state.format, look = state) => {
             const graph = elementOf(edit, 'graph');
-            drawAs(graph, found, found.newHeader ? written.replace(firstLine(written), found.newHeader) : written, format);
+            drawAs(graph, found, found.newHeader ? written.replace(firstLine(written), found.newHeader) : written, format, look);
             const { facts } = graph;
+            controls.followBase(found);
             controls.directed.setAttribute('aria-pressed', String(graph.directed));
             controls.root.placeholder = facts.root === null ? '' : graph.nameOf(facts.root);
             controls.rootField.hidden = !graph.isRooted;
@@ -272,25 +279,39 @@ export class StructureEditorModule {
         /** The test cases in the text, unless the user wants it read in another way. */
         const testCases = () => state.format === 'auto' && (!kindChosen || state.kind === 'graph') ? splitTestCases(state.text) : null;
 
+        // A root or drawing chosen on the canvas belongs to that one test case, until the panel says something else.
+        const looks = new Map(), chosenLook = () => `${state.layout} ${state.root}`;
+        const lookOf = index => looks.get(index)?.instead === chosenLook() ? looks.get(index) : state;
+
+        const readCase = ({ text, format }, options) => {
+            // Keep "auto" where it reads the case the same way. A single node has no format.
+            const one = parseStructure(text, options), isPoint = one?.nodes?.length === 1 && !one.edges?.length;
+            return (one?.format === format || isPoint) && !one.warning ? { one, format: 'auto' }
+                : { one: parseStructure(text, { ...options, format }), format };
+        };
+
         /** One graph for every test case: the first is the edited element, the others stand beside it. */
-        const updateCases = (edit, { cases, announced }) => {
-            const chosen = cases[state.testCase] ? [cases[state.testCase]] : cases.slice(0, MAX_TEST_CASES);
-            const options = { directed: state.directed ?? undefined, zeroBased: state.zeroBased ?? undefined, root: state.root };
+        const updateCases = (edit, { cases, announced, zeroBased }) => {
+            const all = cases.map((one, index) => ({ ...one, look: lookOf(index) }));
+            const chosen = all[state.testCase] ? [all[state.testCase]] : all.slice(0, MAX_TEST_CASES);
             const found = [];
-            for (const { text, format, from } of chosen) {
-                // Keep "auto" where it reads the case the same way.
-                let one = parseStructure(text, options);
-                const isPlain = one?.format === format && !one.warning;
-                if (!isPlain) one = parseStructure(text, { ...options, format });
-                if (one.error) return { error: one.error, line: from + 1 };
-                found.push({ one, text, format: isPlain ? 'auto' : format });
+            for (const { text, format, from, to, look } of chosen) {
+                const options = { directed: state.directed ?? undefined, zeroBased: state.zeroBased ?? zeroBased, root: look.root };
+                const { one, format: written } = readCase({ text, format }, options);
+                if (one.error) {
+                    // Read it once more where it stands, so that the message names the line of the whole text.
+                    const inPlace = '\n'.repeat(from) + state.text.split('\n').slice(from, to).join('\n');
+                    const { error = one.error, line = from + 1 } = parseStructure(inPlace, { ...options, format }) || {};
+                    return { error, line };
+                }
+                found.push({ one, text, format: written, look });
             }
             const [first, ...others] = found;
-            updateGraph(edit, first.one, first.text, first.format);
-            edit.extras = others.map(({ one, text, format }, index) => {
+            updateGraph(edit, first.one, first.text, first.format, first.look);
+            edit.extras = others.map(({ one, text, format, look }, index) => {
                 const graph = edit.extras[index] || new GraphElement();
                 for (const key of ['color', 'fillColor', 'opacity', 'saturation', 'strokeWidth']) graph[key] = edit.element[key];
-                drawAs(graph, one, text, format);
+                drawAs(graph, one, text, format, look);
                 return graph;
             });
             this._placeTestCases(edit);
@@ -304,6 +325,27 @@ export class StructureEditorModule {
                     lacking > 0 && `還差 ${lacking} 筆測資`, lacking < 0 && `比第一行多 ${-lacking} 筆測資`
                 ])
             };
+        };
+
+        /** The input with one case as it is on the canvas now, or null when no input of several cases can say that. */
+        const withCase = (split, index, graph) => {
+            const { cases, announced, zeroBased } = split, { from, to } = cases[index];
+            const holds = (text, isRest) => {
+                const now = splitTestCases(text)?.cases;
+                return now?.length === cases.length && graph.matchesText(now[index].text) && now.every((one, at) => at === index || isRest(one, cases[at]));
+            };
+            const lines = state.text.split('\n');
+            lines.splice(from, to - from, graph.inputText);
+            const text = lines.join('\n');
+            if (holds(text, (now, before) => now.text === before.text && now.format === before.format)) return text;
+            // All cases of an input are written in one way, so write every one as "N M" and its edges.
+            const directed = graph.directed, options = { directed: state.directed ?? undefined, zeroBased: state.zeroBased ?? zeroBased };
+            const texts = cases.map((one, at) => {
+                const { nodes, edges } = at === index ? graph._namedStructure() : readCase(one, options).one;
+                return nodes ? structureToText(nodes, edges, { header: 2, directed }) : '';
+            });
+            const rewritten = announced === null ? texts.join('\n\n') : [announced, ...texts].join('\n');
+            return holds(rewritten, ({ format }) => format === 'edge-list') ? rewritten : null;
         };
 
         const updateValues = edit => {
@@ -335,6 +377,7 @@ export class StructureEditorModule {
             if (!found) return { empty: true, status: '' };
             if (found.error) return found;
             elementOf(edit, 'graph').setStructure(found, { layout: 'tree', root: found.root, eulerTour: false, source });
+            if (state.kind === 'dsu') controls.followBase({ nodes: found.nodes, zeroBased: found.nodes.includes('0') });
             return { status: generatedSummary(state.kind, found) };
         };
 
@@ -342,6 +385,8 @@ export class StructureEditorModule {
             state.text = field.value;
             const split = testCases();
             controls.showCases(split?.cases.length ?? 0);
+            // "As one graph" can only be taken back while the choice is on the screen.
+            if (state.testCase === 'joined' && split?.cases.length === 1) state.testCase = 'all';
             if (split && state.testCase !== 'joined') {
                 state.kind = 'graph';
                 controls.showKind();
@@ -381,6 +426,7 @@ export class StructureEditorModule {
                 controls.showKind();
                 if (isGenerated(state.kind)) {
                     const found = generateStructure({ kind: state.kind, input: state.text, options: state.options[state.kind] });
+                    if (state.kind === 'dsu' && found?.nodes) controls.followBase({ nodes: found.nodes, zeroBased: found.nodes.includes('0') });
                     edit.panel.setStatus(found?.nodes ? generatedSummary(state.kind, found) : '');
                     return;
                 }
@@ -390,23 +436,26 @@ export class StructureEditorModule {
                 controls.root.placeholder = graph ? graph.nameOf(graph.facts.root) : String(element.root?.value ?? '');
                 controls.rootField.hidden = Boolean(graph && !graph.isRooted);
                 const found = state.kind === 'graph' && parse();
+                if (found?.nodes) controls.followBase(found);
+                controls.showCases(state.kind === 'graph' && testCases()?.cases.length || 0);
                 edit.panel.setStatus(found?.nodes ? summary(found)
                     : joinStatus([controls.kindLabels[state.kind], `節點 ${element.getConnectionPorts().length}`]));
             } else update(edit);
         };
 
-        /** After a change on the canvas: show it here too, or the next preview would take it back. */
+        /** After a change on the canvas: show it here too, or the next preview would take it back. Returns false when that is impossible. */
         const reload = edit => {
             if (VALUE_KINDS[state.kind]) return;        // a list of values cannot hold it, see treeOverrides()
-            const { cases } = testCases() || {}, shown = cases?.[state.testCase] || cases?.[0];
-            if (shown && state.testCase !== 'joined') {
+            const split = testCases(), now = readStructureState(edit.element);
+            if (split && state.testCase !== 'joined') {
                 // The element is only one case of the text: write its part again.
-                const lines = state.text.split('\n');
-                lines.splice(shown.from, shown.to - shown.from, edit.element.inputText);
-                state.text = field.value = lines.join('\n');
+                const index = split.cases[state.testCase] ? Number(state.testCase) : 0, text = withCase(split, index, edit.element);
+                if (text === null) return false;
+                state.text = field.value = text;
+                const { layout, root } = now, before = lookOf(index);
+                if (layout !== before.layout || root !== before.root) looks.set(index, { layout, root, instead: chosenLook() });
                 return;
             }
-            const now = readStructureState(edit.element);
             if (['kind', 'text', 'layout', 'root'].every(key => now[key] === state[key])) return;
             Object.assign(state, now);
             kindChosen = state.kind !== 'graph';
@@ -447,7 +496,7 @@ export class StructureEditorModule {
             const node = h('select', { 'aria-label': label, onchange: () => onchange(node.value) },
                 ...choices.map(([id, text]) => h('option', { value: id }, text)));
             node.value = value;
-            return h('label', { className: 'editor-field' }, h('span', {}, label), node);
+            return { node, root: h('label', { className: 'editor-field' }, h('span', {}, label), node) };
         };
         const kindLabels = { graph: '圖 / 樹', bst: 'BST', avl: 'AVL', rb: '紅黑樹', binary: '二元樹' };
         const kind = segments('建立方式', [
@@ -498,10 +547,15 @@ export class StructureEditorModule {
         const graphOptions = h('div', { className: 'editor-row' },
             h('span', { className: 'editor-field' }, h('span', {}, '顯示'), layout.root), directed, rootField);
 
+        const format = select('格式', [['auto', '自動'], ...Object.entries(FORMAT_LABELS)], state.format, value => { state.format = value; edit.preview(); });
+        const numbering = select('編號', [['auto', '自動'], ['0', '從 0 開始'], ['1', '從 1 開始']], state.zeroBased === null ? 'auto' : state.zeroBased ? '0' : '1',
+            value => {
+                state.zeroBased = value === 'auto' ? null : value === '0';
+                if (state.zeroBased !== null) setBase(state.zeroBased);
+                edit.preview();
+            });
         const more = h('details', { className: 'editor-more' }, h('summary', {}, '更多選項'), h('div', { className: 'editor-row' },
-            select('格式', [['auto', '自動'], ...Object.entries(FORMAT_LABELS)], state.format, value => { state.format = value; edit.preview(); }),
-            select('編號', [['auto', '自動'], ['0', '從 0 開始'], ['1', '從 1 開始']], state.zeroBased === null ? 'auto' : state.zeroBased ? '0' : '1',
-                value => { state.zeroBased = value === 'auto' ? null : value === '0'; edit.preview(); }),
+            format.root, numbering.root,
             toggle('Euler Tour', state.euler, value => { state.euler = value; edit.preview(); }, '顯示進入與離開時間')));
 
         const generatedOptions = h('div', { className: 'editor-row' });
@@ -536,24 +590,40 @@ export class StructureEditorModule {
         const weight = toggle('帶權', randomChoice.weighted, value => { randomChoice.weighted = value; syncRandom(); });
         const least = numberInput('最小權重', 'minWeight', -MAX_WEIGHT, MAX_WEIGHT), most = numberInput('最大權重', 'maxWeight', -MAX_WEIGHT, MAX_WEIGHT);
         const weights = h('span', { className: 'editor-field' }, h('span', {}, '權重'), least, h('span', {}, '～'), most);
+        const base = toggle('從 0 開始', randomChoice.zeroBased, value => { randomChoice.zeroBased = value; }, '隨機產生的節點編號');
+        const setBase = zeroBased => { randomChoice.zeroBased = zeroBased; base.setAttribute('aria-pressed', String(zeroBased)); };
+        // New random input counts like the text it replaces. Only a change of that counts, or it would undo a click on the button.
+        let readBase = null;
+        const followBase = ({ nodes, zeroBased }) => {
+            if (zeroBased === readBase || !nodes.some(name => /^\d+$/.test(name))) return;
+            readBase = zeroBased;
+            setBase(zeroBased);
+        };
+        /** What was chosen for the last text must not get in the way of a random one. */
+        const readAsWritten = () => {
+            if (!['auto', 'edge-list'].includes(state.format)) state.format = format.node.value = 'auto';
+            if (state.zeroBased !== null && state.zeroBased !== randomChoice.zeroBased) { state.zeroBased = null; numbering.node.value = 'auto'; }
+        };
         const syncRandom = () => {
             const generated = isGenerated(state.kind);
             shape.root.hidden = generated;
             m.root.hidden = generated || randomKind !== 'graph';
             weight.hidden = generated || randomKind === 'values';
             weights.hidden = weight.hidden || !randomChoice.weighted;
+            base.hidden = generated ? state.kind !== 'dsu' : randomKind === 'values';
         };
         const shape = segments('隨機產生', [['tree', '樹'], ['graph', '一般圖'], ['values', '數值']],
             value => { randomKind = value; syncRandom(); });
         shape.set(randomKind);
         const random = h('details', { className: 'editor-more' }, h('summary', {}, '隨機產生'), h('div', { className: 'editor-row' },
-            shape.root, n.root, m.root, weight, weights, h('button', {
+            shape.root, n.root, m.root, base, weight, weights, h('button', {
                 type: 'button', className: 'editor-toggle',
                 onclick: () => {
                     for (const input of [n.input, m.input, least, most]) input.onchange();       // still focused: not taken over yet
-                    if (isGenerated(state.kind)) { setText(randomSource(state.kind, randomChoice.n)); return; }
+                    if (isGenerated(state.kind)) { setText(randomSource(state.kind, randomChoice.n, randomChoice)); return; }
                     if ((randomKind === 'values') !== (state.kind !== 'graph')) state.kind = randomKind === 'values' ? 'bst' : 'graph';
                     chooseKind();
+                    readAsWritten();
                     setText(randomStructure({ kind: randomKind, ...randomChoice }));
                 }
             }, '產生')));
@@ -576,7 +646,7 @@ export class StructureEditorModule {
             syncRandom();
         };
         showKind();
-        return { kind, showKind, kindLabels, examples, cases, showCases, layout, directed, root, rootField, graphOptions, generatedOptions, more, random };
+        return { kind, showKind, kindLabels, examples, cases, showCases, followBase, layout, directed, root, rootField, graphOptions, generatedOptions, more, random };
     }
 
     // ── On the canvas ────────────────────────────────────
@@ -590,13 +660,20 @@ export class StructureEditorModule {
         }
         const before = JSON.parse(JSON.stringify(graph.serialize()));
         change();
-        this._recordGraphChange(graph, description, before);
+        return this._recordGraphChange(graph, description, before);
     }
 
     _recordGraphChange(graph, description, before) {
         this._updateConnectedLines([graph.id]);
         this.renderer.markDirty();
-        if (this._joinOpenEdit(graph)) return;
+        const joined = this._joinOpenEdit(graph);
+        if (joined === 'refused') {
+            this._restoreElementSnapshot(graph, before, this.elements.indexOf(graph));
+            this._refreshUI();
+            this._toast('多筆測資的輸入寫不下這個改動，請先按「完成」再改。', 4000);
+            return false;
+        }
+        if (joined) return;
         const after = JSON.parse(JSON.stringify(graph.serialize()));
         if (JSON.stringify(before) === JSON.stringify(after)) return;
         const index = this.elements.indexOf(graph);
@@ -688,7 +765,11 @@ export class StructureEditorModule {
                 this._bringIntoView(graph._nodeToWorld(to));
                 this._editGraphNode(graph, to.id);
             },
-            reopen: () => this._editGraphNode(graph, id)
+            reopen: ({ graphNodes }) => {
+                // With other nodes in the graph the same id may stand for another value.
+                const now = graph.nodes.get(id);
+                if (now && (graph.nodes.size === graphNodes.length || String(now.label ?? id) === label)) this._editGraphNode(graph, id);
+            }
         });
     }
 
@@ -726,7 +807,7 @@ export class StructureEditorModule {
                 // Until its first frame an edge without a weight has no place for one yet.
                 const at = place ? graph.toWorldPoint(graph.x + 20 + place.x, graph.y + 20 + place.y + dy) : { x: wx, y: wy };
                 return {
-                    ...at, width: (text.length + 4) * fontSize * 0.55, height, angle: graph.rotation, fontSize, lineHeight, textHeight: height,
+                    ...at, width: this._textWidth(text, EDGE_LABEL_FONT) + fontSize * 2.2, height, angle: graph.rotation, fontSize, lineHeight, textHeight: height,
                     color: nodeLabelColor({ selected: graph.edges[index]?.selected }, graph.getEffectiveColor(graph.color), null)
                 };
             },
@@ -743,8 +824,9 @@ export class StructureEditorModule {
                 this._editGraphEdge(graph, index + step, middle.x, middle.y);
             },
             reopen: () => {
-                const now = graph.edges[index];
-                if (now?.u === edge.u && now.v === edge.v) this._editGraphEdge(graph, index, wx, wy);
+                const isSame = ({ u, v }) => u === edge.u && v === edge.v, now = graph.edges[index];
+                const to = now && isSame(now) ? index : graph.edges.findIndex(isSame);
+                if (to >= 0) this._editGraphEdge(graph, to, wx, wy);
             }
         });
     }
@@ -797,6 +879,15 @@ export class StructureEditorModule {
             if (event.key === 'Tab') { event.preventDefault(); if (close(true) !== false) next(event.shiftKey ? -1 : 1); }
             if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(false); }
         };
+    }
+
+    _textWidth(text, font) {
+        const { ctx } = this;
+        ctx.save();
+        ctx.font = font;
+        const { width } = ctx.measureText(text);
+        ctx.restore();
+        return width;
     }
 
     /** Fill in the graph items of the context menu for a right-click at a point. */

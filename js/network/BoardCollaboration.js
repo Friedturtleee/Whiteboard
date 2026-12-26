@@ -495,6 +495,7 @@ export class BoardCollaboration {
             camera = sharedCamera.toJSON();
             if (!isValidCamera(camera)) throw new Error('白板視角資料無效。');
         }
+        this.app._cancelCameraAnimation?.({ save: false });
         this.app.camera.x = camera.x;
         this.app.camera.y = camera.y;
         this.app.camera.zoom = camera.zoom;
@@ -528,7 +529,8 @@ export class BoardCollaboration {
         const elements = elementsInPaintOrder(this.app.elements).filter(element => !element._live);
         const positions = stackingPositions(elements.map(element => element.id), this._sharedPositions());
         for (const element of elements) {
-            if (this.app._elementEdit?.element === element || this.app._textEditing === element) {
+            if (this.app._elementEdit?.element === element || this.app._textEditing === element ||
+                (element.type === 'tree' && this.app._inlineEdit?.element === element)) {
                 present.add(element.id);           // a preview: sent when the editor is closed
                 continue;
             }
@@ -666,6 +668,9 @@ export class BoardCollaboration {
             }
         }
         if (!changedIds.size) return;
+        if (events.some(event => event.transaction?.origin === this.remoteOrigin && this._overwritesOwnContent(event))) {
+            this.app._toast?.('協作者同時改了同一個物件，留下的是對方的內容。', 6000);
+        }
 
         for (const id of changedIds) {
             const shared = this.elementsMap.get(id);
@@ -733,19 +738,30 @@ export class BoardCollaboration {
         this.app.cloudBoards?.updateUndoControls();
     }
 
+    /** All values of a matrix or graph are one key. Set by two people who did not know of each other, one of them is lost. */
+    _overwritesOwnContent({ path, target, changes, transaction }) {
+        const change = path?.length === 1 && changes.keys.get('content');
+        if (change?.action !== 'update') return false;
+        const isNew = item => item.id.clock >= (transaction.beforeState.get(item.id.client) || 0);
+        let first = target._map.get('content');
+        while (first?.left && isNew(first.left)) first = first.left;
+        const own = first?.left;
+        return own?.id.client === this.doc.clientID && !Y.compareIDs(first.origin, own.lastId) &&
+            JSON.stringify(change.oldValue) !== JSON.stringify(target.get('content'));
+    }
+
     /** Someone else deleted this element or changed what is being edited in it. */
     _interruptEditing(element) {
         this._cancelTransformForElement(element);
         this.app._dismissPendingDialogsForElement?.(element);
-        this.app._cancelInlineEditForElement?.(element);
+        this.app._cancelInlineEditForElement?.(element, { byOthers: true });
         if (this.app._textEditing === element) this.app._closeTextEditorForRemote();
     }
 
     _cancelTransformForElement(element) {
         const transform = this.app.transform;
-        if (!transform?.mode) return;
-        const affectsElement = transform.targetElement === element ||
-            transform.startPositions?.some(position => position.el === element);
+        const affectsElement = this.app._nodeDrag?.graph === element || (transform?.mode &&
+            (transform.targetElement === element || transform.startPositions?.some(position => position.el === element)));
         if (affectsElement) {
             // Restore the pre-gesture state before applying the remote snapshot.
             // The remote update then becomes authoritative instead of a later
@@ -763,27 +779,30 @@ export class BoardCollaboration {
         if (this.app.cloudBoards &&
             !this.app.cloudBoards._flushPendingLocalChange(this)) return;
         const stack = this.undoManager[`${action}Stack`];
-        const step = stack[stack.length - 1]?.meta.get('step');
-        if (step) {
+        if (stack.length) {
+            const step = stack[stack.length - 1].meta.get('step');
             // Yjs passes over an entry that has nothing left to change; it must not reach the command before this one.
-            const earlier = stack.splice(0, stack.findIndex(item => item.meta.get('step') === step));
-            this.undoStep = step;
-            while (stack.length) this._stepOnce(action);
+            const earlier = stack.splice(0, step ? stack.findIndex(item => item.meta.get('step') === step) : stack.length - 1);
+            let changed = false;
+            this.undoStep = step ?? null;
+            while (stack.length) changed = this._stepOnce(action) || changed;
             this.undoStep = null;
             stack.unshift(...earlier);
-        } else this._stepOnce(action);
+            if (!changed) this.app._toast?.('協作者後來改過同一個物件，這一步沒辦法復原或重做。', 5000);
+        }
         this.app.cloudBoards?.updateUndoControls();
     }
 
     /**
      * Yjs brings a deleted element back without the fields someone else changed at that moment. The server refuses such
      * an element, so what is missing is added from the last known version, in the same update.
+     * Returns whether anything changed.
      */
     _stepOnce(action) {
         const unreadable = new Set(this.unrenderableIds);
         this.heldUpdates = [];
         try {
-            this.undoManager[action]();
+            const changed = this.undoManager[action]() !== null;
             const incomplete = [...this.unrenderableIds].filter(id => !unreadable.has(id));
             if (incomplete.length) this.doc.transact(() => {
                 for (const id of incomplete) {
@@ -792,6 +811,7 @@ export class BoardCollaboration {
                     else this.elementsMap.delete(id);
                 }
             }, this.restoredOrigin);
+            return changed;
         } finally {
             const updates = this.heldUpdates;
             this.heldUpdates = null;

@@ -9,6 +9,8 @@ const SIGN_IN_KEY = 'cp_whiteboard_signing_in';
 const RESUME_TIMEOUT_MS = 10_000;
 const SYNC_DELAY_MS = 180;
 const GESTURE_RETRY_MS = 120;
+/** For an open editor when another board takes the place of this one: keep what it shows. */
+const KEEP_EDITS = { commitMarkdown: true, preservePreview: true };
 const CLOUD_ROLE_LABELS = { owner: 'Owner', editor: 'Editor', viewer: 'Viewer' };
 
 function make(tag, className, text) {
@@ -71,10 +73,15 @@ export class CloudBoards {
         window.addEventListener('pointerdown', event => {
             if (event.isPrimary && !this.app._isCreating && !this.app.tools?.active) this._flushPendingLocalChange(this.connection);
         });
+        // The same between two quick steps on the keyboard, which one undo would take back together otherwise.
+        window.addEventListener('keydown', event => {
+            if (!event.repeat && this.connection?.startNewUndoStep && !this._isMidGesture()) this._flushPendingLocalChange(this.connection);
+        }, true);
         window.addEventListener('pagehide', () => {
             clearTimeout(this.syncTimer);
             this.syncTimer = null;
             if (!this.isReadOnly) {
+                this.app._finishInlineEditing?.();
                 this.app._finishTextEditing?.();
                 this.app._flushAutosave?.({ closing: true });
                 this.connection?.syncLocalState();
@@ -590,7 +597,7 @@ export class CloudBoards {
         try {
             this.app._finishInlineEditing?.();
             this.app._finishTextEditing();
-            this.app._dismissPendingDialogs?.();
+            this.app._dismissPendingDialogs?.(KEEP_EDITS);
             this.isReadOnly = true;
             this._setReadOnly(true);
             const clerk = await this._loadClerk();
@@ -664,7 +671,7 @@ export class CloudBoards {
         try {
             this.app._finishInlineEditing?.();
             this.app._finishTextEditing();
-            this.app._dismissPendingDialogs?.();
+            this.app._dismissPendingDialogs?.(KEEP_EDITS);
             this.app._flushAutosave?.();
             this.isReadOnly = true;
             this._setReadOnly(true);
@@ -734,6 +741,7 @@ export class CloudBoards {
                 this.app.elements = [];
                 this.app.selectionManager.clear();
                 this.app.history.clear();
+                this.app._cancelCameraAnimation?.({ save: false });
                 this.app.camera.zoom = 1.5;
                 this.app._initCamera();
                 this.app._updateZoomDisplay();
@@ -951,7 +959,7 @@ export class CloudBoards {
         const isCurrentReturn = () => this.boardOpenRevision === returnRevision;
         this.app._finishInlineEditing?.();
         this.app._finishTextEditing();
-        this.app._dismissPendingDialogs?.();
+        this.app._dismissPendingDialogs?.(KEEP_EDITS);
         this.app._flushAutosave?.();
         this.isReadOnly = true;
         this._setReadOnly(true);
@@ -1303,6 +1311,14 @@ export class CloudBoards {
                 }
                 if (!canReconnect()) return;
                 this.statusOverride = '';
+                const { role } = ticketResponse.board || {};
+                if (role && role !== connection.role) {
+                    // Changed while the line was down, so the room could not tell. What was drawn since is kept as a draft.
+                    connection.closeReason = connection.status = 'revoked';
+                    this._renderStatus();
+                    connection.discardPending();
+                    return;
+                }
                 connection.reconnect(ticketResponse.ticket);
             } catch (error) {
                 if (!canReconnect()) return;

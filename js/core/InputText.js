@@ -15,7 +15,8 @@ function gridText(rows) {
 /** `header`: 1 or 2 numbers in the first line; as it suits the graph when left out. */
 function graphText(graph, header = null) {
     const lines = graph.inputText.trim().split('\n'), [count, edgeCount = count - 1, ...more] = lines[0].trim().split(/\s+/).map(Number);
-    const hasHeader = !more.length && count === graph.nodes.size && edgeCount === lines.length - 1;
+    const hasHeader = !more.length && count === graph.nodes.size && edgeCount === lines.length - 1 &&
+        lines.slice(1).every(line => /\S\s+\S/.test(line));         // "2 / 1" is a parent, not an edge
     if (hasHeader && (!header || headerSize(graph.inputText) === header) && graph.matchesText()) return graph.inputText.trim();
     const { nodes, edges } = graph._namedStructure();
     return structureToText(nodes, edges, { header: header ?? (graph.facts.isTree && !graph.directed ? 1 : 2), directed: graph.directed });

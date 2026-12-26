@@ -78,7 +78,7 @@ test('a Fenwick node i covers lowbit(i) values and hangs below i + lowbit(i)', (
 
 test('a trie holds exactly the words', () => {
     for (let round = 0; round < 40; round++) {
-        const input = randomSource('trie', 1 + pick(40), random), words = new Set(input.split('\n'));
+        const input = randomSource('trie', 1 + pick(40), { random }), words = new Set(input.split('\n'));
         const found = generate('trie', input), read = new Set();
         const letters = new Map(found.edges.map(({ u, v, w }) => [v, [u, w]]));
         for (const [name, color] of found.marks) {
@@ -99,7 +99,7 @@ test('a trie holds exactly the words', () => {
 
 test('disjoint sets connect what the unions connect, with and without path compression', () => {
     for (let round = 0; round < 60; round++) {
-        const input = randomSource('dsu', 2 + pick(30), random), [first, ...rows] = input.split('\n');
+        const input = randomSource('dsu', 2 + pick(30), { random }), [first, ...rows] = input.split('\n');
         const n = Number(first), group = Array.from({ length: n + 1 }, (_, index) => index);
         for (const row of rows) {
             const [a, b] = row.split(' ').map(Number), [from, to] = [group[a], group[b]];
@@ -160,7 +160,7 @@ function apply(graph, kind, input, options = {}) {
 
 test('the drawing is a saved, valid graph that opens with its input and options again', () => {
     for (const kind of GENERATED_KINDS) {
-        const input = randomSource(kind, 9, random), graph = elementOf(kind, input, { op: 'max', compress: true });
+        const input = randomSource(kind, 9, { random }), graph = elementOf(kind, input, { op: 'max', compress: true });
         const saved = JSON.parse(JSON.stringify(graph.serialize()));
         assert.equal(validateWhiteboardElement(saved), true);
         const loaded = new GraphElement();
@@ -229,4 +229,19 @@ test('layers are named after the structure', () => {
     assert.equal(layerName(other, numbers.of(other), 'en'), 'Segment tree 2');
     const plain = new GraphElement();
     assert.equal(layerName(plain, numbers.of(plain)), '圖 1');
+});
+
+test('random unions count from 0 when asked to', () => {
+    for (let n = 2; n < 30; n++) {
+        const { nodes } = generate('dsu', randomSource('dsu', n, { zeroBased: true, random }));
+        assert.deepEqual(nodes.map(Number).sort((a, b) => a - b), Array.from({ length: n }, (_, index) => index));
+    }
+});
+
+test('the first item of a column may be the number of the others', () => {
+    const input = replaceArrayItem('7\n1\n2\n4', 0, '3');
+    assert.deepEqual(generate('segment', input).nodes.length, 7);
+    assert.match(generate('segment', input).labels.get('1'), /^10\n/);
+    assert.equal(replaceArrayItem('4\n7\n1\n2\n4', 0, '3'), '4\n3\n1\n2\n4');
+    assert.equal(replaceArrayItem('7 1 2 4', 0, '3'), '3 1 2 4');
 });

@@ -735,9 +735,74 @@ async function checkMultilineText(page) {
     });
     assert.ok(pannedEditor.top >= 0 && pannedEditor.bottom <= 700 && pannedEditor.scrollTop > 1000,
         'Reopening the visible middle of long text must keep the editor onscreen.');
-    await page.evaluate(() => {
+    // Dragging right after typing: the value is saved first, as a step of its own.
+    const node = id => page.evaluate(id => {
+        const app = window.__whiteboard, graph = app.elements[0], bounds = app.canvas.getBoundingClientRect();
+        const { x, y } = graph._nodeToWorld(graph.nodes.get(id)), at = app.camera.worldToScreen(x, y);
+        return { x: at.x + bounds.left, y: at.y + bounds.top };
+    }, id);
+    await page.evaluate(async () => {
         const app = window.__whiteboard;
         app._finishTextEditing();
-        app.elements = []; app.history.clear(); app.selectionManager.clear(); app._refreshUI();
+        const { GraphElement } = await import('/js/graph/GraphElement.js');
+        const graph = new GraphElement(0, 0);
+        graph.buildFromText('3 2\n1 2\n2 3', { layout: 'general' });
+        app.elements = [graph];
+        app.layerManager._reindex();
+        app.history.clear();
+        app.toolbar.setTool('select');
+        app._fitView(undefined, { animate: false });
+        app.selectionManager.select(graph);
     });
+    const first = await node('1');
+    await page.mouse.click(first.x, first.y, { count: 2 });
+    await page.keyboard.type('99');
+    const third = await node('3');
+    await page.mouse.move(third.x, third.y);
+    await page.mouse.down();
+    await page.mouse.move(third.x + 30, third.y + 20, { steps: 3 });
+    await page.mouse.up();
+    assert.deepEqual(await page.evaluate(() => {
+        const app = window.__whiteboard, label = () => app.elements[0].nodes.get('1').label, steps = app.history.undoStack.length;
+        app.history.undo();
+        const afterOne = label();
+        app.history.undo();
+        return [steps, afterOne, label()];
+    }), [2, '99', '1'], 'Undoing the drag must not take back the value typed before it.');
+
+    // A zoom that still glides belongs to the board it began on.
+    const zooms = await page.evaluate(async () => {
+        const app = window.__whiteboard;
+        app._glideZoom(9, 300, 300);
+        await app._showLocalBoard(app.localBoards.currentId);
+        const { zoom } = app.camera;
+        await new Promise(resolve => setTimeout(resolve, 200));
+        return [zoom, app.camera.zoom];
+    });
+    assert.equal(zooms[0], zooms[1]);
+
+    const player = await page.evaluate(async () => {
+        const app = window.__whiteboard;
+        const { GraphElement } = await import('/js/graph/GraphElement.js');
+        const { generateStructure } = await import('/js/graph/StructureGenerators.js');
+        const graph = new GraphElement(0, 0), source = { kind: 'segment', input: '5 3 8 1', options: { op: 'sum', zeroBased: false } };
+        const found = generateStructure(source);
+        graph.setStructure(found, { layout: 'tree', root: found.root, source });
+        app.elements = [graph];
+        app.layerManager._reindex();
+        app.algorithmPlayer.open(graph);
+        app.algorithmPlayer.startAt('6');
+        const say = () => { app.algorithmPlayer.show(1e9); return document.querySelector('#algorithm-player .algo-text').textContent; };
+        const result = [app.algorithmPlayer.algorithm, say()];
+        // A change by hand makes it an ordinary graph: the player goes on with another algorithm.
+        app._changeGraph(graph, 'Edit edge weight', () => { graph.edges[0].w = '5'; graph.syncText(); });
+        app.algorithmPlayer.refresh();
+        result.push(graph.source, app.algorithmPlayer.isOpen && app.algorithmPlayer.algorithm !== 'segquery');
+        app.algorithmPlayer.close();
+        app.elements = []; app.history.clear(); app.selectionManager.clear(); app._refreshUI();
+        return result;
+    });
+    assert.equal(player[0], 'segquery');
+    assert.match(player[1], /\[3,4\].* 9/);
+    assert.deepEqual(player.slice(2), [null, true]);
 }

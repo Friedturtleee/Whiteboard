@@ -637,6 +637,8 @@ Markdown 最多顯示 2,000 行，請縮短內容。|Markdown can show up to 2,0
 Markdown 內容過長，無法顯示，請縮短或拆成多個。|This Markdown is too long to show. Shorten it or split it up.
 Markdown 無法顯示，請檢查內容。|This Markdown cannot be shown. Check the content.
 協作者也改了這個物件，你的內容已另存成副本。|Someone else changed this object too. Your version was saved as a copy.
+協作者後來改過同一個物件，這一步沒辦法復原或重做。|A collaborator has changed the same object since, so this step cannot be undone or redone.
+協作者同時改了同一個物件，留下的是對方的內容。|A collaborator changed the same object at the same moment. Their version was kept.
 建立方式|Build from
 由邊或父節點建立|From edges or parents
 由數值建立|From a list of values
@@ -653,6 +655,8 @@ Markdown 無法顯示，請檢查內容。|This Markdown cannot be shown. Check 
 帶權|Weighted
 權重|Weight
 最小權重|Smallest weight
+多筆測資的輸入寫不下這個改動，請先按「完成」再改。|An input with several test cases cannot hold this change. Press “Done” first, then change it.
+隨機產生的節點編號|Numbering of the random nodes
 最大權重|Largest weight
 測資|Test cases
 多筆測資|Several test cases
@@ -906,6 +910,8 @@ function translateLine(value, locale) {
         if ((match = value.match(/^只畫前 (\d+) 筆$/))) return "Only the first " + match[1] + " are drawn";
         if ((match = value.match(/^還差 (\d+) 筆測資$/))) return match[1] + (match[1] === "1" ? " test case" : " test cases") + " to go";
         if ((match = value.match(/^比第一行多 (\d+) 筆測資$/))) return match[1] + (match[1] === "1" ? " test case" : " test cases") + " more than line 1 says";
+        if ((match = value.match(/^一次最多匯入 (\d+) 筆測資，這裡有 (\d+) 筆。$/))) return "Up to " + match[1] + " test cases can be imported at once; this has " + match[2] + ".";
+        if ((match = value.match(/^協作者改掉、鎖定或刪除了這個物件，剛輸入的「(.*)」沒有存下來。$/s))) return "A collaborator changed, locked or deleted this object, so “" + match[1] + "” was not saved.";
         if ((match = value.match(/^還差 (\d+) 條邊$/))) return match[1] + (match[1] === "1" ? " edge" : " edges") + " to go";
         if ((match = value.match(/^第 (\d+) 行鄰居數宣告 (\d+)，實際有 (\d+) 個。$/))) return "Line " + match[1] + " declares " + match[2] + (match[2] === "1" ? " neighbor but has " : " neighbors but has ") + match[3] + (match[3] === "1" ? " neighbor." : " neighbors.");
         if ((match = value.match(/^第 (\d+) 行：(.+)$/))) return "Line " + match[1] + ": " + translateLine(match[2], locale);
@@ -983,6 +989,8 @@ function translateLine(value, locale) {
         if ((match = value.match(/^Only the first (\d+) are drawn$/))) return "只畫前 " + match[1] + " 筆";
         if ((match = value.match(/^(\d+) test cases? to go$/))) return "還差 " + match[1] + " 筆測資";
         if ((match = value.match(/^(\d+) test cases? more than line 1 says$/))) return "比第一行多 " + match[1] + " 筆測資";
+        if ((match = value.match(/^Up to (\d+) test cases can be imported at once; this has (\d+)\.$/))) return "一次最多匯入 " + match[1] + " 筆測資，這裡有 " + match[2] + " 筆。";
+        if ((match = value.match(/^A collaborator changed, locked or deleted this object, so “(.*)” was not saved\.$/s))) return "協作者改掉、鎖定或刪除了這個物件，剛輸入的「" + match[1] + "」沒有存下來。";
         if ((match = value.match(/^(\d+) edges? to go$/))) return "還差 " + match[1] + " 條邊";
         if ((match = value.match(/^Downloaded (\d+) boards?\.$/))) return "已下載 " + match[1] + " 張白板。";
         if ((match = value.match(/^Restored (\d+) boards?; switch at the top left\.$/))) return "已還原 " + match[1] + " 張白板，可從左上角切換。";

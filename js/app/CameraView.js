@@ -140,12 +140,13 @@ export class CameraViewModule {
         this._cameraAnimation = raf(step);
     }
 
-    _cancelCameraAnimation() {
+    /** Stop where the view is now. `save`: false when another view, perhaps of another board, takes its place. */
+    _cancelCameraAnimation({ save = true } = {}) {
         this._zoomGlide = null;
         if (!this._cameraAnimation) return;
         globalThis.cancelAnimationFrame?.(this._cameraAnimation);
         this._cameraAnimation = 0;
-        this._autosave({ camera: true });
+        if (save) this._autosave({ camera: true });
     }
 
     /** Zoom in (+1) / out (-1) one step around the canvas centre, or to an absolute zoom. */
@@ -216,7 +217,8 @@ export class CameraViewModule {
     _holdPress(e) {
         if (e.pointerType !== 'touch') return false;
         const { x, y } = this._worldPos(e), tool = this.toolbar.currentTool;
-        const waits = PLACING_TOOLS.includes(tool) || (tool === 'select' && this._markTarget(x, y)) || this._isBesideEditor(tool, x, y);
+        const waits = PLACING_TOOLS.includes(tool) || (tool === 'select' && this._markTarget(x, y)) || this._isBesideEditor(tool, x, y) ||
+            Boolean(this._inlineEdit);          // two fingers move the board and take the value along
         if (waits) this._heldPress = e;
         return Boolean(waits);
     }
@@ -224,7 +226,7 @@ export class CameraViewModule {
     /** Beside an open editor, a finger that moves on alone is a gesture of its own. Returns true when it begins. */
     _startHeldGesture(sx, sy) {
         const start = this._pointerDownScreen;
-        if (!getOpenSidePanel() || Math.hypot(sx - start.sx, sy - start.sy) < CREATE_DRAG_THRESHOLD_PX) return false;
+        if ((!getOpenSidePanel() && !this._inlineEdit) || Math.hypot(sx - start.sx, sy - start.sy) < CREATE_DRAG_THRESHOLD_PX) return false;
         this._releaseHeldPress();
         return true;
     }

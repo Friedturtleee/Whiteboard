@@ -465,7 +465,7 @@ function textBox(t) {
         }
     };
     const { document, window } = globalThis;
-    globalThis.document = { getElementById: id => id === 'text-edit-overlay' ? overlay : null, activeElement: null };
+    globalThis.document = { getElementById: id => id === 'text-edit-overlay' ? overlay : null, activeElement: null, addEventListener() {} };
     globalThis.window = { innerWidth: 1000, innerHeight: 800 };
     t.after(() => Object.assign(globalThis, { document, window }));
     return overlay;
@@ -510,6 +510,154 @@ test('a text that someone else rewrote or deleted meanwhile is kept as a copy', 
         assert.equal(stateOf(ann), stateOf(bob));
         assert.equal(bob.app.elements.at(-1).text, 'mine');
         assert.equal(bob.get('t')?.text, bob.app.elements.length > 1 ? 'theirs' : undefined);
+    }
+});
+
+test('undo stops at a step that someone else has changed since, and leaves the one before alone', async t => {
+    const { clients: [ann, bob] } = await openBoard(t, 2);
+    ann.add({ ...grid(2, 2), id: 'm' });
+    ann.add(rect('later'));
+    const fill = (client, row, col, value) => client.do(() => {
+        client.get('m').data[row][col] = value;
+        client.get('m').updateTextFromData();
+    });
+    fill(ann, 0, 0, 'mine');
+    await deliver();
+    fill(bob, 1, 1, 'theirs');
+    await deliver();
+    ann.connection.undo();
+    await deliver();
+    assert.deepEqual([ann.ids(), bob.ids(), ann.app.toasts.length], ['m later', 'm later', 1]);
+    assert.deepEqual(ann.get('m').data, [['mine', '01'], ['10', 'theirs']]);
+    ann.connection.undo();
+    await deliver();
+    assert.equal(bob.ids(), 'm');
+});
+
+test('whoever loses an edit of the same matrix is told', async t => {
+    const { clients: [ann, bob] } = await openBoard(t, 2);
+    ann.add({ ...grid(2, 2), id: 'm' });
+    await deliver();
+    const fill = (client, col, value) => client.do(() => {
+        client.get('m').data[0][col] = value;
+        client.get('m').updateTextFromData();
+    });
+    fill(ann, 0, 'a');
+    await deliver();
+    fill(bob, 1, 'b');
+    await deliver();
+    assert.deepEqual([ann.app.toasts, bob.app.toasts], [[], []]);          // one after the other: nothing is lost
+    fill(ann, 0, 'a2');
+    fill(bob, 1, 'b2');
+    await deliver();
+    assert.equal(stateOf(ann), stateOf(bob));
+    const [row] = ann.get('m').data;
+    assert.deepEqual([ann.app.toasts.length, bob.app.toasts.length], row[0] === 'a2' ? [0, 1] : [1, 0]);
+    fill(ann, 0, 'a3');
+    await deliver();
+    fill(bob, 1, 'b3');
+    await deliver();
+    assert.equal(ann.app.toasts.length + bob.app.toasts.length, 1);
+});
+
+const valueTree = (treeType, input) => {
+    const tree = Object.assign(new TreeElement(), { treeType });
+    tree.buildFromText(input, 'values');
+    return { ...tree.serialize(), id: 't' };
+};
+
+test('a value being written stays with its cell, item or node when others insert and remove some', async t => {
+    const { clients: [ann, bob] } = await openBoard(t, 2);
+    const overlay = textBox(t);
+    ann.add({ ...grid(3, 3), id: 'm' }, { ...box, id: 'q', type: 'queue', items: ['10', '20', '30', '40'], inputText: '10 20 30 40' },
+        valueTree('avl', '10 20'));
+    await deliver();
+    const during = async (open, typed, change) => {
+        open(ann.app);
+        overlay.type(typed);
+        bob.do(change);
+        await deliver();
+        ann.app._finishInlineEditing();
+        ann.app._autosave();
+        ann.app.cloudBoards._flushPendingLocalChange(ann.connection);
+        await deliver();
+        assert.equal(stateOf(ann), stateOf(bob));
+    };
+    const setRows = change => () => {
+        const matrix = bob.get('m');
+        change(matrix.data);
+        matrix.rows = matrix.data.length;
+        matrix.updateTextFromData();
+    };
+    await during(app => app._editMatrixCell(ann.get('m'), 2, 1), 'mine', setRows(data => data.unshift(['x', 'y', 'z'])));
+    assert.deepEqual(bob.get('m').data.map(row => row[1]), ['y', '01', '11', 'mine']);
+    await during(app => app._editMatrixCell(ann.get('m'), 0, 0), 'lost', setRows(data => data.shift()));
+    assert.deepEqual(bob.get('m').data.map(row => row[0]), ['00', '10', '20']);
+    assert.match(ann.app.toasts.at(-1), /「lost」/);
+    assert.deepEqual(ann.app.selectionManager.selectedElements, []);        // Backspace must not delete the matrix
+
+    await during(app => app._editSequenceItem(ann.get('q'), 2), '33', () => {
+        bob.get('q').items.shift();
+        bob.get('q').inputText = '20 30 40';
+    });
+    assert.deepEqual(bob.get('q').items, ['20', '33', '40']);
+
+    const tree = ann.get('t');
+    await during(app => app._editTreeNodeValue(tree, tree.getNodeAtPath('r.1') || tree.root.children.find(Boolean)), 'twenty', () => {
+        bob.get('t').deserialize({ ...bob.get('t').serialize(), inputText: '10 20 30' });
+    });
+    const values = [], open = [bob.get('t').root];
+    while (open.length) { const node = open.pop(); if (node) { values.push(String(node.value)); open.push(...(node.children || [])); } }
+    assert.deepEqual(values.sort(), ['10', '30', 'twenty']);
+});
+
+test('a tree value that is still being written is not sent', async t => {
+    const { clients: [ann, bob] } = await openBoard(t, 2);
+    const overlay = textBox(t);
+    ann.add(valueTree('bst', '10 5 20'));
+    await deliver();
+    ann.app._editTreeNodeValue(ann.get('t'), ann.get('t').root);
+    overlay.type('4');
+    ann.app._autosave();                                    // as after zooming
+    ann.app.cloudBoards._flushPendingLocalChange(ann.connection);
+    await deliver();
+    assert.equal(String(bob.get('t').root.value), '10');
+    overlay.type('42');
+    ann.app._finishInlineEditing();
+    ann.app.cloudBoards._flushPendingLocalChange(ann.connection);
+    await deliver();
+    assert.equal(String(bob.get('t').root.value), '42');
+    ann.connection.undo();
+    await deliver();
+    assert.equal(String(bob.get('t').root.value), '10');
+});
+
+test('a change by someone else ends a drag of a node, whose return would undo that change', async t => {
+    const { clients: [ann, bob] } = await openBoard(t, 2);
+    ann.add({ ...structure(GraphElement, '1 2\n2 3'), id: 'g' });
+    await deliver();
+    let cancelled = 0;
+    ann.app._nodeDrag = { graph: ann.get('g') };
+    ann.app._cancelPointerInteraction = () => { cancelled++; ann.app._nodeDrag = null; };
+    bob.do(() => { bob.get('g').color = '#ff0000'; });
+    await deliver();
+    assert.deepEqual([cancelled, ann.get('g').color], [1, '#ff0000']);
+});
+
+test('a role that changed while the line was down is noticed when it comes back', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { clients: [ann] } = await openBoard(t, 1);
+    for (const role of ['owner', 'viewer']) {
+        const boards = Object.assign(Object.create(CloudBoards.prototype), {
+            app: ann.app, isCloudBoard: true, activeUserId: 'u', clerkIdentityRevision: 1, clerk: { user: { id: 'u' } }, guestShareToken: null,
+            activeBoard: { id: 'b1' }, reconnectDelay: 1, _renderStatus() {}, _api: async () => ({ ticket: 'next', board: { role } })
+        });
+        const seen = [];
+        const connection = boards.connection = { role: 'owner', status: 'connecting', reconnect: ticket => seen.push(ticket), discardPending: () => seen.push('discarded') };
+        await boards.reconnect(connection);
+        t.mock.timers.tick(5);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual([connection.status, seen], role === 'owner' ? ['connecting', ['next']] : ['revoked', ['discarded']]);
     }
 });
 

@@ -482,6 +482,10 @@ export class App {
             // Likewise keep typing in an open editor panel after panning or clicking the board.
             if (getOpenSidePanel()?.root.contains(document.activeElement)) e.preventDefault();
         });
+        // The box over the value being edited is not in the way of the middle button either.
+        const editor = document.getElementById('text-edit-overlay');
+        editor?.addEventListener('pointerdown', e => { if (this._inlineEdit && e.button === 1) this._onPointerDown(e); });
+        editor?.addEventListener('mousedown', e => { if (this._inlineEdit && e.button === 1) e.preventDefault(); });
         // Linux pastes the selection on a middle click; panning must not paste into an open editor.
         for (const type of ['mouseup', 'auxclick']) {
             this.canvas.addEventListener(type, e => { if (e.button === 1) e.preventDefault(); });
@@ -555,6 +559,9 @@ export class App {
             this.canvas.style.cursor = 'grabbing';
             return;
         }
+
+        // The rest acts on the board as it is after the value that is being edited: its blur would come too late.
+        this._inlineEdit?.finish();
 
         // ── Right click context ────────────────────
         if (e.button === 2) {

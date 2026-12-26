@@ -9,6 +9,7 @@ import { validateTreeElementSource } from '../js/core/TreeSourceValidation.js';
 import { Serializer } from '../js/core/Serializer.js';
 import { randomStructure } from '../js/app/StructureEditor.js';
 import { splitTestCases } from '../js/graph/TestCases.js';
+import { edgeLabelMetrics } from '../js/graph/GraphRenderer.js';
 
 const edges = found => found.edges.map(({ u, v, w }) => w === null ? `${u}-${v}` : `${u}-${v}:${w}`).join(' ');
 
@@ -242,4 +243,33 @@ test('rows added below a complete header update the header instead of turning it
     assert.equal(header('3 2\n1 2\n2 3'), null);
     assert.equal(parseStructure('3 2\n1 2\n2 9', { keepHeader: true }).line, 3, 'a wrong ID is still a typo');
     assert.equal(parseStructure('3 2\n1 2\n2 3\n3 40', { keepHeader: true }).line, 4);
+});
+
+test('random graphs count from 0 or from 1, and are read that way', () => {
+    for (const kind of ['tree', 'graph']) for (const zeroBased of [true, false]) for (let n = 2; n < 30; n++) {
+        const found = parseStructure(randomStructure({ kind, n, m: n + 3, zeroBased, weighted: n % 2 === 0 }));
+        assert.deepEqual([found.zeroBased, found.nodes[0], found.nodes.at(-1), found.warning], [zeroBased, zeroBased ? '0' : '1', String(zeroBased ? n - 1 : n), null]);
+    }
+});
+
+test('all test cases of an input count from the same number', () => {
+    const { zeroBased, cases } = splitTestCases('2\n3 2\n0 1\n1 2\n4 2\n1 2\n2 3');
+    assert.equal(zeroBased, true, 'the second case has no 0 of its own');
+    assert.equal(cases.length, 2);
+    assert.equal(splitTestCases('2\n3\n1 2\n2 3\n2\n1 2').zeroBased, undefined);
+    // Graphs copied together may differ; each is read by itself then. Within one case 0 and N exclude each other.
+    assert.deepEqual([splitTestCases('2\n2\n0 1\n2\n1 2').zeroBased, splitTestCases('2\n2\n0 1\n2\n1 2').cases.length], [undefined, 2]);
+    assert.equal(splitTestCases('2\n2\n0 2\n2\n1 2'), null);
+});
+
+test('weights where edges cross do not cover each other', () => {
+    const ctx = new Proxy({ canvas: { width: 4000, height: 4000 }, getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }), measureText: text => ({ width: String(text).length * 6.05, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2, fontBoundingBoxAscent: 9, fontBoundingBoxDescent: 3 }) },
+        { get: (target, key) => key in target ? target[key] : () => {}, set: (target, key, value) => { target[key] = value; return true; } });
+    const graph = new GraphElement(0, 0);
+    graph.buildFromText('8 10\n0 1 1\n1 2 9\n2 3 1\n3 4 14\n2 5 9\n1 6 2\n3 7 13\n0 4 17\n1 7 5\n6 7 7', { layout: 'general' });
+    graph.draw(ctx, { zoom: 1, x: 0, y: 0 });
+    const places = graph.edges.map((_, index) => edgeLabelMetrics(ctx, graph.edges, index).place);
+    for (let a = 0; a < places.length; a++) for (let b = 0; b < a; b++) {
+        assert.ok(Math.abs(places[a].x - places[b].x) >= 16 || Math.abs(places[a].y - places[b].y) >= 16, `${graph.edges[a].w} on ${graph.edges[b].w}`);
+    }
 });

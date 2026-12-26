@@ -43,3 +43,11 @@ test('several graphs become the test cases of one input, and are read back as th
     const at = (id, x, y) => ({ id, x, y, width: 50, height: 100 });
     assert.equal(inReadingOrder([at('d', 0, 200), at('b', 100, 30), at('a', 0, 40), at('c', 200, 0)]).map(({ id }) => id).join(''), 'abcd');
 });
+
+test('two nodes given by a parent are copied as an edge', () => {
+    const pair = new GraphElement(0, 0), path = new GraphElement(0, 0);
+    pair.buildFromText('2\n1');
+    path.buildFromText('3\n1 2\n2 3');
+    assert.equal(toInputText(pair), '2\n1 2');
+    assert.equal(toTestCases([pair, path]), '2\n2\n1 2\n3\n1 2\n2 3');
+});

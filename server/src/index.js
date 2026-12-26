@@ -34,6 +34,7 @@ const COMPACT_AFTER_UPDATES = 100;
 // net: at most this stale while a socket is sending, and at every alarm while it is idle.
 const ROLE_CACHE_MS = 15_000;
 const ACCESS_RECHECK_MS = 5 * 60_000;
+const STORAGE_RETRY_MS = 30_000;
 const ARRAY_VALUE_PREFIX = '\u0000cpwb-array-v1:';
 const ALLOWED_ELEMENT_TYPES = new Set([
   'rectangle', 'circle', 'ellipse', 'line', 'arrow', 'text', 'matrix', 'stack', 'queue',
@@ -264,6 +265,7 @@ export class WhiteboardRoom extends DurableObject {
     this.env = env;
     this.sql = ctx.storage.sql;
     this.storageError = false;
+    this.storageErrorAt = 0;
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS update_chunks (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -282,6 +284,25 @@ export class WhiteboardRoom extends DurableObject {
     this.elementBytes = new Map();
     this.loadDocFromSqlite();
     this.bindDocumentEvents();
+  }
+
+  failStorage() {
+    this.storageError = true;
+    this.storageErrorAt = Date.now();
+  }
+
+  /** After a failed write: go on from what is stored. Not at once, or a lasting failure would throw everybody out again and again. */
+  recoverStorage() {
+    if (Date.now() - this.storageErrorAt < STORAGE_RETRY_MS) return false;
+    try {
+      this.restoreDocFromSqlite();
+      this.storageError = false;
+      return true;
+    } catch (err) {
+      this.failStorage();
+      console.error('Whiteboard storage is still unavailable.', err);
+      return false;
+    }
   }
 
   loadDocFromSqlite() {
@@ -341,7 +362,7 @@ export class WhiteboardRoom extends DurableObject {
         }
         // Never advertise an update that was not durably recorded. A failure
         // after validation indicates a storage/compaction problem, not bad input.
-        this.storageError = true;
+        this.failStorage();
         console.error('Failed to persist Yjs update; closing room sockets.', err);
         for (const ws of this.ctx.getWebSockets()) {
           try { ws.close(1011, 'Whiteboard storage is unavailable.'); } catch {}
@@ -480,7 +501,7 @@ export class WhiteboardRoom extends DurableObject {
         this.bindDocumentEvents();
         await this.ctx.storage.deleteAlarm();
       } catch (err) {
-        this.storageError = true;
+        this.failStorage();
         console.error('Failed to purge deleted whiteboard content.', err);
         return new Response('Unable to purge room data.', { status: 500 });
       }
@@ -490,7 +511,7 @@ export class WhiteboardRoom extends DurableObject {
     if ((request.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') {
       return new Response('Expected websocket.', { status: 400 });
     }
-    if (this.storageError) return new Response('Whiteboard storage is unavailable.', { status: 503 });
+    if (this.storageError && !this.recoverStorage()) return new Response('Whiteboard storage is unavailable.', { status: 503 });
 
     const boardId = request.headers.get('X-Whiteboard-Board');
     const role = request.headers.get('X-Whiteboard-Role');
@@ -587,7 +608,13 @@ export class WhiteboardRoom extends DurableObject {
         ws.close(1008, 'Message rate limit exceeded.');
         return;
       }
-      const currentRole = await this.currentRole(ws, attachment);
+      let currentRole;
+      try { currentRole = await this.currentRole(ws, attachment); } catch (err) {
+        // Not the client's fault, so not 1003: it tries again later.
+        console.error('Unable to check whiteboard access.', err);
+        ws.close(1011, 'Unable to confirm whiteboard access.');
+        return;
+      }
       if (!currentRole || currentRole !== attachment.role) {
         ws.close(4001, 'Whiteboard access changed.');
         return;

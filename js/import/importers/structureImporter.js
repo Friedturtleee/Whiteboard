@@ -129,11 +129,19 @@ function readTestCases(input, ctx) {
     const options = { ...(input.options || {}), ...(ctx?.options || {}) };
     const text = input.kind === 'json' || options.mode ? null : inputText(input);
     const split = typeof text === 'string' && text.length <= IMPORT_LIMITS.maxTextLength ? splitTestCases(text) : null;
-    const found = split?.cases.slice(0, MAX_TEST_CASES).map(one => ({ text: one.text, options, found: read(one.text, { ...options, mode: one.format }) }));
-    return found?.every(one => one.found?.nodes) ? found : null;
+    if (!split) return null;
+    const { cases, announced } = split, asWritten = { ...options, zeroBased: options.zeroBased ?? split.zeroBased };
+    const found = cases.slice(0, MAX_TEST_CASES).map(({ text, format }) => {
+        const plain = read(text, asWritten), isPoint = plain?.nodes?.length === 1 && !plain.edges?.length;
+        return { text, options, found: isPoint ? plain : read(text, { ...asWritten, mode: format }) };
+    });
+    return found.every(one => one.found?.nodes) ? Object.assign(found, { total: cases.length, announced: announced ?? cases.length }) : null;
 }
 
 function buildTestCases(cases, layoutOf) {
+    // Better nothing than a part of it that looks complete.
+    if (cases.announced > cases.total) throw importError(`還差 ${cases.announced - cases.total} 筆測資`);
+    if (cases.total > MAX_TEST_CASES) throw importError(`一次最多匯入 ${MAX_TEST_CASES} 筆測資，這裡有 ${cases.total} 筆。`);
     const elements = cases.map(one => buildGraph({ ...one, options: { ...one.options, mode: undefined } }, layoutOf(one.found)));
     layInRows(elements);
     return { elements };

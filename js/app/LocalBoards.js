@@ -184,6 +184,7 @@ export class LocalBoardsModule {
             this.selectionManager.clear();
             this.elements = [];
             this.history.clear();
+            this._cancelCameraAnimation?.({ save: false });
             this.camera.zoom = DEFAULT_ZOOM;
             this._initCamera();
             this.layerManager._reindex();

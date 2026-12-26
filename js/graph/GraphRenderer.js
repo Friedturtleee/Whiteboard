@@ -317,15 +317,20 @@ function fillInBatches(ctx, items, trace, stroke = false) {
 /**
  * Keep edge-weight pills from covering each other: a label whose pill would
  * overlap one already placed slides along its own edge (t = 0.5 → 0.36 →
- * 0.64 → …) to the first free spot. Labels are mutated in place.
+ * 0.64 → …) to the first free spot, or to the one where the least is covered.
+ * It never slides under the node at an end. Labels are mutated in place.
  */
-const LABEL_SLIDE_STEPS = [0.5, 0.36, 0.64, 0.26, 0.74, 0.42, 0.58];
+const LABEL_SLIDE_STEPS = [0.36, 0.64, 0.26, 0.74, 0.42, 0.58, 0.31, 0.69, 0.2, 0.8, 0.15, 0.85];
+/** With more weights than this only the first six are tried: such a drawing is crowded anyway and has to stay fast. */
+const MAX_THOROUGH_LABELS = 400;
 function placeLabels(labels, widths) {
     if (labels.length < 2 || labels.length > 4000) return;
+    const steps = labels.length > MAX_THOROUGH_LABELS ? LABEL_SLIDE_STEPS.slice(0, 6) : LABEL_SLIDE_STEPS;
     const cell = 48;
     const grid = new Map();
-    const boxes = [];
-    const overlaps = (x, y, halfWidth) => {
+    /** The largest part of a placed pill that one here would cover; stops looking once it is `limit` or more. */
+    const covered = (x, y, halfWidth, limit = Infinity) => {
+        let most = 0;
         const halfHeight = LABEL_HEIGHT / 2 + 1;
         const x0 = Math.floor((x - halfWidth) / cell), x1 = Math.floor((x + halfWidth) / cell);
         const y0 = Math.floor((y - halfHeight) / cell), y1 = Math.floor((y + halfHeight) / cell);
@@ -333,14 +338,15 @@ function placeLabels(labels, widths) {
             const bucket = grid.get(gx * 73856093 ^ gy * 19349663);
             if (!bucket) continue;
             for (const box of bucket) {
-                if (Math.abs(box[0] - x) < box[2] + halfWidth && Math.abs(box[1] - y) < box[3] + halfHeight) return true;
+                const wide = box[2] + halfWidth - Math.abs(box[0] - x), high = box[3] + halfHeight - Math.abs(box[1] - y);
+                if (wide > 0 && high > 0) most = Math.max(most, wide * high);
+                if (most >= limit) return most;
             }
         }
-        return false;
+        return most;
     };
     const insert = (x, y, halfWidth) => {
         const box = [x, y, halfWidth, LABEL_HEIGHT / 2 + 1];
-        boxes.push(box);
         const x0 = Math.floor((x - halfWidth) / cell), x1 = Math.floor((x + halfWidth) / cell);
         const y0 = Math.floor((y - box[3]) / cell), y1 = Math.floor((y + box[3]) / cell);
         for (let gx = x0; gx <= x1; gx++) for (let gy = y0; gy <= y1; gy++) {
@@ -354,14 +360,18 @@ function placeLabels(labels, widths) {
         const label = labels[index];
         const halfWidth = widths[index] / 2;
         const path = label[5];
-        if (path && overlaps(label[0], label[1], halfWidth)) {
-            for (let step = 1; step < LABEL_SLIDE_STEPS.length; step++) {
-                const t = LABEL_SLIDE_STEPS[step];
+        let least = path ? covered(label[0], label[1], halfWidth) : 0;
+        if (least) {
+            const length = Math.hypot(path.ex - path.sx, path.ey - path.sy);
+            for (const t of steps) {
+                if (Math.min(t, 1 - t) * length < halfWidth + 1) continue;
                 const point = path.cx === null
                     ? { x: path.sx + (path.ex - path.sx) * t, y: path.sy + (path.ey - path.sy) * t }
                     : pointOnEdge(path, t);
                 const x = point.x + label[6], y = point.y + label[7];
-                if (!overlaps(x, y, halfWidth)) { label[0] = x; label[1] = y; break; }
+                const now = covered(x, y, halfWidth, least);
+                if (now < least) { label[0] = x; label[1] = y; least = now; }
+                if (!least) break;
             }
         }
         insert(label[0], label[1], halfWidth);

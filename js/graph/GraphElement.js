@@ -13,6 +13,8 @@ import { GraphRenderer } from './GraphRenderer.js';
 import { WORD_END_COLOR, rangeLabelSizes, readStructureSource, rowFontSize, splitRangeLabel } from './StructureGenerators.js';
 import { STRUCTURE_FORMATS, describeStructure, parseStructure, structureToText } from './StructureInput.js';
 
+/** Nodes closer than this are at the same place: no one put them there by hand. */
+const STACKED_DISTANCE = 1;
 export const GRAPH_LAYOUTS = ['auto', 'tree', 'general'];
 const MAX_AUTO_ROW = 60;
 const NODE_RADIUS = 20;
@@ -737,8 +739,8 @@ export class GraphElement extends Element {
         // node that merely sits near an edge is a valid (often user-made)
         // placement: re-repairing it on every load made large saved graphs
         // drift each time the board was opened.
-        // Nodes dragged close together by hand are left alone; only (nearly) stacked ones are repaired.
-        const hasOverlaps = GraphLayout.hasOverlaps(nodeList, this.nodeRadius);
+        // Nodes dragged onto each other by hand stay there; only those at one and the same place are repaired.
+        const hasOverlaps = GraphLayout.hasOverlaps(nodeList, STACKED_DISTANCE);
         // Half-pixel slack: layouts place edge nodes exactly on the margin and
         // float rounding must not count that as "outside".
         const slack = 0.5;

@@ -172,9 +172,12 @@ function segmentTree(values, { op, zeroBased }) {
 
 /** The input of an array with one item (from 0) written differently; everything around it stays. */
 export function replaceArrayItem(input, index, text) {
-    const tokens = readTokens(input);
-    let at = index + tokens.length - dropSizeLine(tokens).length;
-    return String(input).replace(/[^\s,;[\]{}()]+/g, token => at-- === 0 ? text : token);
+    const tokens = readTokens(input), items = dropSizeLine(tokens);
+    let at = index + tokens.length - items.length;
+    const written = String(input).replace(/[^\s,;[\]{}()]+/g, token => at-- === 0 ? text : token);
+    if (dropSizeLine(readTokens(written)).length === items.length) return written;
+    // One number per line, and the first happens to count the others: say how many there are.
+    return `${items.length}\n${items.map((item, place) => place === index ? text : item.text).join('\n')}`;
 }
 
 /** Array order after a bottom-up heapify; node i has the children 2i and 2i + 1. */
@@ -359,7 +362,7 @@ export function readStructureSource(source) {
 
 const LETTERS = 'abcde';
 /** Input for the "random" button, with `n` items. */
-export function randomSource(kind, n, random = Math.random) {
+export function randomSource(kind, n, { zeroBased = false, random = Math.random } = {}) {
     const pick = limit => Math.floor(random() * limit);
     const count = limit => Math.max(1, Math.min(limit, Math.floor(n) || 1));
     if (kind === 'trie') {
@@ -372,9 +375,12 @@ export function randomSource(kind, n, random = Math.random) {
     if (kind === 'dsu') {
         const size = Math.max(2, count(MAX_DSU_ITEMS));
         const rows = Array.from({ length: Math.max(1, Math.round(size * 0.7)) }, () => {
-            const a = pick(size) + 1, b = pick(size - 1) + 1;
-            return `${a} ${b < a ? b : b + 1}`;
+            const a = pick(size), b = pick(size - 1);
+            return [a, b < a ? b : b + 1];
         });
+        // Counting from 0 shows only where a 0 is written.
+        if (zeroBased && !rows.flat().includes(0)) rows[0] = [0, Math.max(...rows[0])];
+        for (const [index, row] of rows.entries()) rows[index] = row.map(id => zeroBased ? id : id + 1).join(' ');
         return [size, ...rows].join('\n');
     }
     return Array.from({ length: count(MAX_ARRAY_ITEMS) }, () => pick(20) + 1).join(' ');

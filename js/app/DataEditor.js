@@ -123,8 +123,10 @@ export class DataEditorModule {
         const restore = () => this._placeElementState(edit.original, edit.element, edit.before, edit.index);
         if (!edit.isNew && edit.isUnchanged()) {
             // A preview rebuilds the element; put back labels and positions the text does not hold.
-            if (!edit.moved) restore();
-            else if (edit.timer) edit.preview();
+            if (!edit.moved) {
+                restore();
+                edit.extras = [];       // of an input that is not there any more
+            } else if (edit.timer) edit.preview();
         } else {
             const result = edit.preview();
             if (result.error && !force) {
@@ -189,8 +191,7 @@ export class DataEditorModule {
         const edit = this._elementEdit;
         if (edit?.element !== element) return false;
         edit.moved = true;
-        if (!edit.hasError) edit.reload(edit);
-        return true;
+        return !edit.hasError && edit.reload(edit) === false ? 'refused' : true;
     }
 
     /** Put `element` on the board in `state`, taking the place of `current` (often the same element). */

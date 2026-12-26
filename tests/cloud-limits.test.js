@@ -227,6 +227,54 @@ test('the owner sees an active share link however many newer ones have ended', a
     assert.deepEqual((await response.json()).links.map(({ id }) => id), ['active']);
 });
 
+test('opening a board does not change its date, and inviting a member again does not throw them out', async () => {
+    const { database, DB } = openDatabase();
+    const thrownOut = [];
+    const env = {
+        DB, TICKET_HASH_SECRET: 's'.repeat(32), CLERK_SECRET_KEY: 'test',
+        WHITEBOARD_ROOM: { idFromName: name => name, get: () => ({ fetch: async request => { thrownOut.push(await request.json()); return new Response(null, { status: 204 }); } }) }
+    };
+    const call = (method, path, body) => handleApiRequest(
+        new Request(`https://w.test/api/boards/${BOARD}/${path}`, { method, body: JSON.stringify(body) }), env, 'ann');
+    const date = () => database.prepare('SELECT updated_at FROM boards WHERE id = ?').get(BOARD).updated_at;
+    const before = date();
+    assert.ok((await call('POST', 'connect-ticket', {})).ok);
+    assert.equal(date(), before);
+
+    database.prepare('INSERT INTO board_members (board_id, user_id, role, created_at) VALUES (?, ?, ?, 1)').run(BOARD, 'bob', 'editor');
+    assert.equal((await call('PUT', 'members/bob', { role: 'editor' })).status, 200);
+    assert.deepEqual(thrownOut, []);
+    assert.equal((await call('PUT', 'members/bob', { role: 'viewer' })).status, 200);
+    assert.deepEqual(thrownOut.map(({ userId }) => userId), ['bob']);
+});
+
+test('a database that does not answer is no mistake of the client', async t => {
+    quietly(t);
+    const { room, join } = openRoom();
+    const ann = join(), edit = editor();
+    room.env = { DB: { prepare: () => { throw new Error('D1 is unavailable'); } } };
+    room.roleCache = new WeakMap();
+    await ann.update(edit(elements => elements.set('r', sharedMap(rect))));
+    assert.equal(ann.socket.closed, 1011);          // the client tries again; after three 1003 it gives up
+});
+
+test('a room goes on from what is stored some time after a write has failed', async t => {
+    quietly(t);
+    t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+    const { room, join, storage } = openRoom();
+    const ann = join(), edit = editor();
+    await ann.update(edit(elements => elements.set('r', sharedMap(rect))));
+    storage.exec('CREATE TRIGGER full BEFORE INSERT ON update_chunks BEGIN SELECT RAISE(ABORT, \'disk is full\'); END');
+    await ann.update(edit(elements => elements.set('lost', sharedMap({ ...rect, id: 'lost' }))));
+    assert.equal(ann.socket.closed, 1011);
+    const connect = async () => (await room.fetch(new Request('https://room/', { headers: { Upgrade: 'websocket' } }))).status;
+    storage.exec('DROP TRIGGER full');
+    assert.equal(await connect(), 503);
+    t.mock.timers.tick(31_000);
+    assert.notEqual(await connect(), 503);
+    assert.deepEqual([...room.doc.getMap('elements').keys()], ['r']);
+});
+
 test('a share link visitor cannot pass as a signed-in user', async () => {
     let received;
     const env = {

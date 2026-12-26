@@ -26,6 +26,7 @@ export const DOUBLE_CLICK_CLEANUP_MS = 600;       // creations this recent belon
 export const CAMERA_ANIMATION_MS = 180;           // fit-to-view
 export const ZOOM_GLIDE_MS = 55;                  // zooming covers about two thirds of the way left in this time
 export const ZOOM_STEP_FACTOR = 1.2;              // one zoom button / Ctrl+= step
+export const TYPING_PAUSE_MS = 1000;              // keys go to the board again after it (see _onEditTakenAway())
 export const NUDGE_MERGE_MS = 800;                // arrow-key nudges this close together are one undo step
 export const WHEEL_ZOOM_K = 0.01;                 // exp(-delta * k) zoom factor (ctrl+wheel / pinch)
 export const WHEEL_ZOOM_MAX_DELTA_PX = 25;        // clamp one wheel event so a mouse notch is ~28%

@@ -109,7 +109,7 @@ index.html → App(js/app.js)
   - 共享格式在 `js/core/SharedElement.js`（瀏覽器與伺服器共用）：必須互相吻合的欄位（尺寸、矩陣內容、圖的節點與邊等）放在同一個 `content` 鍵，兩人同時修改時整份取一人的版本；只有「不論其他欄位是什麼都合法」的欄位才能列進 `FIELDS`，新欄位自動屬於 `content`。10 萬字以內的文字與 Markdown 逐字合併。欄位沒有值時寫成 `null`，不可刪除鍵。
   - 共享文件的 `zIndex` 是固定位置（可以是小數），由 `js/core/ElementOrder.js` 的 `stackingPositions()` 決定，只有真正移動的物件會改變；本機的 `zIndex` 只是索引，不可直接寫進共享文件。
   - 寫入共享文件一律經過 `_commit()`，每批最多 2 MB（伺服器拒收超過 5 MB 的訊息）；同一指令的多批以相同的 `step` 一次復原。尚未確認的更新依序留在 `outbox`。套用別人的修改前先寫入本機剛做的修改（`flushBeforeRemoteChange()`），拖曳途中除外。
-  - 協作者改了正在編輯的物件時由 `_mergeRemoteIntoEditor()` 合併，無法合併的文字存成副本；新的畫布內編輯器要在 `_inlineEdit` 提供 `value` 與 `reopen`。
+  - 協作者改了正在編輯的物件時由 `_mergeRemoteIntoEditor()` 合併，無法合併的文字存成副本；新的畫布內編輯器要在 `_inlineEdit` 提供 `value` 與 `reopen(before)`，後者要找到「同一個值」現在的位置（`before` 是合併前的狀態），找不到就不開。輸入途中就改動模型的編輯器（樹的值與權重）在 `_syncLocalState()` 裡略過。
   - 切換白板以 `boardOpenRevision` 決定誰有效，每個 `await` 之後都要確認。失敗後用 `_restoreAccess()` 還原唯讀狀態，不要先記住舊值。離開雲端白板一律經過 `_mayLeave()`。`connection.status` 只描述連線；雲端不收的內容記在 `syncError`，`localDirty` 表示畫面上有內容還沒進入共享文件。送上雲端前用 `BoardCollaboration.problemWith(elements)` 檢查。
   - 伺服器對欄位的限制不可比 `validateWhiteboardElement` 嚴格，否則使用者會被踢出白板；上限改 `WhiteboardElementValidation.js` 匯出的常數，兩邊共用。伺服器只接受讀得到的 Yjs 內容（`rejectHiddenContent()`），可見內容上限 25 MB，資料庫裡的文件壓縮後上限 50 MB。房間信任 `X-Whiteboard-*` 標頭，所以 `handleWebSocket()` 不可轉送訪客的請求標頭。
   - 測試：`tests/collaboration.test.js`、`tests/cloud-limits.test.js` 在 Node 執行真正的 `WhiteboardRoom` 與多個用戶端，新增物件類型時在 `STATES` 加入幾種合法狀態；真正的 Worker 環境用 `server/e2e.mjs`。

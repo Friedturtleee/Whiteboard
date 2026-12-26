@@ -94,10 +94,7 @@ async function createTicket(env, { boardId, userId = null, role, shareLinkId = n
   const ticket = randomToken();
   const now = Date.now();
   const tokenHash = await hashToken(ticket, env.TICKET_HASH_SECRET);
-  await env.DB.batch([
-    env.DB.prepare('DELETE FROM connect_tickets WHERE expires_at <= ?').bind(now),
-    env.DB.prepare('UPDATE boards SET updated_at = ? WHERE id = ? AND deleted_at IS NULL').bind(now, boardId)
-  ]);
+  await env.DB.prepare('DELETE FROM connect_tickets WHERE expires_at <= ?').bind(now).run();
   await env.DB.prepare(
     `INSERT INTO connect_tickets (token_hash, board_id, user_id, role, share_link_id, expires_at, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)`
@@ -406,10 +403,15 @@ export async function handleApiRequest(request, env, userId = null, clerkClient 
       const matchedUser = await findVerifiedUserByEmail(clerkClient, email);
       if (!matchedUser) return error('No account with that verified email was found.', 404);
       if (matchedUser.id === userId) return error('The owner does not need a member entry.');
+      const previous = await env.DB.prepare('SELECT role FROM board_members WHERE board_id = ? AND user_id = ?')
+        .bind(boardId, matchedUser.id).first();
       const result = await upsertMember(env, boardId, matchedUser.id, email, role);
       if (result.error) return result.error;
-      try { await invalidateRoom(env, boardId, { userId: matchedUser.id }); } catch (err) {
-        console.error('Member role changed, but active socket invalidation failed.', err);
+      // Inviting somebody a second time must not throw them out of the board.
+      if (previous && previous.role !== role) {
+        try { await invalidateRoom(env, boardId, { userId: matchedUser.id }); } catch (err) {
+          console.error('Member role changed, but active socket invalidation failed.', err);
+        }
       }
       return json({ member: result.member }, 201);
     }
@@ -420,9 +422,10 @@ export async function handleApiRequest(request, env, userId = null, clerkClient 
       if (!['editor', 'viewer'].includes(role)) return error('Role must be editor or viewer.');
       const memberId = subId;
       if (memberId === userId) return error('The owner does not need a member entry.');
-      const existing = await env.DB.prepare('SELECT 1 AS found FROM board_members WHERE board_id = ? AND user_id = ?')
+      const existing = await env.DB.prepare('SELECT role FROM board_members WHERE board_id = ? AND user_id = ?')
         .bind(boardId, memberId).first();
       if (!existing) return error('Member not found. Add members by verified email first.', 404);
+      if (existing.role === role) return json({ member: { user_id: memberId, role } });
       await env.DB.prepare('UPDATE board_members SET role = ? WHERE board_id = ? AND user_id = ?')
         .bind(role, boardId, memberId).run();
       try { await invalidateRoom(env, boardId, { userId: memberId }); } catch (err) {

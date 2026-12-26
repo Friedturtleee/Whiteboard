@@ -5,9 +5,34 @@
 import { layoutCanvasCellText, getNodeTextBounds } from '../core/CanvasTextFit.js';
 import { isImeKey } from '../core/InputMethod.js';
 import { TextElement } from '../elements/TextElement.js';
-import { MAX_DATA_STRUCTURE_INPUT_LENGTH, inlineDataInputLength } from './constants.js';
+import { MAX_DATA_STRUCTURE_INPUT_LENGTH, TYPING_PAUSE_MS, inlineDataInputLength } from './constants.js';
 
 const MIN_EDITOR_FONT_PX = 9;
+
+/** Where item `index` of a list is after somebody else changed the list, or -1 when that cannot be told. */
+export function movedIndex(before, after, index) {
+    const most = Math.min(before.length, after.length);
+    let start = 0, end = 0;                 // equal items at both ends
+    while (start < most && before[start] === after[start]) start++;
+    while (end < most - start && before.at(-1 - end) === after.at(-1 - end)) end++;
+    if (index < start) return index;
+    if (index >= before.length - end) return index + after.length - before.length;
+    return before.length === after.length && start + end === before.length - 1 ? index : -1;
+}
+
+/** The node at `path` if it has this value, else the only one that has it: a balanced tree turns when it grows. */
+function treeNodeWithValue(tree, path, value) {
+    const same = node => String(node?.value) === String(value), there = tree.getNodeAtPath(path);
+    if (there && same(there)) return there;
+    const found = [], open = [tree.root];
+    while (open.length) {
+        const node = open.pop();
+        if (!node) continue;
+        if (same(node)) found.push(node);
+        open.push(...(node.children || []));
+    }
+    return found.length === 1 ? found[0] : null;
+}
 
 export class InlineEditingModule {
     // ═════════════════════════════════════════════════════
@@ -274,14 +299,36 @@ export class InlineEditingModule {
         const { element, overlay, value, cancel, reopen } = this._inlineEdit;
         const { value: typed, selectionStart, selectionEnd } = overlay;
         cancel();
+        const before = element.serialize();
         element.deserialize(incoming.serialize());
-        reopen();
-        if (this._inlineEdit && typed !== value) {
+        if (!element.locked) reopen(before);        // where that value is now, if it still exists
+        if (!this._inlineEdit) {
+            this._onEditTakenAway(typed, value);
+        } else if (typed !== value) {
             overlay.value = typed;
             overlay.setSelectionRange(selectionStart, selectionEnd);
             overlay.oninput?.();
         }
         return true;
+    }
+
+    /** Someone else has closed the box. The keys that follow are still meant for the text: they must not delete or draw anything. */
+    _onEditTakenAway(typed, value) {
+        this.selectionManager.clear();
+        let endsAt = performance.now() + TYPING_PAUSE_MS;
+        const ignore = event => {
+            if (performance.now() > endsAt || event.key === 'Escape' || event.target.closest?.('input, textarea, select, [contenteditable]')) {
+                document.removeEventListener('keydown', ignore, true);
+            } else if (!event.ctrlKey && !event.metaKey) {
+                endsAt = performance.now() + TYPING_PAUSE_MS;
+                event.preventDefault();
+                event.stopPropagation();
+            }
+        };
+        document.addEventListener('keydown', ignore, true);
+        if (typed === value) return;
+        const text = typed.length > 60 ? `${typed.slice(0, 60)}…` : typed;
+        this._toast(`協作者改掉、鎖定或刪除了這個物件，剛輸入的「${text}」沒有存下來。`, 6000);
     }
 
     // ═════════════════════════════════════════════════════
@@ -420,7 +467,16 @@ export class InlineEditingModule {
             value: overlay.value,
             finish: finishEdit,
             cancel: () => finishEdit(true),
-            reopen: () => this._editMatrixCell(matrixEl, row, col)
+            reopen: ({ data }) => {
+                const { rows, cols } = matrixEl, text = line => JSON.stringify(line), column = (grid, at) => text(grid.map(line => line[at]));
+                const sameRows = data.length === rows, sameCols = (data[0]?.length ?? 0) === cols;
+                if (!sameRows && !sameCols) return;
+                const to = sameRows ? row : movedIndex(data.map(text), matrixEl.data.map(text), row);
+                const across = Array.from({ length: Math.max(cols, data[0]?.length ?? 0) }, (_, at) => at);
+                const toCol = sameCols ? col : movedIndex(across.slice(0, data[0].length).map(at => column(data, at)),
+                    across.slice(0, cols).map(at => column(matrixEl.data, at)), col);
+                this._editMatrixCell(matrixEl, to, toCol);
+            }
         };
 
         overlay.oninput = place;
@@ -457,39 +513,39 @@ export class InlineEditingModule {
         const overlay = document.getElementById('text-edit-overlay');
         if (!overlay) return;
 
-        let cell;
+        let cellAt;             // asked for in every frame: the object may be moved meanwhile
         if (element.type === 'stack') {
             const visibleCount = Math.min(element.items.length, element.maxDisplay);
             const firstVisibleIndex = element.items.length - visibleCount;
             const slot = index - firstVisibleIndex;
             if (slot < 0 || slot >= visibleCount) return;
-            cell = {
+            cellAt = () => ({
                 x: element.x + 8,
                 y: element.y + element.height - 8 - (slot + 1) * element.cellHeight,
                 width: element.width - 16,
                 height: element.cellHeight
-            };
+            });
         } else {
             if (index >= element.maxDisplay) return;
-            cell = {
+            cellAt = () => ({
                 x: element.x + 8 + index * element.cellWidth,
                 y: element.y + 8,
                 width: element.cellWidth,
                 height: element.cellWidth
-            };
+            });
         }
 
-        const oldValue = element.items[index];
+        const cell = cellAt(), oldValue = element.items[index];
         const oldText = oldValue == null || oldValue === '\u3000' ? '' : String(oldValue);
         overlay.maxLength = MAX_DATA_STRUCTURE_INPUT_LENGTH;
         overlay.value = oldText;
         const innerWidth = cell.width - (element.type === 'queue' ? 6 : 0);
         const innerHeight = cell.height - (element.type === 'stack' ? 6 : 0);
         const baseSize = Math.max(8, Math.min(element.fontSize, innerWidth * 0.6, innerHeight * 0.5, 36));
-        const place = this._standInForCell(overlay, element, () => ({
-            ...element.toWorldPoint(cell.x + cell.width / 2, cell.y + cell.height / 2),
-            width: cell.width, height: cell.height, angle: element.rotation
-        }), () => ({ width: innerWidth, height: innerHeight }), baseSize);
+        const place = this._standInForCell(overlay, element, () => {
+            const { x, y, width, height } = cellAt();
+            return { ...element.toWorldPoint(x + width / 2, y + height / 2), width, height, angle: element.rotation };
+        }, () => ({ width: innerWidth, height: innerHeight }), baseSize);
         element._editedValue = index;
         this.renderer.markDirty();
         place();
@@ -540,7 +596,8 @@ export class InlineEditingModule {
                 overlay.value = oldText;
                 finishEdit();
             },
-            reopen: () => this._editSequenceItem(element, index)
+            reopen: ({ items }) => this._editSequenceItem(element, items[index] === element.items[index] && items.length === element.items.length
+                ? index : movedIndex(items, element.items, index))
         };
         overlay.oninput = place;
         overlay.onblur = finishEdit;
@@ -627,8 +684,8 @@ export class InlineEditingModule {
                         applyNodeValue(newValue); treeEl._nodeValueOverrides = { ...newOverrides }; this.renderer.markDirty();
                     }
                 });
-                this._autosave();
             }
+            this._autosave();               // also after Esc: every key has changed the tree
             this.renderer.markDirty();
         };
 
@@ -644,7 +701,7 @@ export class InlineEditingModule {
                 finishEdit();
             },
             reopen: () => {
-                const node = treeEl.getNodeAtPath(nodePath);
+                const node = treeNodeWithValue(treeEl, nodePath, oldValue);
                 if (node) this._editTreeNodeValue(treeEl, node);
             }
         };
@@ -674,7 +731,7 @@ export class InlineEditingModule {
         const oldWeight = edgeNode.meta?.edgeWeight == null
             ? null
             : String(edgeNode.meta.edgeWeight);
-        const oldHasWeights = treeEl.hasWeights;
+        const oldHasWeights = treeEl.hasWeights, childValue = edgeNode.value;
         const oldWeightOverrides = { ...treeEl._edgeWeightOverrides };
         const applyEdgeWeight = value => {
             const currentNode = treeEl.getNodeAtPath(nodePath);
@@ -750,8 +807,8 @@ export class InlineEditingModule {
                         this.renderer.markDirty();
                     }
                 });
-                this._autosave();
             }
+            this._autosave();
             this.renderer.markDirty();
         };
 
@@ -767,8 +824,8 @@ export class InlineEditingModule {
                 finishEdit();
             },
             reopen: () => {
-                const node = treeEl.getNodeAtPath(nodePath);
-                if (node) this._editTreeEdgeWeight(treeEl, node);
+                const node = treeNodeWithValue(treeEl, nodePath, childValue);
+                if (node?.parent) this._editTreeEdgeWeight(treeEl, node);
             }
         };
 

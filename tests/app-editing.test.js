@@ -563,3 +563,117 @@ test('a number at the bottom of a segment tree changes the array and everything 
     h.app.history.undo();
     assert.deepEqual([graph.source.input, graph.nodes.get('1').label], ['5 3 8 1', '17\n[1,4]']);
 });
+
+test('random input follows the chosen numbering, and the one of the text it replaces', () => {
+    const graph = new GraphElement(0, 0), h = editorApp(graph);
+    h.app._showGraphDialog(graph, true);
+    const first = () => [...graph.nodes.keys()].map(Number).sort((a, b) => a - b)[0];
+    h.choose('編號', '0');
+    h.press('產生');
+    assert.deepEqual([h.app._elementEdit.hasError, first(), graph.zeroBased], [false, 0, true]);
+    h.choose('編號', '1');
+    h.press('產生');
+    assert.deepEqual([h.app._elementEdit.hasError, first()], [false, 1]);
+    h.choose('編號', 'auto');
+    h.type('3\n0 1\n1 2');
+    h.press('產生');
+    assert.equal(first(), 0);
+    h.press('從 0 開始');
+    h.choose('格式', 'parents');
+    h.press('產生');
+    assert.deepEqual([h.app._elementEdit.hasError, first(), graph.inputFormat], [false, 1, 'auto'], 'a format chosen for the last text does not stay');
+});
+
+test('test cases that start at 0 keep their nodes, and an error names the line of the whole input', () => {
+    const graph = new GraphElement(0, 0), h = editorApp(graph);
+    h.app._showGraphDialog(graph, true);
+    h.type('2\n3 2\n0 1\n1 2\n\n4 2\n1 2\n2 3');
+    assert.deepEqual(h.app._previewElements.map(el => [...el.nodes.keys()].join()), ['0,1,2,3']);
+    h.choose('編號', '1');
+    assert.equal(h.app._elementEdit.hasError, true);
+    h.choose('編號', 'auto');
+    h.type('2\n3\n1 2\n2 3\n\n2\n1 2');
+    const said = [], { panel } = h.app._elementEdit;
+    panel.setStatus = message => said.push(message);
+    h.choose('編號', '0');
+    assert.match(said.at(-1), /^第 4 行/);
+});
+
+/** The names and edges of a graph, to compare drawings. */
+const shape = graph => [[...graph.names.keys()].join(' '), graph.edges.map(({ u, v, w }) => [u, v, w ?? ''].join('-')).join(' ')];
+
+test('a change on the canvas never costs the other test cases', () => {
+    const open = text => {
+        const graph = new GraphElement(0, 0), h = editorApp(graph);
+        h.app._toast = message => { h.said = message; };
+        h.app._showGraphDialog(graph, true);
+        h.type(text);
+        return { graph, h };
+    };
+    // Parents cannot hold a weight: the whole input is written as edges then.
+    const parents = open('2\n4\n1 1 2\n3\n1 1');
+    parents.h.app._changeGraph(parents.graph, 'Edit edge weight', () => { parents.graph.edges[0].w = '5'; parents.graph.syncText(); });
+    assert.equal(parents.h.edit.field.value, '2\n4 3\n1 2 5\n1 3\n2 4\n3 2\n1 2\n1 3');
+    assert.equal(parents.h.app._commitElementEdit(), true);
+    assert.deepEqual(parents.h.app.elements.map(shape), [['1 2 3 4', '1-2-5 1-3- 2-4-'], ['1 2 3', '1-2- 1-3-']]);
+
+    // One more edge makes a tree a graph: "N" becomes "N M" in every case.
+    const trees = open('2\n3\n1 2\n2 3\n3\n1 2\n1 3');
+    trees.h.app._changeGraph(trees.graph, 'Add edge', () => { trees.graph.edges.push({ u: '1', v: '3', w: null }); trees.graph.syncText(); });
+    assert.equal(trees.h.app._commitElementEdit(), true);
+    assert.deepEqual(trees.h.app.elements.map(({ edges }) => edges.length), [3, 2]);
+
+    // No input of several cases can hold a name, so that change is refused and nothing is lost.
+    const named = open('2\n3\n1 2\n2 3\n3\n1 2\n1 3'), before = named.h.edit.field.value;
+    assert.equal(named.h.app._changeGraph(named.graph, 'Rename graph node', () => { named.graph.nodes.get('1').label = 'A'; named.graph.syncText(); }), false);
+    assert.match(named.h.said, /多筆測資/);
+    assert.deepEqual([named.h.edit.field.value, named.graph.nodes.get('1').label], [before, '1']);
+    assert.equal(named.h.app._commitElementEdit(), true);
+    assert.equal(named.h.app.elements.length, 2);
+});
+
+test('a root chosen on the canvas stays with its test case', () => {
+    const graph = new GraphElement(0, 0), h = editorApp(graph);
+    h.app._showGraphDialog(graph, true);
+    h.type('2\n3\n1 2\n2 3\n3\n1 2\n1 3');
+    h.app._changeGraph(graph, 'Set root', () => { graph.rootId = '2'; graph.layout = 'tree'; });
+    h.edit.preview();
+    assert.equal(h.app._commitElementEdit(), true);
+    assert.deepEqual(h.app.elements.map(({ rootId, layout }) => [rootId, layout]), [['2', 'tree'], [null, 'auto']]);
+});
+
+test('a graph read as one stays one graph when it is opened again', () => {
+    const text = '3 2\n1 2\n2 3\n\n3 3\n1 2\n2 3\n1 3', graph = new GraphElement(0, 0), h = editorApp(graph);
+    graph.buildFromText(text);
+    const edges = graph.edges.length;
+    h.app._showGraphDialog(graph);
+    h.press('有向');
+    h.edit.preview();
+    assert.equal(h.app._commitElementEdit(), true);
+    assert.deepEqual([h.app.elements.length, graph.edges.length, graph.directed], [1, edges, true]);
+});
+
+test('going back to the text that was there adds no other graph', () => {
+    const graph = new GraphElement(0, 0), h = editorApp(graph);
+    graph.buildFromText('3 2\n1 2\n2 3');
+    h.app._showGraphDialog(graph);
+    h.type('2\n3\n1 2\n2 3\n3\n1 2\n1 3');
+    assert.equal(h.edit.extras.length, 1);
+    h.edit.field.value = '3 2\n1 2\n2 3';
+    assert.equal(h.app._commitElementEdit(), true);
+    assert.deepEqual([h.app.elements.length, h.app.history.undoStack.length], [1, 0]);
+});
+
+test('dropping a node almost on another one survives undo, redo and saving', () => {
+    const graph = new GraphElement(0, 0), h = editorApp(graph);
+    graph.buildFromText('3 2\n1 2\n2 3', { layout: 'general' });
+    const places = () => [...graph.nodes.values()].map(({ x, y }) => [x, y]);
+    h.app._changeGraph(graph, 'Move graph node', () => {
+        const { x, y } = graph._nodeToWorld(graph.nodes.get('2'));
+        graph.moveNodeTo('3', x + 9, y + 4);
+    });
+    const after = places();
+    h.app.history.undo();
+    h.app.history.redo();
+    assert.deepEqual(places(), after);
+});
