@@ -156,7 +156,7 @@ export async function checkInterface(page) {
     assert.equal(await page.evaluate(() => window.__whiteboard.elements[0].selectedCells.size), 9,
         'Dragging across a matrix must select its rectangular cell range.');
     assert.equal(await page.$eval('#selected-cells-status', el => el.textContent), translated('已選取 9 格'));
-    await page.mouse.click(131, 131, { count: 2 });
+    await page.keyboard.press('Enter');
     const batchOpened = await page.evaluate(() => ({
         open: Boolean(document.querySelector('.side-panel textarea')),
         tool: window.__whiteboard.toolbar.currentTool,
@@ -168,7 +168,13 @@ export async function checkInterface(page) {
     await fill('.side-panel textarea', '42');
     await page.click('.side-panel-primary');
     assert.equal(await page.evaluate(() => window.__whiteboard.elements[0].data.flat().every(value => value === '42')), true,
-        'Double-clicking a selected range must edit the complete selection.');
+        'Enter must edit the complete selection.');
+    await page.mouse.click(173, 131, { count: 2 });
+    await page.keyboard.type('5');
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await page.evaluate(() => window.__whiteboard.elements[0].data[0]), ['42', '5', '42'],
+        'A double-click edits only its own cell, also right after the whole range was edited.');
+    await page.keyboard.down('Control'); await page.keyboard.press('z'); await page.keyboard.up('Control');
 
     await page.click('#edit-element-data');
     await fill('.side-panel textarea', '6 7');
@@ -436,6 +442,7 @@ export async function checkInterface(page) {
     await checkMultilineText(page);
     await checkDataStructureDialogs(page, locale);
     await checkCellEditing(page);
+    await checkCellsByMouseAndKeyboard(page);
     await checkMatrixClipboard(page);
     await checkFitView(page);
 }
@@ -692,6 +699,113 @@ async function checkCellEditing(page) {
         assert.equal(result.value, 'first row\nsecond row\nthird row');
         assert.equal(result.stable && result.restored && result.composingKeptOpen && result.multilineFits, true, JSON.stringify(result));
     }
+}
+
+/** Select, type, colour and go on, as with a real mouse and keyboard: never "deselect and select again first". */
+async function checkCellsByMouseAndKeyboard(page) {
+    await page.setViewport({ width: 1000, height: 700 });
+    const place = async (name, text) => {
+        await page.evaluate(async (name, text) => {
+            const app = window.__whiteboard;
+            const Type = (await import(`/js/elements/${name}.js`))[name], element = new Type(200, 200);
+            element.setFromText(text);
+            app.toolbar.setTool('select');
+            app.selectionManager.clear(); app.elements = [element]; app.history.clear(); app.layerManager._reindex();
+            app.camera.x = app.camera.y = 0; app.camera.zoom = 1;
+            app._refreshUI();
+        }, name, text);
+    };
+    const at = (x, y) => page.evaluate((x, y) => {
+        const app = window.__whiteboard, [element] = app.elements, canvas = app.canvas.getBoundingClientRect();
+        const point = app.camera.worldToScreen(element.x + x, element.y + y);
+        return [canvas.left + point.x, canvas.top + point.y];
+    }, x, y);
+    const cell = col => at(10 + (col + 0.5) * 42, 31);
+    const click = async (col, options) => page.mouse.click(...await cell(col), options);
+    const drag = async (from, to) => {
+        await page.mouse.move(...from); await page.mouse.down();
+        await page.mouse.move(...to, { steps: 5 }); await page.mouse.up();
+    };
+    const keys = async (...names) => { for (const name of names) await page.keyboard.press(name); };
+    const state = () => page.evaluate(() => {
+        const app = window.__whiteboard, [element] = app.elements;
+        return [element?.data?.[0].join(' ') ?? element?.items.join(' '), [...(element?.selectedCells ?? element?.selectedIndices ?? [])].join(' '), app.toolbar.currentTool];
+    });
+
+    await place('MatrixElement', '1 2 3 4 5 6');
+    await drag(await cell(1), await cell(3));
+    await keys('7');
+    assert.equal(await page.evaluate(() => window.__whiteboard.elements[0]._editedFill?.text), '7', 'the other cells show it while it is typed');
+    await keys('Enter');
+    assert.deepEqual(await state(), ['1 7 7 7 5 6', '0,1 0,2 0,3', 'select']);
+    await click(2);
+    await keys('9', 'Enter');
+    assert.deepEqual(await state(), ['1 7 9 7 5 6', '0,2', 'select'], 'one click is one cell, also inside a selection of several');
+    await keys('8', 'ArrowRight', '6', 'Enter');
+    assert.deepEqual(await state(), ['1 7 8 6 5 6', '0,3', 'select'], 'an arrow key ends typing and goes on');
+    await click(0);
+    await page.click('#matrix-marks button');
+    await keys('4', 'Enter', 'ArrowRight', 'Delete');
+    assert.deepEqual(await state(), ['4  8 6 5 6', '0,1', 'select'], 'the keyboard still works after colouring a cell');
+    await page.keyboard.down('Control'); await keys('z'); await page.keyboard.up('Control');
+    await keys('3', 'Escape');
+    assert.deepEqual(await state(), ['4 7 8 6 5 6', '0,1', 'select'], 'a digit after an undo is a value, not a tool');
+    await drag(await cell(0), await cell(2));
+    await page.click('#edit-selected-cells');
+    await page.waitForSelector('.side-panel textarea');
+    await page.keyboard.type('1 2 3');
+    await page.keyboard.down('Control'); await keys('Enter'); await page.keyboard.up('Control');
+    assert.deepEqual([await state(), await page.evaluate(() => document.activeElement.id)], [['1 2 3 6 5 6', '0,0 0,1 0,2', 'select'], 'main-canvas'],
+        'the button that opened an editor does not get the keyboard back');
+    await page.keyboard.down('Control'); await keys('z'); await page.keyboard.up('Control');
+    await drag(await cell(0), await cell(2));
+    await keys('5', 'Escape');
+    assert.deepEqual(await state(), ['4 7 8 6 5 6', '0,0 0,1 0,2', 'select'], 'Escape gives up the value for all of them');
+
+    await drag(await at(80, -6), await at(140, 44));
+    assert.deepEqual(await page.evaluate(() => { const { x, y } = window.__whiteboard.elements[0]; return [Math.round(x), Math.round(y)]; }), [260, 250],
+        'the frame can be grabbed from just outside');
+
+    await page.mouse.click(...await at(80, -6));
+    assert.equal(await page.evaluate(() => window.__whiteboard.selectionManager.selectedElements.length), 0, 'a click beside it lets go of it');
+
+    await place('MatrixElement', '1 2 3 4');
+    await drag(await cell(0), await cell(2));
+    await keys('5');
+    await page.keyboard.down('Control'); await keys('z'); await page.keyboard.up('Control');
+    await keys('Enter');
+    assert.deepEqual(await state(), ['1 2 3 4', '0,0 0,1 0,2', 'select'], 'undone while typing: the old value of one cell is not for the others');
+    await page.evaluate(() => {
+        const app = window.__whiteboard, [matrix] = app.elements;
+        app._typeIntoCells(matrix);
+        const box = document.getElementById('text-edit-overlay');
+        box.value = '3'; box.dispatchEvent(new Event('input', { bubbles: true }));
+        app._mergeIntoInlineEditor({ serialize: () => ({ ...matrix.serialize(), x: 210 }) });        // moved by somebody else
+        app._finishInlineEditing();
+        matrix.selectedCells = new Set(['0,2', '0,9']);                 // the last columns were deleted by somebody else
+        app._typeIntoCells(matrix);
+        box.value = '7'; box.dispatchEvent(new Event('input', { bubbles: true }));
+        app._finishInlineEditing();
+    });
+    assert.deepEqual(await state(), ['3 3 7 4', '0,2', 'select']);
+
+    await place('StackElement', '1 2 3');
+    const top = await at(40, 25);
+    await page.mouse.click(...top); await new Promise(resolve => setTimeout(resolve, 600)); await page.mouse.click(...top);
+    await keys('Delete', 'Delete');
+    assert.deepEqual(await state(), ['1', '0', 'select'], 'Delete twice removes two items, not the stack');
+
+    await place('MatrixElement', '1 2 3');
+    await click(0);
+    await keys('Escape');
+    await page.mouse.click(...await at(5, 5));
+    await keys('Enter');
+    assert.ok(await page.$('.side-panel'), 'Enter edits the selected object');
+    await keys('Escape');
+    await page.evaluate(() => {
+        const app = window.__whiteboard;
+        app.elements = []; app.history.clear(); app.selectionManager.clear(); app._refreshUI();
+    });
 }
 
 async function checkMultilineText(page) {

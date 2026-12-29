@@ -1,5 +1,10 @@
 /** Keyboard use of a selected stack or queue item: the same keys as in a matrix. */
-import { startsCellText } from '../ui/Toolbar.js';
+import { shortcutKey } from '../ui/ShortcutKey.js';
+import { isShortcutLetter, startsCellText } from '../ui/Toolbar.js';
+
+const isLetter = text => /^\p{L}$/u.test(text);
+const hasLetter = value => /\p{L}/u.test(value ?? '');
+const isBlank = value => /^\s*$/.test(value ?? '');
 
 export class SequenceKeysModule {
     /** The stack or queue whose single item is selected, or null. */
@@ -10,9 +15,25 @@ export class SequenceKeysModule {
         return index < element.items.length ? { element, index } : null;
     }
 
-    /** Whether typed digits belong to a selected cell or item rather than to the tool shortcuts. */
-    _typesIntoCell() {
-        return Boolean(this._selectedMatrixWithCells() || this._selectedSequenceItem());
+    /**
+     * Whether a typed key belongs to the selected cell or item rather than to the tool shortcuts. Digits and symbols
+     * always do. A letter that chooses a tool only does in an empty cell or among other letters: P after a click
+     * on an array of numbers still takes the pen.
+     */
+    _typesIntoCell(event) {
+        const { key } = event, matrix = this._selectedMatrixWithCells(), item = matrix ? null : this._selectedSequenceItem();
+        if (!matrix && !item) {
+            // Several items take no value together, but a digit is not meant for a tool then either.
+            const [element, other] = this.selectionManager.selectedElements;
+            return !other && element?.selectedIndices?.size > 1 && startsCellText(key);
+        }
+        if (startsCellText(key)) return true;
+        if (!isLetter(key)) return false;
+        if (!isShortcutLetter(shortcutKey(event))) return true;
+        const values = matrix ? matrix.data.flat() : item.element.items;
+        const selected = matrix ? [...matrix.selectedCells].map(at => { const [row, col] = at.split(','); return matrix.data[row]?.[col]; })
+            : [values[item.index]];
+        return selected.every(isBlank) || values.some(hasLetter);
     }
 
     /** Arrows and Tab pick the next item; Enter, F2 or a digit edits it. Returns true when the key was used. */
@@ -20,10 +41,10 @@ export class SequenceKeysModule {
         const target = this._selectedSequenceItem();
         if (!target || event.ctrlKey || event.metaKey || event.altKey) return false;
         const { element, index } = target;
-        const typed = startsCellText(event.key);
+        const typed = this._typesIntoCell(event);
         if (typed || event.key === 'Enter' || event.key === 'F2') {
             if (!typed) event.preventDefault();      // a typed key lands in the editor, over the selected old text
-            this._editSequenceItem(element, index);
+            this._editSequenceItem(element, index, { typed });
             return true;
         }
         // A stack grows upwards, a queue to the right; the other two arrows still nudge the whole object.

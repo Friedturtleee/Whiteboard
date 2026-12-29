@@ -19,7 +19,24 @@ export class ObjectCommandsModule {
         const single = el && !other && !el.locked ? el : null;
         if (single?.selectedCells?.size) this._deleteSelectedMatrixCells(single);
         else if (single?.selectedIndices?.size) this._deleteSelectedItems(single);
-        else this._deleteSelectedObjects();
+        else {
+            this._deleteSelectedObjects();
+            // Clicking a node and pressing Delete may have been meant for the node: say once how that is done.
+            if (single?.type === 'graph' && single.nodes.size > 1 && !this._saidHowToDeleteNodes) {
+                this._saidHowToDeleteNodes = true;
+                this._toast('已刪除整張圖，Ctrl+Z 可復原。右鍵點節點或邊，可以只刪除它。', 5000);
+            }
+        }
+    }
+
+    /** Enter does the same as a double-click. Returns false when there is nothing to write in the selection. */
+    _editSelectedObject() {
+        const [el, other] = this.selectionManager.selectedElements;
+        if (!el || other || el.locked || el.hidden) return false;
+        if (el.type === 'text') this._startTextEditing(el);
+        else if (['matrix', 'stack', 'queue', 'graph', 'tree', 'markdown'].includes(el.type)) this._editElementData(el);
+        else return false;
+        return true;
     }
 
     _deleteSelectedObjects() {

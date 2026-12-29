@@ -15,6 +15,7 @@ import { GraphElement } from '../graph/GraphElement.js';
 // ── Tunables ────────────────────────────────────────────
 export const AUTOSAVE_DELAY_MS = 1200;            // debounce before writing the local snapshot
 export const CAMERA_CLOUD_SYNC_DELAY_MS = 1500;   // trailing cloud notification for camera-only changes
+export const MATRIX_FRAME_PX = 10;                // how far outside its frame a selected matrix can be grabbed
 export const CREATE_DRAG_THRESHOLD_PX = 8;        // pointer travel that turns a click into a sized drag
 export const RUBBER_BAND_CLICK_THRESHOLD_PX = 4;  // below this a rubber band is just a click
 export const DRAG_START_THRESHOLD_PX = 3;         // pointer travel before a press on an object starts moving it

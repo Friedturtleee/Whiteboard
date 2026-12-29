@@ -50,9 +50,8 @@ import { CloudBoards } from './network/CloudBoards.js';
 import { i18n } from './ui/I18n.js';
 import { installImport } from './import/index.js';
 
-import { startsCellText } from './ui/Toolbar.js';
 import { shortcutKey } from './ui/ShortcutKey.js';
-import { CREATE_DRAG_THRESHOLD_PX, RUBBER_BAND_CLICK_THRESHOLD_PX, DRAG_START_THRESHOLD_PX, DEFAULT_ZOOM, TOAST_DURATION_MS, TOAST_ERROR_MIN_DURATION_MS, DOUBLE_CLICK_CLEANUP_MS, NUDGE_MERGE_MS } from './app/constants.js';
+import { CREATE_DRAG_THRESHOLD_PX, MATRIX_FRAME_PX, RUBBER_BAND_CLICK_THRESHOLD_PX, DRAG_START_THRESHOLD_PX, DEFAULT_ZOOM, TOAST_DURATION_MS, TOAST_ERROR_MIN_DURATION_MS, DOUBLE_CLICK_CLEANUP_MS, NUDGE_MERGE_MS } from './app/constants.js';
 import { installAppModules } from './app/index.js';
 
 // ═════════════════════════════════════════════════════════
@@ -876,6 +875,11 @@ export class App {
                         const clicked = HitTest.hitTestAll(this.elements, wx, wy, this.camera);
                         if (clicked) this.selectionManager.select(clicked);
                     }
+                    // Beside the matrix is the empty board, unless the frame is dragged from there.
+                    if (!this._dragStarted && this._pressedBesideMatrix) {
+                        this._clearAllCellSelections();
+                        this.selectionManager.clear();
+                    }
                     if (moves.length) {
                         this._pushMove(moves);
                     }
@@ -1072,11 +1076,6 @@ export class App {
             if (hit.type === 'matrix' && hit.hitTestCell) {
                 const cell = hit.hitTestCell(wx, wy);
                 if (cell) {
-                    const key = `${cell.row},${cell.col}`;
-                    if (hit.selectedCells?.size > 1 && hit.selectedCells.has(key)) {
-                        this._editSelectedMatrixCells(hit);
-                        return;
-                    }
                     this._editMatrixCell(hit, cell.row, cell.col);
                     return;
                 }
@@ -1155,7 +1154,9 @@ export class App {
         }
 
         // 2) Hit test world elements
-        const hit = HitTest.hitTestAll(this.elements, wx, wy, this.camera);
+        const frame = e.shiftKey || e.ctrlKey || e.metaKey ? null : this._matrixFrameAt(wx, wy);
+        const hit = HitTest.hitTestAll(this.elements, wx, wy, this.camera) || frame;
+        this._pressedBesideMatrix = Boolean(frame) && hit === frame && !frame.containsPoint(wx, wy, this.camera);
 
         if (hit) {
             // A cell click should select its matrix and the cell in one step.
@@ -1189,10 +1190,9 @@ export class App {
                             }
                         }
                     } else {
-                        // Preserve an existing multi-selection when clicking
-                        // inside it, so a double-click can open batch editing.
-                        if (!hit.selectedCells.has(key)) hit.selectedCells.clear();
-                        hit.selectedCells.add(key);
+                        // Only this cell, also inside a selection of several: the next value typed must
+                        // not go into the others as well.
+                        hit.selectedCells = new Set([key]);
                     }
                     if (!e.shiftKey || !hit._lastCellKey) hit._lastCellKey = key;
                     hit._activeCellKey = key;
@@ -1291,6 +1291,18 @@ export class App {
         this._refreshUI();
     }
 
+    /**
+     * The selected matrix when a point is just outside its frame. Its cells take every press inside, so the frame is
+     * what a matrix is moved by, and that is only a few pixels wide on a board zoomed out.
+     */
+    _matrixFrameAt(wx, wy) {
+        const [matrix, other] = this.selectionManager.selectedElements;
+        if (matrix?.type !== 'matrix' || other || matrix.locked || matrix.hidden) return null;
+        const { x, y } = matrix.toLocalPoint(wx, wy), reach = MATRIX_FRAME_PX / this.camera.zoom;
+        return x >= matrix.x - reach && x <= matrix.x + matrix.width + reach &&
+            y >= matrix.y - reach && y <= matrix.y + matrix.height + reach ? matrix : null;
+    }
+
     // ═════════════════════════════════════════════════════
     // Cursor hover hint
     // ═════════════════════════════════════════════════════
@@ -1307,8 +1319,10 @@ export class App {
             }
         }
 
-        const hit = HitTest.hitTestAll(this.elements, wx, wy, this.camera);
+        const hit = HitTest.hitTestAll(this.elements, wx, wy, this.camera) || this._matrixFrameAt(wx, wy);
+        const isGroup = this.selectionManager.selectedElements.length > 1 && this.selectionManager.isSelected(hit);
         this.canvas.style.cursor = !hit ? 'default'
+            : hit.type === 'matrix' && !isGroup && hit.hitTestCell(wx, wy) ? 'cell'       // dragging selects cells here
             : hit.type === 'markdown' && hit.hitTestTask(wx, wy) >= 0 ? 'pointer' : 'move';
     }
 
@@ -1609,20 +1623,27 @@ export class App {
             const matrix = boardKey ? this._selectedMatrixWithCells() : null;
             if (boardKey && !this._gestureActive() && this._onSequenceKey(e)) return;
             if (matrix && !this._matrixCellSelection && !e.altKey && this._navigateMatrixCells(matrix, e)) return;
-            // Digits and symbols start typing in the selected cells, like a spreadsheet; letters stay tool
-            // shortcuts. The key itself lands in the editor, which opens with its old text selected.
-            const typesInCell = matrix && startsCellText(e.key);
+            // Digits, symbols and some letters start typing in the selected cells, like a spreadsheet (see
+            // _typesIntoCell). The key itself lands in the editor, which opens with its old text selected.
+            const typesInCell = matrix && this._typesIntoCell(e);
             if (boardKey && !ctrl && !e.altKey && (e.key === 'Enter' || e.key === 'F2' || typesInCell)) {
                 if (matrix) {
                     if (!typesInCell) e.preventDefault();
                     this._cancelPointerInteraction();
-                    if (matrix.selectedCells.size > 1) this._editSelectedMatrixCells(matrix);
+                    if (typesInCell) this._typeIntoCells(matrix);
+                    else if (matrix.selectedCells.size > 1) this._editSelectedMatrixCells(matrix);
                     else {
                         const [row, col] = [...matrix.selectedCells][0].split(',').map(Number);
                         this._editMatrixCell(matrix, row, col);
                     }
                     return;
                 }
+            }
+
+            if (boardKey && !ctrl && !e.altKey && !e.shiftKey && !e.repeat && !this._gestureActive() &&
+                (e.key === 'Enter' || e.key === 'F2') && this._editSelectedObject()) {
+                e.preventDefault();
+                return;
             }
 
             // After the cells: "@" is Shift+2 on many keyboards, and a French one needs Shift for every digit.

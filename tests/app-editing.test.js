@@ -319,6 +319,24 @@ test('canvas edits of a graph are single undo steps and stay in its text', () =>
     assert.ok(Math.hypot(back.x - at.x, back.y - at.y) < 1e-6);
 });
 
+test('one node or one edge can be taken out of a graph, and the text follows', () => {
+    const graph = new GraphElement(0, 0);
+    graph.buildFromText('4 4\n1 2 5\n2 3 1\n3 4 2\n4 1 7', {});
+    const { app } = editorApp(graph), before = JSON.stringify(graph.serialize());
+    const shape = () => [[...graph.nodes.keys()].join(' '), graph.edges.map(({ u, v }) => `${u}-${v}`).join(' '), graph.matchesText(graph.inputText, graph.inputFormat)];
+    const place = ({ x, y }) => [x, y].map(value => Math.round(value * 1000) / 1000), third = place(graph._nodeToWorld(graph.nodes.get('3')));
+    graph.rootId = '2';
+    app._removeFromGraph(graph, { node: '2' });
+    assert.deepEqual([...shape(), graph.rootId], ['1 3 4', '3-4 4-1', true, null]);
+    assert.deepEqual(place(graph._nodeToWorld(graph.nodes.get('3'))), third, 'the others stay where they are');
+    app._removeFromGraph(graph, { edge: 0 });
+    assert.deepEqual(shape(), ['1 3 4', '4-1', true]);
+    app._removeFromGraph(graph, { edge: 7 });
+    assert.equal(app.history.undoStack.length, 2);
+    app.history.undo(); app.history.undo();
+    assert.deepEqual(JSON.parse(JSON.stringify(app.elements[0].serialize())).edges, JSON.parse(before).edges);
+});
+
 test('renaming on the canvas and the source text stay one truth', () => {
     const graph = new GraphElement();
     graph.buildFromText('A -> B\nA -> C\nC -> D\nD -> E');

@@ -8,6 +8,7 @@ import { TextElement } from '../elements/TextElement.js';
 import { MAX_DATA_STRUCTURE_INPUT_LENGTH, TYPING_PAUSE_MS, inlineDataInputLength } from './constants.js';
 
 const MIN_EDITOR_FONT_PX = 9;
+const isPlainArrow = event => event.key.startsWith('Arrow') && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
 
 /** Where item `index` of a list is after somebody else changed the list, or -1 when that cannot be told. */
 export function movedIndex(before, after, index) {
@@ -297,14 +298,14 @@ export class InlineEditingModule {
     /** A collaborator changed the object one cell or node of which is being written: go on writing in the new version. */
     _mergeIntoInlineEditor(incoming) {
         const { element, overlay, value, cancel, reopen } = this._inlineEdit;
-        const { value: typed, selectionStart, selectionEnd } = overlay;
+        const { value: typed, selectionStart, selectionEnd } = overlay, fillsCells = Boolean(element._editedFill);
         cancel();
         const before = element.serialize();
         element.deserialize(incoming.serialize());
         if (!element.locked) reopen(before);        // where that value is now, if it still exists
         if (!this._inlineEdit) {
             this._onEditTakenAway(typed, value);
-        } else if (typed !== value) {
+        } else if (typed !== value || fillsCells) {
             overlay.value = typed;
             overlay.setSelectionRange(selectionStart, selectionEnd);
             overlay.oninput?.();
@@ -381,7 +382,7 @@ export class InlineEditingModule {
 
     /** Put the text box away after such an edit. */
     _closeValueEditor(overlay) {
-        overlay.onblur = overlay.oninput = overlay.onkeydown = null;
+        overlay.onblur = overlay.oninput = overlay.onkeydown = overlay.onpointerdown = null;
         if (document.activeElement === overlay) overlay.blur();
         overlay.className = overlay.title = '';
         overlay.style.cssText = '';
@@ -391,12 +392,27 @@ export class InlineEditingModule {
     // ═════════════════════════════════════════════════════
     // Matrix Cell Inline Edit
     // ═════════════════════════════════════════════════════
-    _editMatrixCell(matrixEl, row, col) {
+    /** The value about to be typed goes into every selected cell. */
+    _typeIntoCells(matrix) {
+        // Somebody else may have made the matrix smaller meanwhile.
+        const cells = [...matrix.selectedCells].filter(key => matrix.data[key.split(',')[0]]?.[key.split(',')[1]] !== undefined);
+        if (!cells.length) return;
+        const at = cells.includes(matrix._activeCellKey) ? matrix._activeCellKey : cells[0];
+        const [row, col] = at.split(',').map(Number);
+        this._editMatrixCell(matrix, row, col, { typed: true, fill: cells.length > 1 ? cells : null });
+    }
+
+    /**
+     * `typed`: begun by typing a value, not by a double-click: the arrow keys then go on to the next cell instead of
+     * moving in the text. `fill`: keys of the cells that all get the value.
+     */
+    _editMatrixCell(matrixEl, row, col, { typed = false, fill = null } = {}) {
         if (!matrixEl || matrixEl.locked || this.cloudBoards?.isReadOnly ||
             !Number.isInteger(row) || !Number.isInteger(col) || row < 0 || col < 0 || row >= matrixEl.rows || col >= matrixEl.cols) return;
         if (this._inlineEdit) this._inlineEdit.finish();
-        matrixEl.selectedCells = new Set([`${row},${col}`]);
-        matrixEl._lastCellKey = matrixEl._activeCellKey = `${row},${col}`;
+        matrixEl.selectedCells = new Set(fill || [`${row},${col}`]);
+        matrixEl._activeCellKey = `${row},${col}`;
+        if (!fill) matrixEl._lastCellKey = matrixEl._activeCellKey;
         if (this._revealMatrixCell(matrixEl, row, col)) this._autosave();
         this.propertyPanel.update({ selectionOnly: true });
         const overlay = document.getElementById('text-edit-overlay');
@@ -428,6 +444,17 @@ export class InlineEditingModule {
             finished = true;
             if (this._inlineEdit?.overlay === overlay) this._inlineEdit = null;
             const editedValue = overlay.value;
+            if (fill) {
+                const typedValue = matrixEl._editedFill?.text;
+                matrixEl._editedValue = matrixEl._editedFill = null;
+                this._closeValueEditor(overlay);
+                if (!cancelled && typedValue !== undefined) {
+                    const error = this._applyMatrixCellValues(matrixEl, fill.map(key => key.split(',').map(Number)), [typedValue]);
+                    if (error) this._toast(error, 4000);
+                }
+                this.renderer.markDirty();
+                return;
+            }
             const originalValue = oldValue == null || oldValue === '\u3000'
                 ? ''
                 : String(oldValue);
@@ -471,15 +498,29 @@ export class InlineEditingModule {
                 const { rows, cols } = matrixEl, text = line => JSON.stringify(line), column = (grid, at) => text(grid.map(line => line[at]));
                 const sameRows = data.length === rows, sameCols = (data[0]?.length ?? 0) === cols;
                 if (!sameRows && !sameCols) return;
+                if (fill) {                                  // which cells are meant is only certain in the same grid
+                    if (sameRows && sameCols) this._editMatrixCell(matrixEl, row, col, { typed, fill });
+                    return;
+                }
                 const to = sameRows ? row : movedIndex(data.map(text), matrixEl.data.map(text), row);
                 const across = Array.from({ length: Math.max(cols, data[0]?.length ?? 0) }, (_, at) => at);
                 const toCol = sameCols ? col : movedIndex(across.slice(0, data[0].length).map(at => column(data, at)),
                     across.slice(0, cols).map(at => column(matrixEl.data, at)), col);
-                this._editMatrixCell(matrixEl, to, toCol);
+                this._editMatrixCell(matrixEl, to, toCol, { typed });
             }
         };
 
-        overlay.oninput = place;
+        const untouched = overlay.value;
+        overlay.oninput = event => {
+            if (fill) {
+                // Seen in the other cells too. Ctrl+Z back to the start is one cell's old value, not one for all of them.
+                const isUndone = event?.inputType === 'historyUndo' && overlay.value === untouched;
+                matrixEl._editedFill = isUndone ? null : { keys: new Set(fill), text: overlay.value };
+                this.renderer.markDirty();
+            }
+            place();
+        };
+        overlay.onpointerdown = () => { typed = false; };       // a click into the text: the arrows move in it from now on
         // The browser passes a FocusEvent to onblur; do not let it be treated
         // as the boolean cancellation flag accepted by finishEdit.
         overlay.onblur = () => finishEdit(false);
@@ -487,6 +528,11 @@ export class InlineEditingModule {
             if (isImeKey(e)) return;
             if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); overlay.blur(); }
             if (e.key === 'Escape') { e.preventDefault(); finishEdit(true); }
+            if (typed && isPlainArrow(e) && !overlay.value.includes('\n')) {
+                finishEdit();
+                this._navigateMatrixCells(matrixEl, e);
+                e.preventDefault();
+            }
             // Tab to next cell
             if (e.key === 'Tab') {
                 e.preventDefault();
@@ -496,7 +542,7 @@ export class InlineEditingModule {
                 if (nextCol >= matrixEl.cols) { nextCol = 0; nextRow++; }
                 if (nextCol < 0) { nextCol = matrixEl.cols - 1; nextRow--; }
                 if (nextRow >= 0 && nextRow < matrixEl.rows) {
-                    this._editMatrixCell(matrixEl, nextRow, nextCol);
+                    this._editMatrixCell(matrixEl, nextRow, nextCol, { typed: true });
                 }
             }
         };
@@ -505,7 +551,7 @@ export class InlineEditingModule {
     // ═════════════════════════════════════════════════════
     // Stack / Queue Item Inline Edit
     // ═════════════════════════════════════════════════════
-    _editSequenceItem(element, index) {
+    _editSequenceItem(element, index, { typed = false } = {}) {
         if (!element || !['stack', 'queue'].includes(element.type) ||
             !Number.isInteger(index) || index < 0 || index >= element.items.length) return;
         if (this._inlineEdit) this._inlineEdit.finish();
@@ -597,13 +643,18 @@ export class InlineEditingModule {
                 finishEdit();
             },
             reopen: ({ items }) => this._editSequenceItem(element, items[index] === element.items[index] && items.length === element.items.length
-                ? index : movedIndex(items, element.items, index))
+                ? index : movedIndex(items, element.items, index), { typed })
         };
         overlay.oninput = place;
+        overlay.onpointerdown = () => { typed = false; };
         overlay.onblur = finishEdit;
         overlay.onkeydown = event => {
             if (isImeKey(event)) return;
-            if (event.key === 'Enter' && !event.shiftKey) {
+            if (typed && isPlainArrow(event) && !overlay.value.includes('\n')) {
+                finishEdit();
+                this._onSequenceKey(event);
+                event.preventDefault();
+            } else if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault();
                 overlay.blur();
             } else if (event.key === 'Escape') {
@@ -616,7 +667,7 @@ export class InlineEditingModule {
                 const nextIndex = index + (event.shiftKey ? -1 : 1);
                 finishEdit();
                 if (nextIndex >= 0 && nextIndex < element.items.length) {
-                    this._editSequenceItem(element, nextIndex);
+                    this._editSequenceItem(element, nextIndex, { typed: true });
                 }
             }
         };

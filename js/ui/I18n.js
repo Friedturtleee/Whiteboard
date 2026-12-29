@@ -440,6 +440,7 @@ Y 位置|Y position
 建立副本|Duplicate
 全選|Select all
 刪除選取|Delete selection
+編輯選取的物件|Edit the selected object
 取消目前操作並回到選取|Cancel the current action and return to Select
 檢視與檔案|View and file
 放大／縮小|Zoom in / out
@@ -447,6 +448,7 @@ Y 位置|Y position
 顯示此說明|Show this help
 矩陣儲存格|Matrix cells
 移動選取格|Move selected cell
+輸入新值（選取的格子都會改）|Type a new value (into every selected cell)
 方向鍵 / Tab|Arrow keys / Tab
 擴大選取範圍|Extend selection
 方向鍵|Arrow keys
@@ -678,6 +680,9 @@ Markdown 無法顯示，請檢查內容。|This Markdown cannot be shown. Check 
 填入的值|Fill value
 移除第一行的尺寸|Remove the size on line 1
 設為根|Set as root
+刪除這個節點|Delete this node
+刪除這條邊|Delete this edge
+已刪除整張圖，Ctrl+Z 可復原。右鍵點節點或邊，可以只刪除它。|Deleted the whole graph; Ctrl+Z brings it back. Right-click a node or an edge to delete only that.
 重新排版|Reset layout
 第一行應為 N M（或只有 N）。|Line 1 must be N M (or just N).
 每行一條邊，權重寫在最後。|Write one edge per line, with the weight last.

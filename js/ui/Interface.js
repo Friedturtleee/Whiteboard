@@ -15,7 +15,7 @@ const SHORTCUT_GROUPS = [
         ['復原', ['Mod', 'Z']], ['取消復原', ['Mod', 'Shift', 'Z']],
         ['複製／剪下／貼上物件', ['Mod', 'C / X / V']], ['建立副本', ['Mod', 'D']], ['全選', ['Mod', 'A']],
         ['微調位置（Shift 移動 10）', ['方向鍵']], ['拖曳時暫停對齊', ['Alt', '拖曳']],
-        ['刪除選取', ['Delete']], ['取消目前操作並回到選取', ['Esc']]
+        ['編輯選取的物件', ['Enter']], ['刪除選取', ['Delete']], ['取消目前操作並回到選取', ['Esc']]
     ] },
     { title: '檢視', items: [
         ['捲動畫布', ['滾輪 / 觸控板']], ['縮放', ['Mod', '滾輪 / 雙指縮放']], ['暫時平移', ['Space', '拖曳']],
@@ -23,7 +23,8 @@ const SHORTCUT_GROUPS = [
         ['搜尋指令與內容', ['Mod', 'K']], ['顯示全部', ['Shift', '1']], ['顯示選取物件', ['Shift', '2']]
     ] },
     { title: '矩陣儲存格', items: [
-        ['選取多格', ['拖曳']], ['移動選取格', ['方向鍵 / Tab']], ['擴大選取範圍', ['Shift', '方向鍵']], ['編輯儲存格', ['Enter / F2 / 0–9']],
+        ['選取多格', ['拖曳']], ['移動選取格', ['方向鍵 / Tab']], ['擴大選取範圍', ['Shift', '方向鍵']], ['編輯儲存格', ['Enter / F2']],
+        ['輸入新值（選取的格子都會改）', ['0–9']],
         ['複製／剪下／貼上格子', ['Mod', 'C / X / V']]
     ] },
     { title: '圖層', items: [
@@ -147,6 +148,24 @@ function watchKeyboard() {
     viewport?.addEventListener('scroll', update);
 }
 
+/**
+ * A button pressed with the mouse or a finger does not keep the keyboard, nor get it back from an editor it opened:
+ * after colouring a cell neither digits nor arrows nor Delete reached the cell, and Space pressed the button again.
+ * Whoever moves with the keyboard stays on the button. A slider or a list gives it back once its value is chosen.
+ */
+function giveKeyboardBack(canvas) {
+    let byPointer = false;
+    const giveBack = ({ target }, controls) => {
+        if (byPointer && target.matches?.(controls)) canvas.focus({ preventScroll: true });
+    };
+    document.addEventListener('pointerdown', () => { byPointer = true; }, true);
+    document.addEventListener('keydown', () => { byPointer = false; }, true);
+    document.addEventListener('focusin', event =>
+        giveBack(event, ':is(#property-panel, #toolbar, #tool-options, #zoom-bar) button, #btn-undo, #btn-redo'));
+    document.addEventListener('click', event => giveBack(event, ':is(#property-panel, #tool-options) input[type="range"]'));
+    document.addEventListener('change', event => giveBack(event, '#property-panel select'));
+}
+
 /** Labels, bounded tooltips, number steppers, shortcut help and collapsible panels for the canvas UI. */
 export function initInterface(app) {
     labelTooltipControls(document);
@@ -182,6 +201,7 @@ export function initInterface(app) {
 
     initFileMenu(app);
     watchKeyboard();
+    giveKeyboardBack(app.canvas);
 
     // On phones the property panel is a drawer over the board, so it starts as just its header.
     const panel = document.getElementById('property-panel');

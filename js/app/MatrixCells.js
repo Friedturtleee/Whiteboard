@@ -80,10 +80,9 @@ export class MatrixCellsModule {
 
         const newData = el.data.map(row => [...row]);
         const applyMatrixState = (data, highlights) => {
+            // The cells stay selected here too: a digit typed after an undo is a value, not a tool.
             el.data = data.map(row => [...row]);
             el.highlights = { ...highlights };
-            el.selectedCells.clear();
-            el._lastCellKey = null;
             el.updateTextFromData();
         };
 
@@ -274,8 +273,10 @@ export class MatrixCellsModule {
             nextHighlights[index - shift] = color;
         }
         el.highlights = nextHighlights;
-        el.selectedIndices.clear();
-        el._lastItemIdx = -1;
+        // The item that takes the place is selected: Delete once more must not remove the whole object.
+        const next = Math.min(indices.at(-1), el.items.length - 1);
+        el.selectedIndices = new Set(next < 0 ? [] : [next]);
+        el._lastItemIdx = next;
         el._updateSize();
         if (typeof el.updateTextFromData === 'function') {
             el.updateTextFromData();
@@ -287,12 +288,12 @@ export class MatrixCellsModule {
         const newText = el.inputText;
         const newHighlights = { ...el.highlights };
         const newPresent = newItems.length > 0;
-        const applyItemState = (items, text, highlights, present) => {
+        const applyItemState = (items, text, highlights, present, selected) => {
             if (present && !this._putBack(el, oldElementIndex)) return;
             el.items = [...items];
             el.inputText = text;
             el.highlights = { ...highlights };
-            el.selectedIndices.clear();
+            el.selectedIndices = new Set(this.selectionManager.isSelected(el) ? selected : []);
             el._lastItemIdx = -1;
             el._updateSize();
             if (present) this._updateConnectedLines([el.id]);
@@ -302,11 +303,11 @@ export class MatrixCellsModule {
         this.history.push({
             description: 'Delete items',
             undo: () => {
-                applyItemState(oldItems, oldText, oldHighlights, true);
+                applyItemState(oldItems, oldText, oldHighlights, true, indices);
                 this.renderer.markDirty();
             },
             redo: () => {
-                applyItemState(newItems, newText, newHighlights, newPresent);
+                applyItemState(newItems, newText, newHighlights, newPresent, next < 0 ? [] : [next]);
                 this.renderer.markDirty();
             }
         });

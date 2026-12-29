@@ -43,7 +43,10 @@ export function toolForKey(key, shift = false) {
 }
 
 /** Keys that begin a new value in a selected matrix cell instead of choosing a tool or opening help. */
-export const startsCellText = key => /^[\d.+\-*#@&=%<>^~]$/.test(key);
+export const startsCellText = key => /^[\d.+\-*#@&=%<>^~()[\]{}|_$:;]$/.test(key);
+
+/** Letters that choose a tool or lock it (Q). */
+export const isShortcutLetter = key => /^[a-z]$/i.test(key) && (key.toLowerCase() === 'q' || Boolean(toolForKey(key)));
 
 export class Toolbar {
     constructor(app) {
@@ -89,8 +92,8 @@ export class Toolbar {
                 this.app._pendingElementDialogElement) return;
             if (e.ctrlKey || e.metaKey || e.altKey) return;
             const key = shortcutKey(e);
+            if (this.app._typesIntoCell?.(e)) return;
             if (key === 'q' && !e.repeat) { this.setToolLocked(!this.toolLocked); return; }
-            if (startsCellText(e.key) && this.app._typesIntoCell?.()) return;
             const tool = toolForKey(key, e.shiftKey);
             if (tool) this.setTool(tool);
         });

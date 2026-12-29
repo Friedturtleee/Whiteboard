@@ -95,6 +95,7 @@ export class MatrixElement extends Element {
         this.label = 'Matrix';
         this.inputText = '';
         this.selectedCells = new Set(); // "r,c" keys for cell selection
+        this._editedFill = null;        // { keys, text } while a value is typed into several cells at once
         this._hoverEdge = null;         // 'right' | 'bottom' | null
         this._lastCellKey = null;       // for shift-range select
         this._activeCellKey = null;     // keyboard cursor within a selected range
@@ -433,7 +434,7 @@ export class MatrixElement extends Element {
                 }
 
                 // Value (do not render placeholders)
-                const val = this.data[r]?.[c] ?? '', middleX = cx + cellSize / 2, middleY = cy + cellSize / 2;
+                const val = (this._editedFill?.keys.has(hkey) ? this._editedFill.text : this.data[r]?.[c]) ?? '', middleX = cx + cellSize / 2, middleY = cy + cellSize / 2;
                 if (!isEmptyCell(val) && this._editedValue !== hkey) values.push({ text: String(val), ink, x: middleX + shiftX, y: middleY + shiftY });
                 if (step?.note) notes.push({ text: step.note, ink, x: middleX, y: middleY });
             }

@@ -685,6 +685,21 @@ export class StructureEditorModule {
         this._refreshUI();
     }
 
+    /** Delete one node with the edges at it, or one edge (by index). The rest stays where it is. */
+    _removeFromGraph(graph, { node = null, edge = -1 }) {
+        if (node === null ? !graph.edges[edge] : !graph.nodes.has(node)) return;
+        this._changeGraph(graph, node === null ? 'Delete graph edge' : 'Delete graph node', () => {
+            if (node === null) graph.edges.splice(edge, 1);
+            else {
+                graph.nodes.delete(node);
+                graph.edges = graph.edges.filter(({ u, v }) => u !== node && v !== node);
+                if (graph.rootId === node) graph.rootId = null;
+            }
+            graph.syncText();
+            graph._refitFrame();
+        });
+    }
+
     /** Start dragging a node of the selected graph. Returns false when the press is not on one. */
     _startNodeDrag(graph, wx, wy) {
         const node = graph.hitTestNode(wx, wy);
@@ -896,7 +911,11 @@ export class StructureEditorModule {
         this._ctxNode = graph?.hitTestNode(wx, wy)?.id ?? null;
         const show = (id, visible) => { const item = document.getElementById(id); if (item) item.style.display = visible ? '' : 'none'; };
         show('ctx-edit-data', ['graph', 'tree', 'matrix', 'stack', 'queue', 'markdown'].includes(hit?.type) && !hit.locked);
+        this._ctxEdge = graph && this._ctxNode === null ? graph.edges.indexOf(graph.hitTestEdge(wx, wy)) : -1;
         show('ctx-graph-root', this._ctxNode !== null);
+        // A segment tree, a trie… is computed from its input as a whole.
+        show('ctx-graph-remove-node', this._ctxNode !== null && !graph.source && graph.nodes.size > 1);
+        show('ctx-graph-remove-edge', this._ctxEdge >= 0 && !graph.source);
         show('ctx-graph-relayout', graph);
         const matrix = hit?.type === 'matrix' && !hit.locked && hit.rows ? hit : null;
         const cell = matrix?.hitTestCell(wx, wy);
@@ -919,6 +938,8 @@ export class StructureEditorModule {
             // Asking for a root means wanting to see it as one.
             graph.setLayout({ rootId: node, layout: graph.layout === 'general' || !graph.facts.isForest ? 'tree' : graph.layout });
         }));
+        bind('ctx-graph-remove-node', (graph, node) => this._removeFromGraph(graph, { node }));
+        bind('ctx-graph-remove-edge', graph => this._removeFromGraph(graph, { edge: this._ctxEdge }));
         bind('ctx-graph-relayout', graph => this._changeGraph(graph, 'Reset layout', () => graph.relayout()));
     }
 

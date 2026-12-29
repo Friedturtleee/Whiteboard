@@ -28,6 +28,26 @@ test('digits and symbols start typing in a cell; letters and named keys do not',
     for (const key of ['v', 'P', 'Enter', 'Escape', ' ', '?', 'F2']) assert.ok(!startsCellText(key), key);
 });
 
+test('letters go into cells that are empty or among letters, and choose tools elsewhere', () => {
+    const typed = (text, cell, key, code) => {
+        const matrix = new MatrixElement(0, 0);
+        matrix.setFromText(text);
+        matrix.selectedCells = new Set([cell]);
+        return board(matrix)._typesIntoCell({ key, code });
+    };
+    assert.deepEqual(['p', 'Q', 'x', '7', '(', '?', 'Enter'].map(key => typed('1 2 3', '0,0', key)), [false, false, true, true, true, false, false]);
+    assert.equal(typed('1 2 3', '0,0', 'з', 'KeyP'), false, 'the key of the pen on a Russian keyboard');
+    assert.equal(typed('a b 3', '0,2', 'p'), true);
+    assert.equal(typed('1 \u3000 3', '0,1', 'p'), true);
+    const queue = new QueueElement(0, 0);
+    queue.setFromText('a b');
+    assert.equal(board(queue)._typesIntoCell({ key: 'p' }), false);          // no item is selected
+    queue.selectedIndices = new Set([1]);
+    assert.equal(board(queue)._typesIntoCell({ key: 'p' }), true);
+    queue.selectedIndices = new Set([0, 1]);
+    assert.deepEqual([board(queue)._typesIntoCell({ key: '5' }), board(queue)._typesIntoCell({ key: 'p' })], [true, false]);
+});
+
 test('arrows, Tab, Enter and digits work on a selected stack or queue item', () => {
     const queue = new QueueElement(0, 0);
     queue.setFromText('1 2 3');
