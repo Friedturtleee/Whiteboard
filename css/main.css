@@ -302,6 +302,10 @@ button:focus-visible, [role="button"]:focus-visible, summary:focus-visible {
     z-index: 11000;
     pointer-events: none;
 }
+/* On a phone the bottom belongs to the tools, their colours and the editor sheets. */
+@media (max-width: 640px) {
+    #toast-region { top: 122px; bottom: auto; }
+}
 .toast {
     background: var(--toast-bg);
     color: var(--text-primary);

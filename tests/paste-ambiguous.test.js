@@ -29,6 +29,10 @@ test('a heading with a list is a note, a maze of the same signs is not', async (
     assert.deepEqual(await read('# a\n# b'), ['matrix', '# a/# b']);
 });
 
+test('an array that was copied as program input is read back', async () => {
+    assert.deepEqual(await read('3\n7 0 9'), ['matrix', '7 0 9']);
+});
+
 test('times, decimals and dates stay whole', async () => {
     for (const text of ['3\n10:30\n11:45\n12:00', '3\n1.5\n2.5\n3.5', '2\n2024/01/05\n2024/02/06']) {
         assert.deepEqual(await read(text), ['matrix', rowsOf(text)], text);

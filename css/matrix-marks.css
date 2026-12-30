@@ -4,6 +4,13 @@
 #matrix-selection-actions .selection-action-buttons, #selected-cells-status { margin: 0; }
 #play-matrix-algorithm { display: flex; align-items: center; justify-content: center; gap: 6px; }
 #play-matrix-algorithm .material-symbols-outlined { font-size: 18px; }
+/* Buttons that change the data without the editor (js/app/DataActions.js) */
+#sequence-actions[hidden], #matrix-grid-actions[hidden] { display: none; }
+#sequence-actions input { flex: 2; min-width: 0; min-height: var(--control-height); }
+#matrix-grid-actions { display: grid; gap: 6px; }
+#matrix-grid-actions > div { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-secondary); }
+#matrix-grid-actions span { flex: none; min-width: 30px; }
+#matrix-grid-actions button { flex: 1; min-width: 0; min-height: var(--control-height); padding: 0 2px; font-size: 12px; border-radius: var(--radius-control); }
 #clear-matrix-marks {
     flex: none; padding: 4px 6px; margin-inline-end: -6px; border: 0; border-radius: 6px; background: none;
     color: var(--text-secondary); font: inherit; font-size: 12px; cursor: pointer;
@@ -22,4 +29,6 @@
 #play-matrix-algorithm span:last-child { text-wrap: balance; }
 @media (pointer: coarse) {
     #clear-matrix-marks, #play-matrix-algorithm { min-height: 40px; }
+    #matrix-grid-actions button, #sequence-actions input { min-height: 40px; font-size: 14px; }
+    #sequence-actions input { font-size: 16px; }        /* smaller, and iPhones zoom into the page */
 }

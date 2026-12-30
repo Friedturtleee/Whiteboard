@@ -9,7 +9,9 @@ function gridText(rows) {
     const isMaze = cells.length > 0 && cells.every(value => [...value].length === 1) && cells.some(value => !/\d/.test(value));
     const blank = cells.every(value => /^[-+]?[\d.]+$/.test(value)) && cells.length ? '0' : '.';
     const lines = rows.map(row => row.map(value => isBlank(value) ? blank : String(value).trim()).join(isMaze ? '' : ' '));
-    return `${rows.length} ${rows[0]?.length ?? 0}\n${lines.join('\n')}`;
+    // One row of numbers is an array: N, then its values, as problems give it.
+    const size = rows.length === 1 && !isMaze ? rows[0].length : `${rows.length} ${rows[0]?.length ?? 0}`;
+    return `${size}\n${lines.join('\n')}`;
 }
 
 /** `header`: 1 or 2 numbers in the first line; as it suits the graph when left out. */

@@ -166,6 +166,7 @@ export class App {
         this._bindTopBar();
         this._bindContextMenu();
         this._bindCopyAsInput();
+        this._bindDataActions();
         this._bindResize();
         this._bindSettings();
 
@@ -189,7 +190,6 @@ export class App {
         Promise.resolve(this.restoring).then(() => installImport(this))
             .catch(error => console.error('[import] setup failed', error));
 
-        this._fetchGitHubVersion();
         (window.requestIdleCallback || setTimeout)(prefetchMarkdownLibraries);
     }
 
@@ -198,7 +198,8 @@ export class App {
     // ═════════════════════════════════════════════════════
     async _fetchGitHubVersion() {
         const display = document.getElementById('settings-version-display');
-        if (!display) return;
+        if (!display || this._askedForVersion) return;
+        this._askedForVersion = true;               // only shown in the settings, so not at every start
         try {
             const response = await fetch('https://api.github.com/repos/Friedturtleee/Whiteboard/tags');
             if (response.ok) {
@@ -285,7 +286,9 @@ export class App {
             region.setAttribute('aria-live', 'polite');
             document.body.appendChild(region);
         }
-        const t = document.createElement('div');
+        // The same message once more takes the place of the one before instead of piling up.
+        for (const shown of [...region.children]) if (shown.message === msg) shown.remove();
+        const t = Object.assign(document.createElement('div'), { message: msg });      // the text on screen may be translated
         t.className = isError ? 'toast toast-error' : 'toast';
         if (isError) t.setAttribute('role', 'alert');
         t.style.pointerEvents = 'auto';   // the region itself ignores the pointer
@@ -340,6 +343,7 @@ export class App {
             if (!modal) return;
             if (modal.classList.contains('open')) this._closeSettings();
             else {
+                this._fetchGitHubVersion();
                 this._syncSettingsUI();
                 modal.classList.add('open');
                 this._releaseSettingsModal = bindModal(document.getElementById('settings-panel'), {

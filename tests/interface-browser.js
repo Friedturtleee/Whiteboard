@@ -740,6 +740,31 @@ async function checkValuesAndPlayer(page) {
     assert.deepEqual(await page.evaluate(() => { const [el] = window.__whiteboard.elements; return [el.items.join(' '), [...el.selectedIndices]]; }), ['5 6 8', [2]],
         'the selection goes on with Tab');
 
+    // Push and pop in the property panel: the field keeps the keyboard, the buttons do not.
+    await click(0);
+    await page.click('#push-value');
+    await page.keyboard.type('4'); await keys('Enter');
+    await page.keyboard.type('1 2'); await keys('Enter');
+    await page.click('#pop-item');
+    assert.deepEqual(await page.evaluate(() => [window.__whiteboard.elements[0].items.join(' '), document.activeElement.id, document.getElementById('push-value').value]), ['6 8 4 1 2', 'main-canvas', '']);
+    // A value that was not pushed does not stay for the next object.
+    await page.type('#push-value', '55');
+    assert.equal(await page.evaluate(() => { const app = window.__whiteboard; app.selectionManager.clear(); app._refreshUI(); return document.getElementById('push-value').value; }), '');
+    // A new column beside the selected cell takes its value at once.
+    await page.evaluate(async () => {
+        const { MatrixElement } = await import('/js/elements/MatrixElement.js');
+        const app = window.__whiteboard, matrix = new MatrixElement(450, 250);
+        matrix.setFromText('1 2 3');
+        app.elements = [matrix]; app.layerManager._reindex(); app.selectionManager.select(matrix);
+        matrix.selectedCells = new Set(['0,1']); matrix._activeCellKey = matrix._lastCellKey = '0,1';
+        app._refreshUI();
+    });
+    const stepsBefore = await page.evaluate(() => window.__whiteboard.history.undoStack.length);
+    await page.click('#matrix-grid-actions [data-axis="col"][data-do="after"]');
+    await keys('7', 'Enter');
+    await page.click('#matrix-grid-actions [data-axis="row"][data-do="after"]');
+    assert.deepEqual(await page.evaluate(() => { const [el] = window.__whiteboard.elements; return [el.data.map(row => row.join(' ')).join('/'), [...el.selectedCells].join(), window.__whiteboard.history.undoStack.length]; }), ['1 2 7 3/   ', '1,2', stepsBefore + 3]);
+
     await place('tree', '8 3 10');
     await click(0, 2);
     await keys('9', 'Tab', '4', 'Enter');

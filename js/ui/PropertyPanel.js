@@ -135,6 +135,7 @@ export class PropertyPanel {
         const el = selected[0];
         const editable = selected.length === 1 && ['matrix', 'stack', 'queue', 'tree', 'graph', 'markdown'].includes(el.type);
         section.hidden = !editable;
+        this.app._updateDataActions?.(editable ? el : null);
         const cells = document.getElementById('matrix-selection-actions');
         cells.hidden = !editable || el.type !== 'matrix';
         if (cells.hidden) return;

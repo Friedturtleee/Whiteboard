@@ -28,6 +28,8 @@ test('numbers are separated, mazes are not, blanks are filled', () => {
     assert.equal(toInputText(matrix([['1', '-2'], ['', '30']])), '2 2\n1 -2\n0 30');
     assert.equal(toInputText(matrix([['S', '.'], ['#', '']])), '2 2\nS.\n#.');
     assert.equal(toInputText({ type: 'queue', items: ['3', '', '4'] }), '2\n3 4');
+    assert.equal(toInputText(matrix([['7', '', '9']])), '3\n7 0 9', 'one row is an array: N, then its values');
+    assert.equal(toInputText(matrix([['S', '.', '#']])), '1 3\nS.#', 'a maze of one row keeps both sizes');
     assert.equal(toInputText({ type: 'pen' }), '');
     assert.equal(toInputText(null), '');
 });

@@ -1,6 +1,18 @@
 /**
  * HitTest — geometry-based hit detection for all element types.
  */
+const HANDLE_REACH_PX = 9;         // handles are drawn 10 px wide, a press may be a little beside them
+const MAX_HANDLE_SHARE = 0.2;      // of the width or height, inside the object, on each side
+const MIN_SIDE_PX = 40;            // a shorter side has no room for a handle in its middle
+/** In the order of HANDLE_SIDES (js/core/Transform.js). Sides: -1 left or top, 0 middle, 1 right or bottom. */
+const RESIZE_HANDLES = [[-1, -1, 'nw'], [1, -1, 'ne'], [1, 1, 'se'], [-1, 1, 'sw'], [0, -1, 'n'], [1, 0, 'e'], [0, 1, 's'], [-1, 0, 'w']]
+    .map(([sideX, sideY, name], index) => ({ index, sideX, sideY, cursor: `${name}-resize` }));
+
+/** The resize handles an object shows at this zoom. */
+export const resizeHandles = (el, bounds, zoom) => RESIZE_HANDLES.filter(({ sideX, sideY }) =>
+    (sideX || (!el.autoHeight && bounds.w * zoom >= MIN_SIDE_PX)) &&        // autoHeight: the height follows the content
+    (sideY || bounds.h * zoom >= MIN_SIDE_PX));
+
 export class HitTest {
     /**
      * Test a world-space point against all elements (reverse z-order).
@@ -63,7 +75,7 @@ export class HitTest {
 
         const bounds = el.getBounds();
         if (!bounds) return null;
-        const tol = 9 / camera.zoom;    // drawn handles are 10px; grab area is 18px
+        const tol = HANDLE_REACH_PX / camera.zoom;
 
         const point = el.toLocalPoint(wx, wy);
         const lx = point.x, ly = point.y;
@@ -76,20 +88,14 @@ export class HitTest {
         }
 
         // Resize handles
-        const handles = [
-            { x: bounds.x, y: bounds.y, cursor: 'nw-resize', idx: 0 },
-            { x: bounds.x + bounds.w, y: bounds.y, cursor: 'ne-resize', idx: 1 },
-            { x: bounds.x + bounds.w, y: bounds.y + bounds.h, cursor: 'se-resize', idx: 2 },
-            { x: bounds.x, y: bounds.y + bounds.h, cursor: 'sw-resize', idx: 3 },
-            { x: bounds.x + bounds.w / 2, y: bounds.y, cursor: 'n-resize', idx: 4 },
-            { x: bounds.x + bounds.w, y: bounds.y + bounds.h / 2, cursor: 'e-resize', idx: 5 },
-            { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h, cursor: 's-resize', idx: 6 },
-            { x: bounds.x, y: bounds.y + bounds.h / 2, cursor: 'w-resize', idx: 7 },
-        ];
-        for (const h of handles) {
-            if (el.autoHeight && (h.idx === 4 || h.idx === 6)) continue;   // the height follows the content
-            if (Math.abs(lx - h.x) < tol && Math.abs(ly - h.y) < tol) {
-                return { type: 'resize', index: h.idx, cursor: h.cursor };
+        // Most of the inside stays free: a small label (i, j, l, r) must still move when it is selected.
+        const insideX = Math.min(tol, bounds.w * MAX_HANDLE_SHARE), insideY = Math.min(tol, bounds.h * MAX_HANDLE_SHARE);
+        const isNear = (value, start, size, side, inside) => side === 0 ? Math.abs(value - start - size / 2) < tol
+            : side < 0 ? value > start - tol && value < start + inside
+                : value > start + size - inside && value < start + size + tol;
+        for (const { index, sideX, sideY, cursor } of resizeHandles(el, bounds, camera.zoom)) {
+            if (isNear(lx, bounds.x, bounds.w, sideX, insideX) && isNear(ly, bounds.y, bounds.h, sideY, insideY)) {
+                return { type: 'resize', index, cursor };
             }
         }
         return null;

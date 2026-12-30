@@ -161,6 +161,16 @@ test('a hand resting on the screen does not disturb the stylus', () => {
     assert.equal(app.camera.zoom, 2, 'without the stylus two fingers zoom again');
 });
 
+test('a small object can still be moved while it is selected', () => {
+    const at = (el, x, y, zoom = 1) => HitTest.hitTestHandles(el, el.x + el.width * x, el.y + el.height * y, { zoom })?.type ?? null;
+    const label = Object.assign(new ShapeElement('rectangle', 0, 0), { width: 16, height: 21 });       // as large as the text "i"
+    for (const [x, y] of [[0.5, 0.5], [0.3, 0.5], [0.7, 0.5], [0.5, 0.25], [0.5, 0.75]]) assert.equal(at(label, x, y), null, `${x} ${y}`);
+    assert.deepEqual([at(label, 0, 0), at(label, 1, 1), at(label, 1.3, 1.3), at(label, 1, 0.5)], ['resize', 'resize', 'resize', null]);
+    const large = Object.assign(new ShapeElement('rectangle', 0, 0), { width: 200, height: 100 });
+    assert.deepEqual([at(large, 0.5, 0), at(large, 1, 0.5), at(large, 0.5, 0.5)], ['resize', 'resize', null]);
+    assert.equal(at(large, 1, 0.5, 0.3), null, 'zoomed out, a side of 30 px has no handle in its middle');
+});
+
 test('Ctrl and Shift add any kind of object to the selection', () => {
     for (const modifiers of [{ ctrlKey: true }, { shiftKey: true }, { metaKey: true }]) {
         const first = Object.assign(new StackElement(0, 0), { id: 'first' }), queue = Object.assign(new QueueElement(300, 0), { id: 'queue' });

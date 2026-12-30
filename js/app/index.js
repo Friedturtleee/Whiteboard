@@ -10,6 +10,7 @@ import { ElementDialogsModule } from './ElementDialogs.js';
 import { MarkdownEditorModule } from './MarkdownEditor.js';
 import { DataEditorModule } from './DataEditor.js';
 import { StructureEditorModule } from './StructureEditor.js';
+import { DataActionsModule } from './DataActions.js';
 import { CopyAsInputModule } from './CopyAsInput.js';
 import { ExampleBoardModule } from './ExampleBoard.js';
 import { LocalBoardsModule } from './LocalBoards.js';
@@ -34,6 +35,7 @@ export const APP_MODULES = [
     MarkdownEditorModule,
     DataEditorModule,
     StructureEditorModule,
+    DataActionsModule,
     CopyAsInputModule,
     ExampleBoardModule,
     LocalBoardsModule,

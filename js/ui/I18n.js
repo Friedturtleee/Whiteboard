@@ -54,6 +54,23 @@ Markdown|Markdown
 收合屬性|Collapse properties
 收合圖層|Collapse layers
 編輯資料|Edit data
+推入|Push
+要推入的值|Value to push
+也可以在欄位按 Enter|Enter in the field does the same
+彈出|Pop
+插入|Insert
+左|Left
+右|Right
+上|Above
+下|Below
+整欄|Column
+整列|Row
+插入空的一欄或一列|Insert an empty column or row
+刪除選取格所在的欄或列|Delete the columns or rows of the selected cells
+在左邊插入一欄|Insert a column on the left
+在右邊插入一欄|Insert a column on the right
+在上面插入一列|Insert a row above
+在下面插入一列|Insert a row below
 編輯選取格|Edit selected cells
 編輯文字|Edit text
 編輯儲存格|Edit cell

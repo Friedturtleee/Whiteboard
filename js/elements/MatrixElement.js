@@ -162,13 +162,13 @@ export class MatrixElement extends Element {
         }
     }
 
+    /** Below that row; -1: above the first one; without a row: at the end. */
     insertRow(afterRow) {
         if (this.rows < 1 || this.cols < 1 ||
             this.rows >= MAX_MATRIX_ROWS || (this.rows + 1) * this.cols > MAX_MATRIX_CELLS) {
             return false;
         }
-        const index = Number.isInteger(afterRow) ? afterRow : -1;
-        const at = index < 0 ? this.rows : Math.min(this.rows, index + 1);
+        const at = Number.isInteger(afterRow) ? Math.max(0, Math.min(this.rows, afterRow + 1)) : this.rows;
         const newRow = new Array(this.cols).fill('');
         this.data.splice(at, 0, newRow);
         this.rows++;
@@ -198,13 +198,13 @@ export class MatrixElement extends Element {
         this.updateTextFromData();
     }
 
+    /** To the right of that column; -1: to the left of the first one; without a column: at the end. */
     insertCol(afterCol) {
         if (this.rows < 1 || this.cols < 1 ||
             this.cols >= MAX_MATRIX_COLS || this.rows * (this.cols + 1) > MAX_MATRIX_CELLS) {
             return false;
         }
-        const index = Number.isInteger(afterCol) ? afterCol : -1;
-        const at = index < 0 ? this.cols : Math.min(this.cols, index + 1);
+        const at = Number.isInteger(afterCol) ? Math.max(0, Math.min(this.cols, afterCol + 1)) : this.cols;
         for (const row of this.data) row.splice(at, 0, '');
         this.cols++;
         this.selectedCells = remapGridKeys(this.selectedCells, 'col', at, 'insert');

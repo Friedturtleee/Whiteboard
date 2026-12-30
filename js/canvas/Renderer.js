@@ -1,4 +1,5 @@
 import { elementsInPaintOrder } from '../core/ElementOrder.js';
+import { resizeHandles } from './HitTest.js';
 import { SceneCache, elementWeight } from './SceneCache.js';
 
 const GUIDE_COLOR = '#ff6fb1';      // unlike the blue selection frame and the palette's usual ink
@@ -471,20 +472,8 @@ export class Renderer {
         ctx.fillStyle = '#fff';
         ctx.strokeStyle = 'rgba(80,140,200,0.8)';
         ctx.lineWidth = lw;
-        const corners = [
-            [bounds.x, bounds.y],
-            [bounds.x + bounds.w, bounds.y],
-            [bounds.x + bounds.w, bounds.y + bounds.h],
-            [bounds.x, bounds.y + bounds.h],
-        ];
-        const midpoints = [
-            [bounds.x + bounds.w / 2, bounds.y],
-            [bounds.x + bounds.w, bounds.y + bounds.h / 2],
-            [bounds.x + bounds.w / 2, bounds.y + bounds.h],
-            [bounds.x, bounds.y + bounds.h / 2],
-        ];
-        const sides = el.autoHeight ? midpoints.filter((_, index) => index % 2) : midpoints;
-        for (const [px, py] of [...corners, ...sides]) {
+        for (const { sideX, sideY } of resizeHandles(el, bounds, camera.zoom)) {
+            const px = bounds.x + bounds.w * (sideX + 1) / 2, py = bounds.y + bounds.h * (sideY + 1) / 2;
             ctx.fillRect(px - hs, py - hs, hs * 2, hs * 2);
             ctx.strokeRect(px - hs, py - hs, hs * 2, hs * 2);
         }

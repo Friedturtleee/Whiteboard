@@ -17,14 +17,14 @@
     (function () {
         /* module-list */
         var MODULES = `
-            app.js app/Arrange.js app/Autosave.js app/Backup.js app/CameraView.js app/CopyAsInput.js app/DataEditor.js
-            app/ElementDialogs.js app/ExampleBoard.js app/GraphMarks.js app/ImageExport.js app/InlineEditing.js
-            app/LineConnections.js app/LocalBoards.js app/MarkdownEditor.js app/MatrixCells.js app/MatrixMarks.js
-            app/MatrixSums.js app/ObjectCommands.js app/OtherTabs.js app/SequenceKeys.js app/Settings.js
-            app/StructureEditor.js app/constants.js app/index.js canvas/Camera.js canvas/Grid.js canvas/HitTest.js
-            canvas/Renderer.js canvas/SceneCache.js canvas/Viewport.js core/AutosaveStore.js core/BackupFile.js
-            core/BoardMerge.js core/BrowserDatabase.js core/CanvasTextFit.js core/DataTokens.js core/Element.js
-            core/ElementOrder.js core/FreeSpot.js core/History.js core/InputMethod.js core/InputText.js
+            app.js app/Arrange.js app/Autosave.js app/Backup.js app/CameraView.js app/CopyAsInput.js app/DataActions.js
+            app/DataEditor.js app/ElementDialogs.js app/ExampleBoard.js app/GraphMarks.js app/ImageExport.js
+            app/InlineEditing.js app/LineConnections.js app/LocalBoards.js app/MarkdownEditor.js app/MatrixCells.js
+            app/MatrixMarks.js app/MatrixSums.js app/ObjectCommands.js app/OtherTabs.js app/SequenceKeys.js
+            app/Settings.js app/StructureEditor.js app/constants.js app/index.js canvas/Camera.js canvas/Grid.js
+            canvas/HitTest.js canvas/Renderer.js canvas/SceneCache.js canvas/Viewport.js core/AutosaveStore.js
+            core/BackupFile.js core/BoardMerge.js core/BrowserDatabase.js core/CanvasTextFit.js core/DataTokens.js
+            core/Element.js core/ElementOrder.js core/FreeSpot.js core/History.js core/InputMethod.js core/InputText.js
             core/LayerManager.js core/LayerNames.js core/LocalBoardIndex.js core/MarkdownEditing.js
             core/MatrixClipboard.js core/SelectionManager.js core/Serializer.js core/Snapping.js core/StoredBoard.js
             core/Transform.js core/WebFonts.js core/WhiteboardElementValidation.js elements/ImageElement.js
@@ -281,6 +281,11 @@
         <div id="property-panel-content">
         <div class="panel-section selection-actions" id="selection-actions" hidden>
             <button id="edit-element-data" type="button">編輯資料</button>
+            <div class="selection-action-buttons" id="sequence-actions" hidden>
+                <input id="push-value" type="text" maxlength="10000" autocomplete="off" spellcheck="false" placeholder="數值" aria-label="要推入的值">
+                <button id="push-item" type="button" title="也可以在欄位按 Enter">推入</button>
+                <button id="pop-item" type="button">彈出</button>
+            </div>
             <div id="graph-actions" hidden>
                 <button id="play-algorithm" type="button"><span class="material-symbols-outlined" aria-hidden="true">play_circle</span><span>逐步示範演算法</span></button>
                 <div class="graph-marks-head"><span>標記節點與邊</span><button id="clear-graph-marks" type="button" hidden>清除標記</button></div>
@@ -297,6 +302,16 @@
                 <div class="selection-action-buttons" id="selected-cells-buttons">
                     <button id="edit-selected-cells" type="button">編輯選取格</button>
                     <button id="clear-selected-cells" type="button">清空選取格</button>
+                </div>
+                <div id="matrix-grid-actions" hidden>
+                    <div role="group" aria-label="插入空的一欄或一列"><span>插入</span>
+                        <button type="button" data-axis="col" data-do="before" title="在左邊插入一欄">左</button>
+                        <button type="button" data-axis="col" data-do="after" title="在右邊插入一欄">右</button>
+                        <button type="button" data-axis="row" data-do="before" title="在上面插入一列">上</button>
+                        <button type="button" data-axis="row" data-do="after" title="在下面插入一列">下</button></div>
+                    <div role="group" aria-label="刪除選取格所在的欄或列"><span>刪除</span>
+                        <button type="button" data-axis="col" data-do="delete">整欄</button>
+                        <button type="button" data-axis="row" data-do="delete">整列</button></div>
                 </div>
                 <div class="graph-marks-head" id="matrix-marks-head" hidden><span id="matrix-marks-label">標記選取格</span><button id="clear-matrix-marks" type="button" hidden>清除標記</button></div>
                 <div id="matrix-marks" role="group" aria-label="標記顏色" hidden></div>
