@@ -88,7 +88,7 @@ export class ImportUI {
 
     /** Toast for a finished import, with "匯入為：…" buttons when other readings exist. */
     showResult(result) {
-        if (!result?.ok) return;
+        if (!result?.ok || result.mode === 'backup') return;     // the restore has shown its own message
         // Only the latest import can be switched; drop older "匯入為" buttons.
         this._switchGroup?.remove();
         this._switchGroup = null;

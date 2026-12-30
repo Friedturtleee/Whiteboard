@@ -9,6 +9,7 @@ import { MAX_TREE_INPUT_LENGTH, MAX_TREE_NODES, TreeParser } from './TreeParser.
 import { TreeLayout } from './TreeLayout.js';
 import { TreeRenderer } from './TreeRenderer.js';
 
+const MAX_DEPTH_WITH_SIDES = 24;
 const resizeStateNodeRefs = new WeakMap();
 
 function getResizeShapePart(node) {
@@ -131,12 +132,19 @@ export class TreeElement extends Element {
         return null;
     }
 
+    _depth() {
+        let depth = 0;
+        for (let row = [this.root]; row.length; depth++) row = row.flatMap(node => (node.children || []).filter(Boolean));
+        return depth;
+    }
+
     _layoutTree() {
         if (!this.root) return;
         TreeLayout.layout(this.root, {
             nodeRadius: this.nodeRadius,
             hasWeights: this.hasWeights,
-            showSides: this.inputMode === 'level',
+            // An only child of a search tree is a left or a right one. A long chain stays a straight line.
+            showSides: this.inputMode === 'level' || (this.inputMode === 'values' && this._depth() <= MAX_DEPTH_WITH_SIDES),
             nodeSpacingX: this.nodeRadius * 2.5,
             levelSpacingY: this.nodeRadius * 3.5,
             startX: 0,

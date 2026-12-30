@@ -243,13 +243,18 @@ export class PropertyPanel {
     place() {
         const { selectionManager, canvas, camera } = this.app, panel = this._panel;
         const selected = selectionManager.selectedElements;
-        if (!selected.length || window.innerWidth <= 640) {
-            this._placedFor = '';
-            panel.classList.remove('on-left');
-            return;
-        }
         const key = selected.map(el => el.id).join();
         const isNew = key !== this._placedFor;
+        if (!selected.length || window.innerWidth <= 640) {
+            this._placedFor = key;
+            panel.classList.remove('on-left');
+            // On a phone it is a sheet at the bottom: fold it when it would hide what was just made or chosen.
+            if (!isNew || !selected.length || panel.classList.contains('collapsed')) return;
+            const top = panel.getBoundingClientRect().top - canvas.getBoundingClientRect().top;
+            const isBehind = el => { const { x, y } = el.getBounds(); return camera.worldToScreen(x, y).y > top; };
+            if (selected.every(isBehind)) panel.dispatchEvent(new Event('fold'));
+            return;
+        }
         if (!isNew && this.app._activePointerId !== null) return;
         this._placedFor = key;
 

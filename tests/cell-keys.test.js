@@ -69,6 +69,25 @@ test('arrows, Tab, Enter and digits work on a selected stack or queue item', () 
     assert.deepEqual([...stack.selectedIndices], [1]);
 });
 
+test('arrow keys follow the screen in a matrix that is turned', () => {
+    const matrix = new MatrixElement(0, 0);
+    matrix.setFromText('1 2 3\n4 5 6');
+    const app = board(matrix);
+    Object.assign(app, { propertyPanel: { update() {} }, _revealMatrixCell: () => false });
+    const reached = (rotation, key) => {
+        matrix.rotation = rotation;
+        matrix.selectedCells = new Set(['0,1']);
+        matrix._activeCellKey = matrix._lastCellKey = '0,1';
+        app._navigateMatrixCells(matrix, { key, preventDefault() {} });
+        return [...matrix.selectedCells].join();
+    };
+    // Turned by 90° the first row runs down the right side.
+    assert.deepEqual(['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].map(key => reached(0, key)), ['0,2', '1,1', '0,0', '0,1']);
+    assert.deepEqual(['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].map(key => reached(Math.PI / 2, key)), ['0,1', '0,2', '1,1', '0,0']);
+    assert.deepEqual(['ArrowRight', 'ArrowDown'].map(key => reached(Math.PI, key)), ['0,0', '0,1']);
+    assert.equal(reached(0.3, 'ArrowRight'), '0,2');
+});
+
 test('pasting a block larger than the matrix makes it grow, as one undo step', () => {
     const matrix = new MatrixElement(0, 0);
     matrix.setFromText('1 2\n3 4');

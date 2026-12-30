@@ -92,7 +92,7 @@ export class Toolbar {
                 this.app._pendingElementDialogElement) return;
             if (e.ctrlKey || e.metaKey || e.altKey) return;
             const key = shortcutKey(e);
-            if (this.app._typesIntoCell?.(e)) return;
+            if (this.app._typesIntoCell?.(e) || this.app._gestureActive?.()) return;
             if (key === 'q' && !e.repeat) { this.setToolLocked(!this.toolLocked); return; }
             const tool = toolForKey(key, e.shiftKey);
             if (tool) this.setTool(tool);
@@ -236,6 +236,7 @@ export class Toolbar {
         const app = this.app;
         if (changed && !READ_ONLY_TOOLS.includes(tool) && app.selectionManager?.selectedElements.length) {
             app.selectionManager.clear();
+            app._clearAllCellSelections?.();
             app.layerPanel?.update();
         }
 

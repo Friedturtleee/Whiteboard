@@ -26,7 +26,7 @@ npm run test:browser
   - `window.__whiteboard` 必須在 `new App()` 之後才設定，載入流程以它判斷啟動完成。啟動後 `index.html` 才把 `WHITEBOARD_FILES` 送給 `sw.js`，整批檔案到齊後一次換成新的離線版本；不要改回逐檔取代。跨網域的樣式與字型要加 `crossorigin`，否則 `sw.js` 看不到狀態碼，就不會保存。`404.html` 會出現在任何深度的網址，連結必須以 `/` 開頭。
 - 螢幕鍵盤蓋住頁面時，`js/ui/Interface.js` 的 `watchKeyboard()` 把高度寫進 CSS 變數 `--keyboard`；靠底部或有最大高度的面板用 `--keyboard`／`--free-height`，不要直接用 `100vh`。
 - 鍵盤焦點：用滑鼠或手指按下的面板／工具列按鈕不可留住焦點，否則接著打的數字、方向鍵、Delete 都到不了白板。`js/ui/Interface.js` 的 `giveKeyboardBack()` 統一處理；新增面板時把它的選擇器加進去。純鍵盤操作時焦點仍留在按鈕上。
-- 儲存格輸入：單擊或雙擊只對那一格；選取多格時直接打字會寫進每一格（`_typeIntoCells()`，輸入中的預覽放在 `matrix._editedFill`），Enter／F2 才開啟可逐格輸入的側邊編輯器。以打字或 Tab 開始的編輯，方向鍵會存檔並移到下一格。哪些字母算輸入、哪些算工具快捷鍵，由 `_typesIntoCell()` 決定。
+- 儲存格輸入：單擊或雙擊只對那一格；選取多格時直接打字會寫進每一格（`_typeIntoCells()`，輸入中的預覽放在 `matrix._editedFill`），Enter／F2 才開啟可逐格輸入的側邊編輯器。以打字或 Tab 開始的編輯，方向鍵會存檔並移到下一格。只有單獨選取的物件可以有選取的格或項目，其他的由 `_dropStrayCellSelections()` 清掉。Ctrl+A 先選整個矩陣，再按一次才選整個白板。哪些字母算輸入、哪些算工具快捷鍵，由 `_typesIntoCell()` 決定。
 - `js/app.js`：`App` 主控制器。建立所有 manager/UI 元件，負責指標／鍵盤事件分派與元素建立流程。其餘功能拆在 `js/app/`（見下方「App 模組與工具」）。
 - `js/app/`：以 mixin 方式安裝到 `App.prototype` 的功能模組——`CameraView`（縮放動畫、滾輪、雙指）、`DataEditor`（側邊編輯器的共用流程與矩陣／堆疊／佇列）、`StructureEditor`（圖／樹編輯器與畫布上的節點操作）、`MarkdownEditor`（Markdown 側欄編輯器，文字操作在 `js/core/MarkdownEditing.js`）、`ElementDialogs`（關閉目前的編輯器）、`InlineEditing`（畫布上的文字與儲存格編輯器）、`MatrixCells`（儲存格選取、導覽、剪貼簿）、`MatrixMarks`（儲存格標記，存在 `highlights`）、`MatrixSums`（矩陣的前綴和與差分，以 BigInt 精確計算，含小數）、`ObjectCommands`（複製、貼上、再製與刪除整個物件）、`LineConnections`（線段／箭頭的吸附、跟隨與脫離；端點停在節點圓周）、`SequenceKeys`（堆疊／佇列項目的鍵盤操作）、`Settings`、`Autosave`；共用常數在 `constants.js`。
 - `js/tools/`：可插拔畫布工具（`ToolRegistry`）。畫筆 `PenTool`、橡皮擦 `EraserTool` 在這裡；新工具實作 `pointerDown/Move/Up/cancel` 後 `app.tools.register()` 即可，不必改 `app.js`。
@@ -96,7 +96,8 @@ index.html → App(js/app.js)
 
 - 新功能請放在 `js/app/<Feature>.js`（class 方法會被 `installAppModules()` 複製到 `App.prototype`，同名方法重複定義會在載入時直接拋錯）或 `js/tools/`，不要再讓 `app.js` 變長。
 - 指標事件順序：`_onPointerDown` 先處理平移／右鍵，接著交給 `app.tools.pointerDown()`；被工具接手的手勢之後的 move/up 都只會送到該工具，`_cancelPointerInteraction()`（雙指縮放、失去 capture）會呼叫工具的 `cancel()`。
-- 手指按下就會完成的動作（放置文字、Markdown、圖、樹，替節點上色，關閉開著的面板）要經過 `_holdPress()` 等手指放開，因為第二根手指可能把它變成雙指縮放；新增這類工具時加進 `PLACING_TOOLS`（`js/app/CameraView.js`）。觸控筆操作時忽略手指。
+- 手指按下就會完成的動作（放置文字、Markdown、圖、樹，替節點上色，關閉開著的面板）要經過 `_holdPress()` 等手指放開，因為第二根手指可能把它變成雙指縮放；新增這類工具時加進 `PLACING_TOOLS`（`js/app/CameraView.js`）。觸控筆操作時忽略手指。第二根手指落下時，`_restoreSelection()` 把選取還原成第一根手指按下之前的樣子。
+- iPhone／iPad 不會送出 `contextmenu`，長按選單由 `_startLongPress()` 開啟。手指放開時才打開的面板或選單，`_onTouchEnd()` 會擋掉同一次點擊，否則會按到剛好出現在手指下的按鈕。
 - 取代整張白板之前先呼叫 `_keepOpenEdits()`，否則還開著的編輯器會把舊物件放進新白板。復原／重做按鈕走 `_stepHistory()`，會先確認開著的編輯器。在畫布上修改正在編輯的元素時呼叫 `_joinOpenEdit(element)`，回傳 `true` 表示已併入那次編輯，不要再寫入歷史。
 - 連接點：`getConnectionPorts()` 與 `findNearestConnectionPort()` 必須一起覆寫。線是否跟著別的物件由 `connectedLines()`（`js/core/Transform.js`）判斷；刪除物件時不清掉連接資料，復原後線會重新接上。
 - `Renderer` 的 live layer：畫筆繪製、拖曳／縮放／旋轉時，其他元素先畫進離屏 bitmap，每幀只重畫正在變動的元素。內容很多時（`SceneCache.isHeavy`），框選、新增元素、拖曳節點與拉新的邊也是如此；其間經過 `History` 的變更會讓 bitmap 重畫。若某個互動期間會改變「其他」元素的外觀，需呼叫 `renderer.endLiveLayer()` 或避免使用 live layer。

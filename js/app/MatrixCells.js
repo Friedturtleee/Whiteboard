@@ -17,6 +17,30 @@ export class MatrixCellsModule {
         if (dirty) this.renderer.markDirty();
     }
 
+    /** Only an object that is selected alone has selected cells. Any other would still show a frame that no key reaches. */
+    _dropStrayCellSelections() {
+        const [only, other] = this.selectionManager.selectedElements;
+        for (const el of this.elements) {
+            if (el === only && !other) continue;
+            if (el.selectedCells?.size) {
+                el.selectedCells.clear();
+                el._lastCellKey = el._activeCellKey = null;
+            }
+            if (el.selectedIndices?.size) {
+                el.selectedIndices.clear();
+                el._lastItemIdx = -1;
+            }
+        }
+    }
+
+    /** Returns false when all of them were selected already. */
+    _selectAllCells(matrix) {
+        if (matrix.selectedCells.size >= matrix.rows * matrix.cols) return false;
+        matrix.selectedCells = new Set(matrix.data.flatMap((row, r) => row.map((_, c) => `${r},${c}`)));
+        this._refreshUI();
+        return true;
+    }
+
     _updateMatrixCellSelection(wx, wy) {
         const drag = this._matrixCellSelection;
         if (!drag) return;
@@ -196,7 +220,10 @@ export class MatrixCellsModule {
         const jump = event.ctrlKey || event.metaKey;
         if (jump && event.key === 'Tab') return false;
         if (deltas[event.key]) {
-            const [dr, dc] = deltas[event.key];
+            // As seen on the screen, also when the matrix is turned by 90°.
+            const [down, right] = deltas[event.key], turn = Math.round((el.rotation || 0) / (Math.PI / 2)) * (Math.PI / 2);
+            const cos = Math.round(Math.cos(turn)), sin = Math.round(Math.sin(turn));
+            const dr = cos * down - sin * right, dc = cos * right + sin * down;
             row = jump && dr ? (dr < 0 ? 0 : el.rows - 1) : Math.max(0, Math.min(el.rows - 1, row + dr));
             col = jump && dc ? (dc < 0 ? 0 : el.cols - 1) : Math.max(0, Math.min(el.cols - 1, col + dc));
         } else if (event.key === 'Tab') {

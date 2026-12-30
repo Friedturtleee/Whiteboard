@@ -135,6 +135,7 @@ export function openSidePanel({
             panel.confirm();
         }
     });
+    panel.openedAt = Date.now();
     current = panel;
     document.body.append(root);
     document.body.classList.add('side-panel-open');

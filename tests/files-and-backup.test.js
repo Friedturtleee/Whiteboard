@@ -18,6 +18,8 @@ import { withStore } from '../js/core/BrowserDatabase.js';
 import { FIRST_BOARD_KEY, LocalBoardIndex } from '../js/core/LocalBoardIndex.js';
 import { Serializer, buildElement } from '../js/core/Serializer.js';
 import { deleteLargeBoard, readBoard, readLargeBoard, writeLargeBoard } from '../js/core/StoredBoard.js';
+import { summarizeResult } from '../js/import/ExternalBridge.js';
+import { ImportService, createDefaultRegistry } from '../js/import/index.js';
 import { translateText } from '../js/ui/I18n.js';
 
 const read = file => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
@@ -252,6 +254,17 @@ test('a board that cannot be restored does not keep out the others in the same f
     assert.equal(await tab._restoreBackup([new File([text], 'backup.json')]), 2);
     assert.deepEqual(titles(tab).slice(1), ['A', 'C']);
     assert.match(tab.toasts[0], /^沒有還原：\nB: ./);
+});
+
+test('a backup dropped on the board adds its boards instead of being refused', async () => {
+    newBrowser();
+    const tab = openTab();
+    tab._switchLocalBoard = async () => {};
+    const service = new ImportService(tab, createDefaultRegistry(), {});
+    const text = JSON.stringify({ kind: 'cp-whiteboard-backup', version: 1, boards: [{ title: 'A', data: { elements: [rect('a')] } }] });
+    const result = await service.import(new File([text], 'backup.json'));
+    assert.deepEqual([result.ok, summarizeResult(result)], [true, { mode: 'backup', importer: undefined, count: 0, elementIds: [], alternatives: [] }]);
+    assert.deepEqual(titles(tab).slice(1), ['A']);
 });
 
 // ── Exported files ──────────────────────────────────────────────────────

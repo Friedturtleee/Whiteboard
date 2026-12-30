@@ -50,7 +50,7 @@ import { CloudBoards } from './network/CloudBoards.js';
 import { i18n } from './ui/I18n.js';
 import { installImport } from './import/index.js';
 
-import { shortcutKey } from './ui/ShortcutKey.js';
+import { isSaveKey, shortcutKey } from './ui/ShortcutKey.js';
 import { CREATE_DRAG_THRESHOLD_PX, MATRIX_FRAME_PX, RUBBER_BAND_CLICK_THRESHOLD_PX, DRAG_START_THRESHOLD_PX, DEFAULT_ZOOM, TOAST_DURATION_MS, TOAST_ERROR_MIN_DURATION_MS, DOUBLE_CLICK_CLEANUP_MS, NUDGE_MERGE_MS } from './app/constants.js';
 import { installAppModules } from './app/index.js';
 
@@ -246,8 +246,13 @@ export class App {
 
     _bindResize() {
         window.addEventListener('resize', () => {
+            const { width } = this.canvas, player = this.algorithmPlayer;
             this._resizeCanvas();
             if (this._textEditing) this._updateTextEditingOverlay();
+            // A phone that was turned: the card is somewhere else now, so bring the graph back beside it.
+            if (player?.isOpen && player.element && width !== this.canvas.width && matchMedia('(pointer: coarse)').matches) {
+                this._fitView([player.element], { reveal: true, animate: false });
+            }
             this.renderer.markDirty();
         });
     }
@@ -398,6 +403,7 @@ export class App {
 
     /** Refresh panels / zoom label / canvas without scheduling a save. */
     _updatePanels() {
+        this._dropStrayCellSelections();
         this.propertyPanel.update();
         this._updateMarkControls();
         this.propertyPanel.place();
@@ -498,6 +504,7 @@ export class App {
             this._endTouchPointer(e.pointerId);
             this._cancelPointerInteraction(e.pointerId);
         });
+        this.canvas.addEventListener('touchend', e => this._onTouchEnd(e), { passive: false });
         // A finger can also be lifted outside the canvas; one that is never removed would turn every later touch into a pinch.
         for (const type of ['pointerup', 'pointercancel']) {
             window.addEventListener(type, e => { if (e.target !== this.canvas) this._endTouchPointer(e.pointerId); }, true);
@@ -537,7 +544,9 @@ export class App {
 
         // ── Finish any text editing ────────────────
         this._finishTextEditing();
+        if (e.pointerType === 'touch') this._rememberSelection();
         if (!this._holdPress(e)) this._press(e);
+        if (e.pointerType === 'touch') this._startLongPress(e);
     }
 
     /** What a press does with the current tool. */
@@ -648,6 +657,7 @@ export class App {
         }
         const { sx, sy } = this._screenPos(e);
         const { x: wx, y: wy } = this._worldPos(e);
+        if (this._longPress && Math.hypot(sx - this._pointerDownScreen.sx, sy - this._pointerDownScreen.sy) > DRAG_START_THRESHOLD_PX) this._endLongPress();
         if (this._heldPress && !this._startHeldGesture(sx, sy)) return;
 
         // ── Panning (saved once on pointerup, not per move) ──
@@ -694,6 +704,7 @@ export class App {
                 const start = this._pointerDownScreen;
                 if (start && Math.hypot(sx - start.sx, sy - start.sy) < DRAG_START_THRESHOLD_PX) return;
                 this._dragStarted = true;
+                this._revertTreePress();            // a drag is no click
             }
             this.transform.update(wx, wy, e.shiftKey,
                 this.settings.snapGuides && !e.altKey && !e.ctrlKey && !e.metaKey);
@@ -730,6 +741,7 @@ export class App {
             if (wasPinching) return;
         }
         if (this._activePointerId !== null && e.pointerId !== this._activePointerId) return;
+        this._pressedTreeNode = null;
         try {
             this._finishPointerUp(e);
         } finally {
@@ -874,6 +886,11 @@ export class App {
                     if (!this._dragStarted && !e.shiftKey && !e.ctrlKey && !e.metaKey && info.elements.length > 1) {
                         const clicked = HitTest.hitTestAll(this.elements, wx, wy, this.camera);
                         if (clicked) this.selectionManager.select(clicked);
+                        const cell = clicked?.type === 'matrix' && !clicked.locked ? clicked.hitTestCell(wx, wy) : null;
+                        if (cell) {
+                            clicked._lastCellKey = clicked._activeCellKey = `${cell.row},${cell.col}`;
+                            clicked.selectedCells = new Set([clicked._activeCellKey]);
+                        }
                     }
                     // Beside the matrix is the empty board, unless the frame is dragged from there.
                     if (!this._dragStarted && this._pressedBesideMatrix) {
@@ -928,10 +945,20 @@ export class App {
     // ═════════════════════════════════════════════════════
     // Double Click
     // ═════════════════════════════════════════════════════
+    /** A press on a tree node marks it at once. Undone when the press turns out to be no click. */
+    _revertTreePress() {
+        const node = this._pressedTreeNode;
+        this._pressedTreeNode = null;
+        if (!node) return;
+        node.meta.selected = !node.meta.selected;
+        this.renderer.markDirty();
+    }
+
     _cancelPointerInteraction(pointerId = null, { preserveCreatedElements = false } = {}) {
         if (pointerId !== null && this._activePointerId !== null &&
             pointerId !== this._activePointerId) return;
         this._heldPress = null;
+        this._revertTreePress();
         const hasActiveInteraction = this._isPanning || this.tools.active || this._isCreating ||
             this.transform.mode || this.selectionManager.rubberBand || this._edgePreview ||
             this._tempRightClickTool || this._matrixCellSelection || this._nodeDrag;
@@ -1063,6 +1090,7 @@ export class App {
         const { x: wx, y: wy } = this._worldPos(e);
         const hit = HitTest.hitTestAll(this.elements, wx, wy, this.camera);
         if (!hit) return;
+        this._dropMarksOfDoubleClick(DOUBLE_CLICK_CLEANUP_MS);
 
         // ── Text element → inline edit ─────────────
         if (hit.type === 'text') {
@@ -1168,11 +1196,14 @@ export class App {
                 const cell = hit.hitTestCell(wx, wy);
                 if (cell) {
                     if (!sel.isSelected(hit)) {
-                        if (e.shiftKey || e.ctrlKey || e.metaKey) sel.addToSelection(hit);
-                        else {
-                            this._clearAllCellSelections();
-                            sel.select(hit);
+                        // One more object for the selection: cells can only be picked in a matrix that is alone.
+                        if ((e.shiftKey || e.ctrlKey || e.metaKey) && sel.selectedElements.length) {
+                            sel.addToSelection(hit);
+                            this._refreshUI();
+                            return;
                         }
+                        this._clearAllCellSelections();
+                        sel.select(hit);
                     }
 
                     const key = `${cell.row},${cell.col}`;
@@ -1183,7 +1214,9 @@ export class App {
                         if (hit.selectedCells.has(key)) hit.selectedCells.delete(key);
                         else hit.selectedCells.add(key);
                     } else if (e.shiftKey && hit._lastCellKey) {
+                        // From the first cell to this one, wherever the range ended before.
                         const [r0, c0] = hit._lastCellKey.split(',').map(Number);
+                        hit.selectedCells.clear();
                         for (let r = Math.min(r0, cell.row); r <= Math.max(r0, cell.row); r++) {
                             for (let c = Math.min(c0, cell.col); c <= Math.max(c0, cell.col); c++) {
                                 hit.selectedCells.add(`${r},${c}`);
@@ -1198,7 +1231,7 @@ export class App {
                     hit._activeCellKey = key;
                     this._matrixCellSelection = {
                         element: hit, row: anchor[0], col: anchor[1], endKey: key,
-                        baseCells: e.ctrlKey || e.metaKey || e.shiftKey ? initialCells : new Set()
+                        baseCells: e.ctrlKey || e.metaKey ? initialCells : new Set()
                     };
                     this.canvas.style.cursor = 'cell';
                     this._refreshUI();
@@ -1261,20 +1294,23 @@ export class App {
                 if (treeNode) {
                     if (!treeNode.meta) treeNode.meta = {};
                     treeNode.meta.selected = !treeNode.meta.selected;
+                    this._pressedTreeNode = treeNode;
                     this.renderer.markDirty();
                 }
             }
 
             // Clear cell selections when switching to a different element
-            if (!sel.isSelected(hit) && !e.shiftKey) {
+            const adds = e.shiftKey || e.ctrlKey || e.metaKey;
+            if (!sel.isSelected(hit) && !adds) {
                 this._clearAllCellSelections();
             }
 
-            // Shift = add to selection; otherwise replace
+            // Shift = add or remove; Ctrl = add (held during a drag it means "no snapping"); otherwise replace
             if (e.shiftKey) {
                 sel.toggleSelect(hit);
             } else if (!sel.isSelected(hit)) {
-                sel.select(hit);
+                if (adds) sel.addToSelection(hit);
+                else sel.select(hit);
             }
 
             // Start drag (it only moves once the pointer leaves a small dead zone; see pointermove)
@@ -1601,7 +1637,21 @@ export class App {
     // ═════════════════════════════════════════════════════
     _bindKeyboard() {
         document.addEventListener('keydown', e => {
-            if (e.defaultPrevented || e.isComposing || e.target.closest?.('[role="dialog"]')) return;
+            if (e.defaultPrevented || e.isComposing) return;
+            const dialog = e.target.closest?.('[role="dialog"]');
+            // Never the browser's "save page", also while a value is being typed: that value is in the file.
+            if (isSaveKey(e)) {
+                e.preventDefault();
+                if (this._gestureActive() || (dialog && !dialog.classList.contains('side-panel'))) return;
+                if (!dialog && e.target.tagName === 'INPUT') e.target.blur();      // a new name or number
+                this._finishInlineEditing();
+                this._finishTextEditing();
+                if (this._elementEdit?.timer) this._elementEdit.preview();
+                Serializer.exportJSON(this);
+                this._toast('已匯出 JSON');
+                return;
+            }
+            if (dialog) return;
             // Zoom the board, not the page, while a value or a text on it is being edited.
             if (e.target.id === 'text-edit-overlay' && this._zoomByKey(e)) return;
             // Ignore when typing in inputs
@@ -1619,7 +1669,8 @@ export class App {
             const ctrl = e.ctrlKey || e.metaKey;
             const key = shortcutKey(e);
 
-            const boardKey = e.target === this.canvas || e.target === document || e.target === document.body || e.target === document.documentElement;
+            // The context menu passes on the shortcuts it shows.
+            const boardKey = e.target === this.canvas || Boolean(e.target.closest?.('#context-menu')) || e.target === document || e.target === document.body || e.target === document.documentElement;
             const matrix = boardKey ? this._selectedMatrixWithCells() : null;
             if (boardKey && !this._gestureActive() && this._onSequenceKey(e)) return;
             if (matrix && !this._matrixCellSelection && !e.altKey && this._navigateMatrixCells(matrix, e)) return;
@@ -1693,6 +1744,9 @@ export class App {
             // ── Ctrl+A  Select All ────────────────
             if (ctrl && key === 'a') {
                 e.preventDefault();
+                // The whole matrix first, once more for the whole board.
+                if (matrix && this._selectAllCells(matrix)) return;
+                this._clearAllCellSelections();
                 this.selectionManager.selectAll();
                 this._refreshUI();
                 return;
@@ -1722,14 +1776,6 @@ export class App {
                 if (this.importer?.handlePasteShortcut(e)) return;
                 e.preventDefault();
                 this._pasteFromClipboard();
-                return;
-            }
-
-            // ── Ctrl+S  Export JSON ───────────────
-            if (ctrl && key === 's') {
-                e.preventDefault();
-                Serializer.exportJSON(this);
-                this._toast('已匯出 JSON');
                 return;
             }
 
@@ -1781,6 +1827,7 @@ export class App {
                 // Space must keep activating a focused button / link / field.
                 if (e.target.closest?.('button, [role="button"], a, input, select, textarea, [contenteditable]')) return;
                 e.preventDefault();
+                if (this._gestureActive()) return;          // the tool belongs to what is being drawn or dragged
                 this._spaceHeld = true;
                 this._prevTool = this.toolbar.currentTool;
                 this.toolbar.setTool('pan');
@@ -1801,6 +1848,8 @@ export class App {
     // ═════════════════════════════════════════════════════
     _showContextMenu(e) {
         e.preventDefault();
+        this._endLongPress();
+        this._revertTreePress();
         if (this.cloudBoards?.isReadOnly || getOpenSidePanel()) return;
         const { x: wx, y: wy } = this._worldPos(e);
         const hit = HitTest.hitTestAll(this.elements, wx, wy, this.camera);
@@ -1884,7 +1933,19 @@ export class App {
     _bindContextMenu() {
         this._ctxTarget = null;
         document.getElementById('context-menu')?.addEventListener('keydown', event => {
+            // The menu itself shows these shortcuts, so they work while it is open.
+            if ((event.ctrlKey || event.metaKey) && !['Control', 'Meta', 'Shift', 'Alt'].includes(event.key)) {
+                this._hideContextMenu();
+                this.canvas.focus({ preventScroll: true });
+                return;                                     // on to the board
+            }
             event.stopPropagation();
+            if (event.key === 'Delete' || event.key === 'Backspace') {
+                event.preventDefault();
+                document.getElementById('ctx-delete').click();
+                this.canvas.focus({ preventScroll: true });
+                return;
+            }
             const menu = event.currentTarget;
             const items = [...menu.querySelectorAll('.ctx-item')].filter(item => item.getClientRects().length);
             const index = items.indexOf(document.activeElement);

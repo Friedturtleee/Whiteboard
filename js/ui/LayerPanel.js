@@ -9,6 +9,7 @@ import { elementsInFrontOrder } from '../core/ElementOrder.js';
 import { isImeKey } from '../core/InputMethod.js';
 import { LayerNumbers, buildLayerRows, customLayerName, layerName, layerType, strokeGroupName } from '../core/LayerNames.js';
 import { i18n } from './I18n.js';
+import { isSaveKey } from './ShortcutKey.js';
 
 const OPEN_KEY = 'wb_layers_open';
 const OVERSCAN = 6;
@@ -368,6 +369,7 @@ export class LayerPanel {
         };
         input.addEventListener('blur', () => finish(true));     // the focus belongs to whatever was clicked
         input.addEventListener('keydown', event => {
+            if (isSaveKey(event)) return;
             event.stopPropagation();
             if (isImeKey(event)) return;
             if (event.key !== 'Enter' && event.key !== 'Escape') return;

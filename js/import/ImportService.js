@@ -82,6 +82,10 @@ export class ImportService {
         if (this.readOnly) throw importError('唯讀白板無法匯入內容。');
         const opts = this._options(options);
         const items = Array.isArray(payload) ? payload : [payload];
+        // A backup of several boards adds them, as in the file menu.
+        const [file] = items;
+        if (items.length === 1 && typeof file?.slice === 'function' && /\.json$/i.test(file.name || '') &&
+            await this.app._restoreIfBackup?.(file)) return { ok: true, mode: 'backup', count: 0, elementIds: [], alternatives: [] };
         if (!items.length) throw importError('沒有可匯入的內容。');
         if (items.length > IMPORT_LIMITS.maxBatchItems) throw importError(`一次最多匯入 ${IMPORT_LIMITS.maxBatchItems} 項。`);
 

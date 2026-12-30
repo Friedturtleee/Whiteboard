@@ -119,12 +119,20 @@ export const svgImporter = {
 
 const MARKDOWN_SIGNS = [/^#{1,6}\s+\S/m, /^```/m, /\$\$[\s\S]+?\$\$/, /^[ \t]*[-*+][ \t]+\[[ xX]\]\s/m, /^\|.+\|\s*\n\|[\s:|-]+\|/m, /\*\*[^*\n]+\*\*/, /^>\s+\S/m, /\[[^[\]\n]+\]\([^()\s]+[()]/];
 
+/** A heading and nothing but list items: every line may have two words, which would also make a table. */
+const isOutline = text => {
+    const lines = text.split(/\r?\n/).filter(line => line.trim());
+    const isHeading = line => /^#{1,6} \p{L}/u.test(line), items = lines.filter(line => !isHeading(line));
+    return items.length > 0 && isHeading(lines[0]) && items.every(line => /^\s*(?:[-*+]|\d+\.)\s+[\p{L}\d`$*]/u.test(line));
+};
+
 export const markdownImporter = {
     id: 'markdown',
     label: 'Markdown',
     detect(input) {
         const text = inputText(input);
         if (!text.trim() || text.length > MarkdownElement.MAX_SOURCE_LENGTH) return 0;
+        if (isOutline(text)) return 0.9;
         const signs = MARKDOWN_SIGNS.filter(pattern => pattern.test(text)).length;
         return signs >= 2 ? 0.45 : signs === 1 ? 0.3 : 0.04;
     },

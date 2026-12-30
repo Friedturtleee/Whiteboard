@@ -195,7 +195,7 @@ export class QueueElement extends Element {
         ctx.textAlign = 'left';
         ctx.fillText('Front', startX, arrowY + 12);
         ctx.textAlign = 'right';
-        ctx.fillText('Back', startX + contentW, arrowY + 12);
+        ctx.fillText(items.length > this.maxDisplay ? `+${items.length - this.maxDisplay} … Back` : 'Back', startX + contentW, arrowY + 12);
 
         ctx.restore();
     }

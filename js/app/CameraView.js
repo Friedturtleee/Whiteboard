@@ -7,9 +7,13 @@ import {
     DEFAULT_ZOOM, CAMERA_ANIMATION_MS, ZOOM_GLIDE_MS, ZOOM_STEP_FACTOR, WHEEL_ZOOM_K, WHEEL_ZOOM_MAX_DELTA_PX, WHEEL_NOTCH_PX,
     WHEEL_LINE_PX, WHEEL_PAGE_PX, CREATE_DRAG_THRESHOLD_PX
 } from './constants.js';
+import { HitTest } from '../canvas/HitTest.js';
 import { getOpenSidePanel } from '../ui/SidePanel.js';
 
 const wantsNoMotion = () => Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+const LONG_PRESS_MS = 600, TAP_CLICK_MS = 400;
+/** What an element knows about its selected cells or items. */
+const SELECTION_FIELDS = ['selectedCells', '_activeCellKey', '_lastCellKey', 'selectedIndices', '_lastItemIdx'];
 const PLACING_TOOLS = ['text', 'markdown', 'graph', 'tree'];   // a press is enough: the editor opens right away
 
 export class CameraViewModule {
@@ -186,7 +190,9 @@ export class CameraViewModule {
         const avoid = target => {
             const rect = rectOf(target);
             if (!rect) return;
-            const across = (rect.width > canvas.width * 0.7 && rect.height < canvas.height * 0.7) || ['top-bar', 'zoom-bar', 'algorithm-player'].includes(target);
+            const across = (rect.width > canvas.width * 0.7 && rect.height < canvas.height * 0.7) || ['top-bar', 'zoom-bar'].includes(target) ||
+                // Below the drawing, or beside it where the window is low.
+                (target === 'algorithm-player' && Math.abs(rect.left + rect.right - canvas.left - canvas.right) < 40);
             if (across) {
                 if ((rect.top + rect.bottom) / 2 < middle) area.top = Math.max(area.top, rect.bottom);
                 else area.bottom = Math.min(area.bottom, rect.top);
@@ -231,6 +237,53 @@ export class CameraViewModule {
         return Boolean(waits);
     }
 
+    /** Before a finger does anything: a second one may follow, and two fingers only move the board. */
+    _rememberSelection() {
+        this._beforePress = this.selectionManager.selectedElements.map(el => ({ el, fields: SELECTION_FIELDS.filter(name => name in el)
+            .map(name => [name, el[name] instanceof Set ? new Set(el[name]) : el[name]]) }));
+    }
+
+    _restoreSelection() {
+        const before = this._beforePress;
+        this._beforePress = null;
+        if (!before || this.toolbar.currentTool !== 'select') return;
+        this._clearAllCellSelections();
+        this.selectionManager.clear();
+        for (const { el, fields } of before) {
+            if (!this.elements.includes(el)) continue;
+            this.selectionManager.addToSelection(el);
+            Object.assign(el, Object.fromEntries(fields));
+        }
+        this._updatePanels();
+    }
+
+    /** iPhones and iPads never send "contextmenu", so a finger that rests opens the menu here. */
+    _startLongPress(e) {
+        this._endLongPress();
+        if (this.toolbar.currentTool !== 'select' || this._inlineEdit || getOpenSidePanel()) return;
+        this._longPress = setTimeout(() => {
+            this._longPress = 0;
+            const { x, y } = this._worldPos(e);
+            const isResizing = this.transform.mode && this.transform.mode !== 'drag';       // a finger that rests on a handle
+            if (isResizing || this._activePointerId !== e.pointerId || !HitTest.hitTestAll(this.elements, x, y, this.camera)) return;
+            this._cancelPointerInteraction(e.pointerId);
+            this._showContextMenu(e);
+            this._ignoresTap = true;
+        }, LONG_PRESS_MS);
+    }
+
+    /** What came up under the finger, a menu or an editor panel, must not get the click of the same tap. */
+    _onTouchEnd(event) {
+        const opened = this._ignoresTap || Date.now() - (getOpenSidePanel()?.openedAt || 0) < TAP_CLICK_MS;
+        this._ignoresTap = false;
+        if (opened && event.cancelable) event.preventDefault();
+    }
+
+    _endLongPress() {
+        clearTimeout(this._longPress);
+        this._longPress = 0;
+    }
+
     /** Beside an open editor, a finger that moves on alone is a gesture of its own. Returns true when it begins. */
     _startHeldGesture(sx, sy) {
         const start = this._pointerDownScreen;
@@ -260,7 +313,9 @@ export class CameraViewModule {
     _beginPinch() {
         if (this._pinch) return;
         // Drop whatever the first finger had started (drag, pen stroke, creation…).
+        this._endLongPress();
         this._cancelPointerInteraction();
+        this._restoreSelection();
         this._finishTextEditing();
         const ids = [...this._pointers.keys()].slice(0, 2);
         // Dropping it also let go of the finger: without the capture, moving over a toolbar would lose it.
@@ -282,6 +337,7 @@ export class CameraViewModule {
     }
 
     _endTouchPointer(pointerId) {
+        this._endLongPress();
         if (!this._pointers.delete(pointerId)) return;
         if (this._pinch && (this._pinch.ids.includes(pointerId) || this._pointers.size < 2)) {
             this._pinch = null;

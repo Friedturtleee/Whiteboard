@@ -124,7 +124,9 @@ export class StackElement extends Element {
         ctx.font = '12px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('TOP ↑', x + w / 2, y + 14);
+        // Only the topmost ones are drawn: say so.
+        const count = items.length > this.maxDisplay ? ` ${this.maxDisplay}/${items.length}` : '';
+        ctx.fillText(`TOP ↑${count}`, x + w / 2, y + 14);
 
         // Items drawn bottom-up; all selection/highlight indices refer to this.items.
         const displayItems = items.slice(-this.maxDisplay);

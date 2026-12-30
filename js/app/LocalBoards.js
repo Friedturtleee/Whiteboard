@@ -7,6 +7,7 @@ import { isImeKey } from '../core/InputMethod.js';
 import { deleteBoard } from '../core/StoredBoard.js';
 import { Flyout } from '../ui/Flyout.js';
 import { i18n } from '../ui/I18n.js';
+import { isSaveKey } from '../ui/ShortcutKey.js';
 import { DEFAULT_ZOOM } from './constants.js';
 
 const make = (tag, className, text) => {
@@ -116,22 +117,29 @@ export class LocalBoardsModule {
         row.replaceWith(input);
         input.focus();
         input.select();
-        let done = false;
-        const finish = keep => {
+        let done = false, pressed = null;
+        const notePress = event => { pressed = event.target; };
+        document.addEventListener('pointerdown', notePress, true);
+        const finish = (keep, stayOpen = false) => {
             if (done) return;
             done = true;
+            document.removeEventListener('pointerdown', notePress, true);
             if (keep && input.value.trim()) this.localBoards.update(current.id, { title: input.value });
             this._updateBoardName();
-            this._boardsFlyout.close();
+            if (!stayOpen) { this._boardsFlyout.close(); return; }
+            row.querySelector('.board-item-title').textContent = this._boardTitle(this.localBoards.current);
+            input.replaceWith(row);
         };
         input.addEventListener('keydown', event => {
+            if (isSaveKey(event)) return;
             event.stopPropagation();
             if (isImeKey(event)) return;
             if (event.key !== 'Enter' && event.key !== 'Escape') return;
             event.preventDefault();                // or Enter would also press the button that gets the focus back
             finish(event.key === 'Enter');
         });
-        input.addEventListener('blur', () => finish(true));
+        // A click on another entry of the menu still has to reach it. Safari does not focus a button that is clicked.
+        input.addEventListener('blur', event => finish(true, Boolean((event.relatedTarget || pressed)?.closest?.('#boards-menu'))));
     }
 
     /**

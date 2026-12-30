@@ -443,6 +443,8 @@ export async function checkInterface(page) {
     await checkDataStructureDialogs(page, locale);
     await checkCellEditing(page);
     await checkCellsByMouseAndKeyboard(page);
+    await checkShortcutsAfterClicks(page);
+    await checkValuesAndPlayer(page);
     await checkMatrixClipboard(page);
     await checkFitView(page);
 }
@@ -701,6 +703,155 @@ async function checkCellEditing(page) {
     }
 }
 
+/** Tab goes on to the next value, a drag is no click, and the player keeps the arrow keys. */
+async function checkValuesAndPlayer(page) {
+    await page.setViewport({ width: 1000, height: 700 });
+    const place = (kind, text) => page.evaluate(async (kind, text) => {
+        const app = window.__whiteboard;
+        const [path, name] = { queue: ['elements/QueueElement.js', 'QueueElement'], tree: ['tree/TreeElement.js', 'TreeElement'], graph: ['graph/GraphElement.js', 'GraphElement'] }[kind];
+        const element = new (await import(`/js/${path}`))[name](450, 250);
+        if (kind === 'tree') { element.treeType = 'bst'; element.buildFromText(text, 'values'); }
+        else if (kind === 'graph') element.buildFromText(text, {});
+        else element.setFromText(text);
+        app.toolbar.setTool('select'); app.selectionManager.clear(); app.elements = [element]; app.history.clear(); app.layerManager._reindex();
+        app._cancelCameraAnimation();
+        app.camera.x = app.camera.y = 0; app.camera.zoom = 1; app._refreshUI();
+    }, kind, text);
+    /** Where an item, a tree node or a graph node is on the screen. */
+    const at = index => page.evaluate(index => {
+        const app = window.__whiteboard, [el] = app.elements, box = app.canvas.getBoundingClientRect();
+        let point;
+        if (el.type === 'queue') point = el.toWorldPoint(el.x + 8 + (index + 0.5) * el.cellWidth, el.y + el.height / 2);
+        else if (el.type === 'graph') point = el._nodeToWorld([...el.nodes.values()][index]);
+        else {
+            const nodes = [el.root], { offsetX, offsetY } = el._getCurrentOffsets();
+            for (let i = 0; i < nodes.length; i++) nodes.push(...(nodes[i].children || []).filter(Boolean));
+            point = el.toWorldPoint(nodes[index].x + offsetX, nodes[index].y + offsetY);
+        }
+        const { x, y } = app.camera.worldToScreen(point.x, point.y);
+        return [box.left + x, box.top + y];
+    }, index);
+    const click = async (index, count = 1) => page.mouse.click(...await at(index), { count });
+    const keys = async (...names) => { for (const name of names) await page.keyboard.press(name); };
+
+    await place('queue', '1 2 3');
+    await click(0); await click(0);
+    await keys('5', 'Tab', '6', 'Tab', '7', 'Enter', '8', 'Enter');
+    assert.deepEqual(await page.evaluate(() => { const [el] = window.__whiteboard.elements; return [el.items.join(' '), [...el.selectedIndices]]; }), ['5 6 8', [2]],
+        'the selection goes on with Tab');
+
+    await place('tree', '8 3 10');
+    await click(0, 2);
+    await keys('9', 'Tab', '4', 'Enter');
+    const [x, y] = await at(2);
+    await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 40, y + 20, { steps: 4 }); await page.mouse.up();
+    assert.deepEqual(await page.evaluate(() => { const { root } = window.__whiteboard.elements[0], [left, right] = root.children; return [root.value, left.value, right.value, Boolean(right.meta?.selected)].join(' '); }),
+        '9 4 10 false', 'Tab edits the next node, and dragging the tree by a node does not colour it');
+
+    // A double-click while marking keeps the colour from before.
+    await place('graph', '4 3\n1 2\n2 3\n3 4');
+    const { marked, buttons } = await page.evaluate(() => {
+        const app = window.__whiteboard, [graph] = app.elements, node = [...graph.nodes.values()][0], undo = document.getElementById('btn-undo');
+        const mark = color => { app._markColor = color; const { x, y } = graph._nodeToWorld(node); app._markAt(x, y); };
+        app.selectionManager.select(graph);
+        const marked = [], buttons = [];
+        const doubleClick = color => { mark(color); mark(color); app._dropMarksOfDoubleClick(1000); marked.push(node.mark || null); app._updateHistoryButtons(); buttons.push(undo.disabled); };
+        doubleClick('#58a6f5');
+        mark('#f06a6a');
+        app.history.undoStack.at(-1).timestamp -= 5000;
+        doubleClick('#58a6f5');
+        marked.push(app.history.undoStack.length);
+        app._markColor = null;
+        app.history.undo();
+        return { marked, buttons };
+    });
+    assert.deepEqual([marked, buttons], [[null, '#f06a6a', 1], [true, false]]);
+    await place('graph', '4 3\n1 2\n2 3\n3 4');
+    await page.evaluate(() => { const app = window.__whiteboard; localStorage.setItem('wb_algorithm', 'bfs'); app.algorithmPlayer.open(app.elements[0]); });
+    const player = () => page.evaluate(() => { const { algorithmPlayer, elements: [graph] } = window.__whiteboard; return [algorithmPlayer.isOpen, algorithmPlayer.at, algorithmPlayer.start, graph.x]; });
+    const { 3: graphX } = await player();
+    await page.evaluate(() => { const app = window.__whiteboard; app.selectionManager.select(app.elements[0]); app._refreshUI(); });
+    await keys('ArrowRight', 'ArrowRight');
+    assert.deepEqual(await player(), [true, 2, '1', graphX], 'the arrows step although the graph is selected');
+    await click(1, 2);
+    await page.waitForFunction(() => Boolean(window.__whiteboard._inlineEdit));
+    await keys('9', 'Enter');
+    assert.equal((await player())[2], '9', 'the start stays at the node that got another name');
+    await keys('Escape');
+    assert.equal((await player())[0], false);
+    await page.evaluate(() => { const app = window.__whiteboard; localStorage.removeItem('wb_algorithm'); app.elements = []; app.history.clear(); app.selectionManager.clear(); app._refreshUI(); });
+}
+
+/** Shortcuts work wherever the last click was, and keys during a gesture do not change the tool. */
+async function checkShortcutsAfterClicks(page) {
+    await page.setViewport({ width: 1000, height: 700 });
+    await page.evaluate(() => {
+        const app = window.__whiteboard;
+        app.toolbar.setTool('select'); app.selectionManager.clear(); app.elements = []; app.history.clear(); app.layerManager._reindex();
+        app._cancelCameraAnimation();
+        app.camera.x = app.camera.y = 0; app.camera.zoom = 1; app._refreshUI();
+    });
+    const state = () => page.evaluate(() => {
+        const app = window.__whiteboard;
+        return [app.elements.length, app.selectionManager.selectedElements.length, app.toolbar.currentTool, document.getElementById('context-menu').style.display !== 'none'];
+    });
+    await page.keyboard.press('r');
+    await page.mouse.move(500, 200); await page.mouse.down(); await page.mouse.move(580, 260, { steps: 4 });
+    await page.keyboard.down('Space');
+    await page.mouse.move(620, 300, { steps: 3 }); await page.mouse.up(); await page.keyboard.up('Space');
+    assert.deepEqual(await state(), [1, 1, 'select', false], 'Space while drawing does not bring the tool back afterwards');
+    await page.mouse.move(500, 270); await page.mouse.down(); await page.mouse.move(530, 300, { steps: 4 });
+    await page.keyboard.press('c');
+    await page.mouse.up();
+    assert.deepEqual(await state(), [1, 1, 'select', false], 'a letter while dragging does not choose a tool');
+    await page.mouse.click(530, 300, { button: 'right' });
+    await page.keyboard.down('Control');
+    assert.equal((await state())[3], true);
+    await page.keyboard.press('d'); await page.keyboard.up('Control');
+    assert.deepEqual(await state(), [2, 1, 'select', false], 'the shortcuts shown in the context menu work while it is open');
+    await page.mouse.click(530, 300, { button: 'right' });
+    await page.keyboard.press('Delete');
+    assert.deepEqual(await state(), [1, 0, 'select', false]);
+    await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control');
+    await page.evaluate(() => window.__whiteboard.layerPanel.setOpen(true));
+    await page.click('#layer-panel .layer-visibility'); await page.click('#layer-panel .layer-visibility');
+    await page.keyboard.press('Delete');
+    assert.equal((await state())[0], 0, 'Delete works after a button of the layer panel');
+
+    // The top bar gives the keyboard back too, and Ctrl+S saves what is still being typed.
+    await page.click('#btn-boards'); await page.click('#btn-boards');
+    assert.equal(await page.evaluate(() => document.activeElement.closest('#top-bar')), null);
+    const saved = await page.evaluateHandle(async () => {
+        const { MatrixElement } = await import('/js/elements/MatrixElement.js');
+        const app = window.__whiteboard, matrix = new MatrixElement(300, 200), create = URL.createObjectURL, click = HTMLAnchorElement.prototype.click;
+        matrix.setFromText('1 2');
+        app.elements = [matrix]; app.layerManager._reindex(); app._refreshUI();
+        const result = {};
+        URL.createObjectURL = blob => { result.blob = blob; return create(blob); };
+        HTMLAnchorElement.prototype.click = () => {};
+        addEventListener('keydown', event => { if (event.key === 's') result.prevented = event.defaultPrevented; });
+        result.end = () => { URL.createObjectURL = create; HTMLAnchorElement.prototype.click = click; };
+        app._editMatrixCell(matrix, 0, 0);
+        return result;
+    });
+    const save = async () => { await page.keyboard.down('Control'); await page.keyboard.press('s'); await page.keyboard.up('Control'); };
+    await page.keyboard.type('42');
+    await save();
+    assert.deepEqual(await page.evaluate(async ({ prevented, blob }) => [prevented, /"42"/.test(await blob.text())], saved), [true, true]);
+    await page.evaluate(result => { result.blob = null; const app = window.__whiteboard; app._startRename(app.elements[0]); }, saved);
+    await page.keyboard.type('distances');
+    await save();
+    assert.equal(await page.evaluate(async ({ blob }) => /"distances"/.test(await blob.text()), saved), true, 'a name that is being typed is in the file');
+    // Not in the middle of a drag, which Esc could still take back.
+    await page.evaluate(result => { result.blob = null; }, saved);
+    await page.mouse.move(303, 240); await page.mouse.down(); await page.mouse.move(360, 270, { steps: 4 });
+    await save();
+    await page.mouse.up();
+    assert.equal(await page.evaluate(result => { result.end(); return result.blob; }, saved), null);
+    await page.evaluate(() => { const app = window.__whiteboard; app.elements = []; app.history.clear(); app._refreshUI(); });
+    await page.evaluate(() => { const app = window.__whiteboard; app.layerPanel.setOpen(false); app.history.clear(); app._refreshUI(); });
+}
+
 /** Select, type, colour and go on, as with a real mouse and keyboard: never "deselect and select again first". */
 async function checkCellsByMouseAndKeyboard(page) {
     await page.setViewport({ width: 1000, height: 700 });
@@ -711,6 +862,7 @@ async function checkCellsByMouseAndKeyboard(page) {
             element.setFromText(text);
             app.toolbar.setTool('select');
             app.selectionManager.clear(); app.elements = [element]; app.history.clear(); app.layerManager._reindex();
+            app._cancelCameraAnimation();           // left over from the editor that was closed before
             app.camera.x = app.camera.y = 0; app.camera.zoom = 1;
             app._refreshUI();
         }, name, text);
@@ -788,6 +940,28 @@ async function checkCellsByMouseAndKeyboard(page) {
         app._finishInlineEditing();
     });
     assert.deepEqual(await state(), ['3 3 7 4', '0,2', 'select']);
+
+    await place('MatrixElement', '1 2 3 4 5 6');
+    const hold = async (name, action) => { await page.keyboard.down(name); await action(); await page.keyboard.up(name); };
+    await click(4);
+    await hold('Shift', () => click(1));
+    await hold('Shift', () => click(3));
+    assert.equal((await state())[1], '0,3 0,4', 'Shift moves the end of the range, also back');
+    await hold('Control', () => keys('a'));
+    assert.equal((await state())[1].split(' ').length, 6, 'Ctrl+A: the matrix first');
+    await click(1);
+    await keys('p');
+    assert.deepEqual((await state()).slice(1), ['', 'pen'], 'no cell keeps its frame when a tool takes over');
+    await keys('v');
+    await click(1);
+    await hold('Control', () => keys('d'));
+    assert.deepEqual(await page.evaluate(() => window.__whiteboard.elements.map(el => el.selectedCells.size)), [0, 0], 'nor when a copy is selected');
+    // Both selected: a click on a cell is that cell of that matrix.
+    await hold('Control', () => keys('a'));
+    await page.evaluate(() => { window.__whiteboard.elements[1].y += 100; });
+    await click(2);
+    await keys('8', 'Enter');
+    assert.deepEqual(await state(), ['1 2 8 4 5 6', '0,2', 'select']);
 
     await place('StackElement', '1 2 3');
     const top = await at(40, 25);
@@ -917,6 +1091,7 @@ async function checkMultilineText(page) {
     }), [true, true]);
 
     // The cloud dialog keeps the keyboard: a sync code pasted there must not land on the board behind it.
+    await page.keyboard.press('Shift');                 // opened with the keyboard, so its button gets the focus back
     const cloudDialog = await page.evaluate(() => {
         const app = window.__whiteboard, cloud = app.cloudBoards;
         window.__cloudConfig = cloud.config;

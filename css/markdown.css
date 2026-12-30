@@ -116,7 +116,7 @@
     .markdown-tools select { width: 110px; height: 40px; }
 }
 /* On a phone the tools and templates scroll sideways, fading out at the edge: more rows would leave no room for the text. */
-@media (max-width: 640px) and (pointer: coarse) {
+@media (max-width: 640px) and (pointer: coarse), (max-height: 520px) and (pointer: coarse) {
     .markdown-tools, .markdown-templates {
         flex: none; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-right: 28px;
         -webkit-mask-image: linear-gradient(to left, transparent, #000 28px); mask-image: linear-gradient(to left, transparent, #000 28px);

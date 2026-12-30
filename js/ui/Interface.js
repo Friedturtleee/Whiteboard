@@ -161,7 +161,7 @@ function giveKeyboardBack(canvas) {
     document.addEventListener('pointerdown', () => { byPointer = true; }, true);
     document.addEventListener('keydown', () => { byPointer = false; }, true);
     document.addEventListener('focusin', event =>
-        giveBack(event, ':is(#property-panel, #toolbar, #tool-options, #zoom-bar) button, #btn-undo, #btn-redo'));
+        giveBack(event, ':is(#property-panel, #toolbar, #tool-options, #zoom-bar, #top-bar, #layer-panel .layer-actions) button'));
     document.addEventListener('click', event => giveBack(event, ':is(#property-panel, #tool-options) input[type="range"]'));
     document.addEventListener('change', event => giveBack(event, '#property-panel select'));
 }
@@ -215,6 +215,7 @@ export function initInterface(app) {
         };
         panel.querySelector('.property-panel-header').addEventListener('click', () =>
             setCollapsed(!panel.classList.contains('collapsed')));
+        panel.addEventListener('fold', () => setCollapsed(true));       // see PropertyPanel.place()
         setCollapsed(window.matchMedia?.('(max-width: 640px)').matches ?? false);
     }
 

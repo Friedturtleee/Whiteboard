@@ -16,6 +16,7 @@ const STATE_COLORS = Object.freeze({
 });
 const SPEEDS = [[2000, '0.5×'], [1000, '1×'], [500, '2×'], [200, '5×']];
 const MAX_LIST_ITEMS = 24;
+const DOUBLE_CLICK_MS = 500;
 
 const isSegmentTree = graph => graph.source?.kind === 'segment';
 const GRAPH_ALGORITHMS = ALGORITHMS.filter(item => !item.isSegment);
@@ -196,6 +197,10 @@ export class AlgorithmPlayer {
             this._chooseAlgorithm();
             at = 0;
         }
+        // A chosen node that got another name is still the chosen node.
+        const { element } = this, renamed = (name, id) => element.nodes?.has(id) && !element.names.has(name) ? element.nameOf(id) : name;
+        this.start = renamed(this.start, this.startId);
+        this.end = renamed(this.end, this.endId);
         if (!this.hasChosen) this._forgetChoice();      // the root may be another one now
         this._build();
         this._run(at);
@@ -208,7 +213,7 @@ export class AlgorithmPlayer {
     _run(at = 0) {
         this.pause();
         this.key = this._key();
-        const input = this._input();
+        const input = this._input(), { element } = this;
         if (this.kind === GRAPH) {
             const { needsStart, needsEnd } = this._algorithm;
             if (needsStart) this.start = this.startField.value = input.start;
@@ -220,6 +225,7 @@ export class AlgorithmPlayer {
             this.startField.textContent = name;
             this.startField.parentElement.hidden = !name;
         }
+        [this.startId, this.endId] = [this.start, this.end].map(name => this.kind === GRAPH ? element.names.get(name) : undefined);
         const result = this.kind.run(this.algorithm, input);
         this.problem = result.error || null;
         this.steps = result.steps || [];
@@ -380,6 +386,14 @@ export class AlgorithmPlayer {
 
     /** Where two points are needed, clicks set them in turn. */
     _startFrom(point) {
+        const { start, end, hasChosen, picksEnd } = this, now = Date.now(), last = this._lastPick;
+        this._lastPick = null;
+        if (this._algorithm.needsEnd && last?.point === point && now - last.time < DOUBLE_CLICK_MS) {
+            Object.assign(this, last.before);       // a double-click renames the node and picks nothing
+            this._run();
+            return;
+        }
+        this._lastPick = { point, time: now, before: { start, end, hasChosen, picksEnd } };
         if (this._algorithm.needsEnd && this.picksEnd) this.end = point;
         else this.start = point;
         this.hasChosen = true;
@@ -394,7 +408,8 @@ export class AlgorithmPlayer {
             event.target.closest?.('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], .side-panel')) return;
         const move = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
         if (move === undefined && event.key !== 'Escape') return;
-        if (this.app.selectionManager.selectedElements.length) return;       // arrows move the selected object
+        // Arrows move another selected object, or the selected cell. The object that is played stays where it is.
+        if (this.app.selectionManager.selectedElements.some(other => other !== this.element || other.selectedCells?.size)) return;
         event.preventDefault();
         event.stopPropagation();
         if (event.key === 'Escape') this.close();

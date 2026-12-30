@@ -21,6 +21,13 @@ export function movedIndex(before, after, index) {
     return before.length === after.length && start + end === before.length - 1 ? index : -1;
 }
 
+/** The next node (or with step -1 the one before), row by row from the root. */
+function treeNodeBeside(tree, path, step) {
+    const nodes = [tree.root];
+    for (let i = 0; i < nodes.length; i++) nodes.push(...(nodes[i].children || []).filter(node => node && node.value !== null));
+    return nodes[nodes.indexOf(tree.getNodeAtPath(path)) + step];
+}
+
 /** The node at `path` if it has this value, else the only one that has it: a balanced tree turns when it grows. */
 function treeNodeWithValue(tree, path, value) {
     const same = node => String(node?.value) === String(value), there = tree.getNodeAtPath(path);
@@ -593,6 +600,8 @@ export class InlineEditingModule {
             return { ...element.toWorldPoint(x + width / 2, y + height / 2), width, height, angle: element.rotation };
         }, () => ({ width: innerWidth, height: innerHeight }), baseSize);
         element._editedValue = index;
+        element.selectedIndices = new Set([index]);      // arrows, Delete and the next digit go on from here
+        element._lastItemIdx = index;
         this.renderer.markDirty();
         place();
         overlay.focus({ preventScroll: true });
@@ -761,6 +770,13 @@ export class InlineEditingModule {
         overlay.onblur = finishEdit;
         overlay.onkeydown = (e) => {
             if (isImeKey(e)) return;
+            if (e.key === 'Tab') {
+                e.preventDefault();
+                finishEdit();
+                const next = treeNodeBeside(treeEl, nodePath, e.shiftKey ? -1 : 1);
+                if (next) this._editTreeNodeValue(treeEl, next);
+                return;
+            }
             if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); overlay.blur(); }
             if (e.key === 'Escape') {
                 e.preventDefault();
@@ -884,7 +900,12 @@ export class InlineEditingModule {
         overlay.onblur = finishEdit;
         overlay.onkeydown = event => {
             if (isImeKey(event)) return;
-            if (event.key === 'Enter') {
+            if (event.key === 'Tab') {
+                event.preventDefault();
+                finishEdit();
+                const next = treeNodeBeside(treeEl, nodePath, event.shiftKey ? -1 : 1);
+                if (next?.parent) this._editTreeEdgeWeight(treeEl, next);
+            } else if (event.key === 'Enter') {
                 event.preventDefault();
                 overlay.blur();
             } else if (event.key === 'Escape') {

@@ -82,6 +82,14 @@ export class GraphMarksModule {
         return true;
     }
 
+    /** Its two clicks have marked something on the way to the editor: take that back, there is nothing to undo. */
+    _dropMarksOfDoubleClick(within) {
+        const { undoStack } = this.history, pair = undoStack.slice(-2);
+        if (pair.length < 2 || pair.some(step => step.description !== 'Mark graph' || Date.now() - step.timestamp >= within)) return;
+        for (let i = 0; i < 2; i++) undoStack.pop().undo();
+        this._refreshUI();
+    }
+
     /** Set (or with undefined: remove) marks, as one undo step. nodes: id → colour, edges: index → colour. */
     _setGraphMarks(graph, { nodes = new Map(), edges = new Map() }) {
         const collect = () => ({

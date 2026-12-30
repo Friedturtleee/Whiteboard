@@ -31,7 +31,7 @@ function board(...elements) {
         renderer: { markDirty() {} }, layerManager: { _reindex() {} },
         toolbar: { currentTool: 'select', setTool(tool) { this.currentTool = tool; }, finishCreation() { this.currentTool = 'select'; } },
         _activePointerId: null, _pointers: new Map(), _ignoreLostCapture: new Set(), _recentCreations: [],
-        _refreshUI() {}, _scheduleUIRefresh() {}, _updateMarkControls() {}, _updateZoomDisplay() {}, _autosave() {}
+        _refreshUI() {}, _updatePanels() {}, _scheduleUIRefresh() {}, _updateMarkControls() {}, _updateZoomDisplay() {}, _autosave() {}
     });
     Object.assign(app.camera, { x: 0, y: 0, zoom: 1 });
     app.selectionManager = new SelectionManager(app);
@@ -159,6 +159,19 @@ test('a hand resting on the screen does not disturb the stylus', () => {
     app._onPointerUp(finger(2, 480, 430));
     pinch(app, 300, 300);
     assert.equal(app.camera.zoom, 2, 'without the stylus two fingers zoom again');
+});
+
+test('Ctrl and Shift add any kind of object to the selection', () => {
+    for (const modifiers of [{ ctrlKey: true }, { shiftKey: true }, { metaKey: true }]) {
+        const first = Object.assign(new StackElement(0, 0), { id: 'first' }), queue = Object.assign(new QueueElement(300, 0), { id: 'queue' });
+        first.setFromText('1 2'); queue.setFromText('3 4');
+        const app = board(first, queue);
+        app.selectionManager.select(first);
+        const press = { ...pointer('mouse', 1, 330, 30), ...modifiers };
+        app._onPointerDown(press);
+        app._onPointerUp(press);
+        assert.deepEqual(app.selectionManager.selectedElements.map(element => element.id), ['first', 'queue'], Object.keys(modifiers)[0]);
+    }
 });
 
 test('a pinch leaves nothing behind, whatever tool the first finger touched the board with', () => {

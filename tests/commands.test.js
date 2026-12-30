@@ -143,7 +143,10 @@ test('Delete clears cells only when the matrix is the only selected object', () 
     press(app, 'Delete', 'Delete');
     assert.deepEqual([app.elements.length, matrix.selectedCells.size, app.history.undoStack.length], [2, 0, 1], 'an empty cell: only lets go of it');
     matrix.selectedCells = new Set(['0,1']);
+    press(app, 'a', 'KeyA', { ctrlKey: true, target: { tagName: 'BUTTON', closest: selector => selector === '#context-menu' ? {} : null } });
+    assert.deepEqual([app.selectionManager.selectedElements.length, matrix.selectedCells.size], [1, 2], 'first the whole matrix, also from the context menu');
     press(app, 'a', 'KeyA', { ctrlKey: true });
+    assert.deepEqual([app.selectionManager.selectedElements.length, matrix.selectedCells.size], [2, 0], 'then the whole board');
     press(app, 'Delete', 'Delete');
     assert.deepEqual([app.elements.length, matrix.data], [0, [['', '2']]]);
 });

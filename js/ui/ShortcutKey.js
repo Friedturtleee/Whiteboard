@@ -7,3 +7,6 @@ export function shortcutKey({ key, code = '' }) {
     const isLatin = key.length === 1 && key <= '~';
     return (!isLatin && /^Key([A-Z])$/.exec(code)?.[1] || key).toLowerCase();
 }
+
+/** Ctrl+S belongs to the board everywhere: a field that keeps its keys to itself lets this one pass. */
+export const isSaveKey = event => (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && shortcutKey(event) === 's';

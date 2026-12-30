@@ -292,6 +292,15 @@ test('distances and totals of whole numbers are exact', () => {
     assert.equal(runAlgorithm('bellman', mixed).steps.at(-1).nodes.get('3').note, '1234567890123.5');
 });
 
+test('an only child of a search tree is drawn on its side', () => {
+    const tree = new TreeElement();
+    tree.treeType = 'bst';
+    tree.buildFromText('8 3 10 1 6 14 4 7 13', 'values');
+    const ten = tree.root.children[1], fourteen = ten.children[1], thirteen = fourteen.children[0];
+    assert.deepEqual([ten.value, fourteen.value, thirteen.value].map(String), ['10', '14', '13']);
+    assert.ok(fourteen.x > ten.x && thirteen.x < fourteen.x);
+});
+
 test('search trees order whole numbers above 2^53 exactly', () => {
     const values = ['9007199254740993', '9007199254740992', '9007199254740994'];
     const expected = `${values[0]}(${values[1]} ${values[2]})`;

@@ -22,6 +22,13 @@ test('a table keeps its first row even if that could be a header', async () => {
     assert.equal((await read('4 3 7\n1 2 5\n2 3 1\n1 4 2\n3 5 6'))[0], 'graph');
 });
 
+test('a heading with a list is a note, a maze of the same signs is not', async () => {
+    assert.equal((await read('# DP\n- state\n- base'))[0], 'markdown');
+    assert.equal((await read('## 筆記\n1. 狀態\n2. 轉移'))[0], 'markdown');
+    assert.deepEqual(await read('# - -\n- # -\n- - #'), ['matrix', '# - -/- # -/- - #']);
+    assert.deepEqual(await read('# a\n# b'), ['matrix', '# a/# b']);
+});
+
 test('times, decimals and dates stay whole', async () => {
     for (const text of ['3\n10:30\n11:45\n12:00', '3\n1.5\n2.5\n3.5', '2\n2024/01/05\n2024/02/06']) {
         assert.deepEqual(await read(text), ['matrix', rowsOf(text)], text);
