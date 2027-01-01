@@ -2,7 +2,7 @@
  * Settings modal and persisted user preferences (localStorage `wb_settings`).
  * Installed onto App.prototype (see installAppModules in ./index.js).
  */
-
+import { PAPERS } from '../core/BoardImage.js';
 
 export class SettingsModule {
     // ═════════════════════════════════════════════════════
@@ -53,6 +53,10 @@ export class SettingsModule {
             if (disp) disp.textContent = v;
             this._saveSettings();
         });
+        $s('settings-image-paper')?.addEventListener('change', (e) => {
+            this.settings.imagePaper = e.target.value;
+            this._saveSettings();
+        });
         $s('settings-stroke-width')?.addEventListener('input', (e) => {
             const v = parseInt(e.target.value);
             this.settings.defaultStrokeWidth = v;
@@ -76,6 +80,7 @@ export class SettingsModule {
         setRange('settings-pen-size',      s.defaultPenSize  || 2,  'settings-pen-size-val');
         setRange('settings-pen-smoothing', s.defaultPenSmoothing || 3, 'settings-pen-smoothing-val');
         setRange('settings-stroke-width',  s.defaultStrokeWidth ?? 2, 'settings-stroke-width-val');
+        setRange('settings-image-paper', s.imagePaper);
     }
 
     _closeSettings() {
@@ -96,6 +101,7 @@ export class SettingsModule {
                 if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
                     if (typeof saved.showGrid === 'boolean') this.settings.showGrid = saved.showGrid;
                     if (typeof saved.snapGuides === 'boolean') this.settings.snapGuides = saved.snapGuides;
+                    if (Object.hasOwn(PAPERS, saved.imagePaper)) this.settings.imagePaper = saved.imagePaper;
                     for (const [key, min, max, step] of [
                         ['gridSpacing', 20, 120, 10],
                         ['defaultPenSize', 1, 40, 1],

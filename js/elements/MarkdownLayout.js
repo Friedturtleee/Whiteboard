@@ -266,7 +266,10 @@ class Collector {
         this.push({
             kind: 'svg', ...area, clip: clipElement ? this.rect(clipElement) : area,
             tx: area.x + (area.w - boxWidth * scaleX) * align, scaleX, scaleY,
-            paths: [...element.querySelectorAll('path')].map(path => new Path2D(path.getAttribute('d') || '')),
+            paths: [...element.querySelectorAll('path')].map(path => {
+                const svgPath = path.getAttribute('d') || '';
+                return Object.assign(new Path2D(svgPath), { svgPath });      // as text too, for js/core/SvgContext.js
+            }),
             lines: [...element.querySelectorAll('line')].map(item => ({
                 x1: length(item.getAttribute('x1'), area.w), y1: length(item.getAttribute('y1'), area.h),
                 x2: length(item.getAttribute('x2'), area.w), y2: length(item.getAttribute('y2'), area.h),

@@ -88,6 +88,7 @@ export class MermaidElement extends Element {
         const blob = new Blob([this.svgString], { type: 'image/svg+xml;charset=utf-8' });
         const url = URL.createObjectURL(blob);
         const image = new Image();
+        image.svgText = this.svgString;          // its address is gone once it is loaded; for js/core/SvgContext.js
         this.img = image;
         image.onload = () => {
             URL.revokeObjectURL(url);

@@ -1,5 +1,5 @@
 /**
- * Serializer — JSON export/import, and drawing elements to a canvas for PNG export (js/app/ImageExport.js).
+ * Serializer — JSON export/import. Pictures: js/core/BoardImage.js.
  */
 import { ShapeElement } from '../elements/ShapeElement.js';
 import { TextElement } from '../elements/TextElement.js';
@@ -14,13 +14,10 @@ import { TreeElement } from '../tree/TreeElement.js';
 import { GraphElement } from '../graph/GraphElement.js';
 import { validateWhiteboardElement } from './WhiteboardElementValidation.js';
 import { MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM, MIN_VIEW_ZOOM } from '../canvas/Camera.js';
-import { elementsInPaintOrder } from './ElementOrder.js';
 
 const MAX_IMPORT_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_IMPORTED_ELEMENTS = 10000;
 const MAX_WORLD_COORDINATE = 100_000_000;
-const MAX_EXPORT_CANVAS_DIMENSION = 16384;
-const MAX_EXPORT_CANVAS_PIXELS = 16_000_000;
 
 export function downloadBlob(blob, filename) {
     if (!(blob instanceof Blob)) return false;
@@ -81,63 +78,6 @@ export function exportName(app, date = new Date()) {
     const name = String(title || 'whiteboard').replace(/[\\/:*?"<>|\p{C}\s]+/gu, ' ').trim().slice(0, 80) || 'whiteboard';
     const two = value => String(value).padStart(2, '0');
     return `${name} ${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}${two(date.getMinutes())}`;
-}
-
-/** Draw without what belongs to editing: highlighted cells, selected nodes and edges. */
-function withoutHighlights(el, draw) {
-    const saved = [];
-    const set = (target, key, value) => { saved.push([target, key, target[key]]); target[key] = value; };
-    if (el.selectedCells?.size) set(el, 'selectedCells', new Set());
-    if (el.selectedIndices?.size) set(el, 'selectedIndices', new Set());
-    if (el.type === 'graph') {
-        for (const item of [...el.nodes.values(), ...el.edges]) if (item.selected) set(item, 'selected', false);
-    }
-    try { draw(); } finally { for (const [target, key, value] of saved) target[key] = value; }
-}
-
-/** Draw `elements` onto a new canvas that just fits them. Returns null when there is nothing to draw or no canvas. */
-export function renderElements(elements, { padding = 40, maxScale = 2 } = {}) {
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const el of elements) {
-        const b = el.getRotatedBounds ? el.getRotatedBounds() : el.getBounds();
-        minX = Math.min(minX, b.x);
-        minY = Math.min(minY, b.y);
-        maxX = Math.max(maxX, b.x + b.w);
-        maxY = Math.max(maxY, b.y + b.h);
-    }
-    const w = maxX - minX + padding * 2;
-    const h = maxY - minY + padding * 2;
-    if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null;
-
-    // Keep large boards exportable without allocating an unbounded bitmap.
-    const scale = Math.min(
-        maxScale,
-        MAX_EXPORT_CANVAS_DIMENSION / w,
-        MAX_EXPORT_CANVAS_DIMENSION / h,
-        Math.sqrt(MAX_EXPORT_CANVAS_PIXELS / (w * h))
-    );
-    if (!Number.isFinite(scale) || scale <= 0) return null;
-
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.ceil(w * scale));
-    canvas.height = Math.max(1, Math.ceil(h * scale));
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    ctx.fillStyle = '#1e1e1e';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.scale(scale, scale);
-    ctx.translate(-minX + padding, -minY + padding);
-    for (const el of elementsInPaintOrder(elements)) {
-        ctx.save();
-        withoutHighlights(el, () => el.draw(ctx, { zoom: 1 }));
-        ctx.restore();
-    }
-    return canvas;
-}
-
-export function canvasToPNG(canvas) {
-    return new Promise((resolve, reject) => canvas.toBlob(
-        blob => (blob ? resolve(blob) : reject(new Error('The browser could not encode the canvas.'))), 'image/png'));
 }
 
 export class Serializer {

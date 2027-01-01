@@ -23,26 +23,27 @@
             app/MatrixMarks.js app/MatrixSums.js app/ObjectCommands.js app/OtherTabs.js app/SequenceKeys.js
             app/Settings.js app/StructureEditor.js app/constants.js app/index.js canvas/Camera.js canvas/Grid.js
             canvas/HitTest.js canvas/Renderer.js canvas/SceneCache.js canvas/Viewport.js core/AutosaveStore.js
-            core/BackupFile.js core/BoardMerge.js core/BrowserDatabase.js core/CanvasTextFit.js core/DataTokens.js
-            core/Element.js core/ElementOrder.js core/FreeSpot.js core/History.js core/InputMethod.js core/InputText.js
-            core/LayerManager.js core/LayerNames.js core/LocalBoardIndex.js core/MarkdownEditing.js
-            core/MatrixClipboard.js core/SelectionManager.js core/Serializer.js core/Snapping.js core/StoredBoard.js
-            core/Transform.js core/WebFonts.js core/WhiteboardElementValidation.js elements/ImageElement.js
-            elements/MarkdownElement.js elements/MarkdownLayout.js elements/MarkdownLibraries.js elements/MatrixElement.js
-            elements/MermaidElement.js elements/PenElement.js elements/QueueElement.js elements/ShapeElement.js
-            elements/StackElement.js elements/TextElement.js graph/AlgorithmSteps.js graph/Algorithms.js
-            graph/FlowAlgorithms.js graph/GraphAutoLayout.js graph/GraphElement.js graph/GraphLayout.js
-            graph/GraphRenderer.js graph/GridAlgorithms.js graph/StructureGenerators.js graph/StructureInput.js
-            graph/TestCases.js graph/TreeAlgorithms.js import/ExternalBridge.js import/ImportInput.js
-            import/ImportRegistry.js import/ImportService.js import/ImportUI.js import/PasteDrop.js
-            import/importers/boardImporter.js import/importers/contentImporters.js import/importers/matrixImporter.js
-            import/importers/structureImporter.js import/index.js import/mediaUtils.js import/textUtils.js
-            network/CloudBoards.js network/CloudIdentity.js network/DialogParts.js network/SharePanel.js
-            network/SyncCodePanel.js tools/EraserTool.js tools/PenTool.js tools/ToolRegistry.js tools/index.js
-            tree/TreeElement.js tree/TreeLayout.js tree/TreeParser.js tree/TreeRenderer.js ui/AlgorithmPlayer.js
-            ui/BrushCursor.js ui/ColorPalette.js ui/CommandPalette.js ui/DataTextArea.js ui/Flyout.js ui/I18n.js
-            ui/Interface.js ui/LayerPanel.js ui/Modal.js ui/PropertyEdit.js ui/PropertyPanel.js ui/ShortcutKey.js
-            ui/SidePanel.js ui/ToolOptions.js ui/ToolSettings.js ui/Toolbar.js ui/palette.js vendor/perfect-freehand.js`;
+            core/BackupFile.js core/BoardImage.js core/BoardMerge.js core/BrowserDatabase.js core/CanvasTextFit.js
+            core/DataTokens.js core/Element.js core/ElementOrder.js core/FreeSpot.js core/History.js core/InputMethod.js
+            core/InputText.js core/LayerManager.js core/LayerNames.js core/LocalBoardIndex.js core/MarkdownEditing.js
+            core/MatrixClipboard.js core/PaperColors.js core/SelectionManager.js core/Serializer.js core/Snapping.js
+            core/StoredBoard.js core/SvgContext.js core/SvgFonts.js core/Transform.js core/WebFonts.js
+            core/WhiteboardElementValidation.js elements/ImageElement.js elements/MarkdownElement.js
+            elements/MarkdownLayout.js elements/MarkdownLibraries.js elements/MatrixElement.js elements/MermaidElement.js
+            elements/PenElement.js elements/QueueElement.js elements/ShapeElement.js elements/StackElement.js
+            elements/TextElement.js graph/AlgorithmSteps.js graph/Algorithms.js graph/FlowAlgorithms.js
+            graph/GraphAutoLayout.js graph/GraphElement.js graph/GraphLayout.js graph/GraphRenderer.js
+            graph/GridAlgorithms.js graph/StructureGenerators.js graph/StructureInput.js graph/TestCases.js
+            graph/TreeAlgorithms.js import/ExternalBridge.js import/ImportInput.js import/ImportRegistry.js
+            import/ImportService.js import/ImportUI.js import/PasteDrop.js import/importers/boardImporter.js
+            import/importers/contentImporters.js import/importers/matrixImporter.js import/importers/structureImporter.js
+            import/index.js import/mediaUtils.js import/textUtils.js network/CloudBoards.js network/CloudIdentity.js
+            network/DialogParts.js network/SharePanel.js network/SyncCodePanel.js tools/EraserTool.js tools/PenTool.js
+            tools/ToolRegistry.js tools/index.js tree/TreeElement.js tree/TreeLayout.js tree/TreeParser.js
+            tree/TreeRenderer.js ui/AlgorithmPlayer.js ui/BrushCursor.js ui/ColorPalette.js ui/CommandPalette.js
+            ui/DataTextArea.js ui/Flyout.js ui/I18n.js ui/Interface.js ui/LayerPanel.js ui/Modal.js ui/PropertyEdit.js
+            ui/PropertyPanel.js ui/ShortcutKey.js ui/SidePanel.js ui/ToolOptions.js ui/ToolSettings.js ui/Toolbar.js
+            ui/palette.js vendor/perfect-freehand.js`;
         var LAZY = `
             core/SharedElement.js core/TreeSourceValidation.js network/BoardCollaboration.js network/PendingUpdates.js
             network/Presence.js vendor/yjs.js`;
@@ -162,9 +163,17 @@
             <span class="material-symbols-outlined">image</span>
             <span class="flyout-label">匯出 PNG</span>
         </button>
+        <button type="button" role="menuitem" class="flyout-item" id="btn-export-svg" aria-label="匯出 SVG">
+            <span class="material-symbols-outlined">category</span>
+            <span class="flyout-label">匯出 SVG</span>
+        </button>
         <button type="button" role="menuitem" class="flyout-item" id="btn-copy-image" aria-label="複製白板為圖片">
             <span class="material-symbols-outlined">photo_library</span>
             <span class="flyout-label">複製白板為圖片</span>
+        </button>
+        <button type="button" role="menuitem" class="flyout-item" id="btn-copy-svg" aria-label="複製白板為 SVG">
+            <span class="material-symbols-outlined">code</span>
+            <span class="flyout-label">複製白板為 SVG</span>
         </button>
         <div class="flyout-separator" role="separator"></div>
         <button type="button" role="menuitem" class="flyout-item" id="btn-search">
@@ -506,6 +515,15 @@
                     <input type="range" id="settings-stroke-width" min="1" max="10" step="1" value="2" aria-label="預設線寬">
                     <span id="settings-stroke-width-val" class="settings-val">2</span>
                 </div>
+                <div class="settings-section-title">匯出與複製圖片</div>
+                <label class="settings-row">
+                    <span>底色</span>
+                    <select id="settings-image-paper">
+                        <option value="white">白色</option>
+                        <option value="transparent">透明（淺色背景用）</option>
+                        <option value="dark">深色（和白板一樣）</option>
+                    </select>
+                </label>
                 <div class="settings-section-title">其他</div>
                 <div class="settings-row">
                     <span>版本</span>
@@ -541,6 +559,7 @@
         <button type="button" role="menuitem" class="ctx-item" id="ctx-duplicate"><span class="material-symbols-outlined">content_copy</span><span class="ctx-label">建立副本</span><kbd data-keys="Mod+D" data-no-i18n></kbd></button>
         <button type="button" role="menuitem" class="ctx-item" id="ctx-copy-input" style="display:none;"><span class="material-symbols-outlined">input</span><span class="ctx-label">複製成輸入資料</span></button>
         <button type="button" role="menuitem" class="ctx-item" id="ctx-copy-image"><span class="material-symbols-outlined">photo_library</span><span class="ctx-label">複製成圖片</span></button>
+        <button type="button" role="menuitem" class="ctx-item" id="ctx-copy-svg"><span class="material-symbols-outlined">code</span><span class="ctx-label">複製成 SVG</span></button>
         <button type="button" role="menuitem" class="ctx-item" id="ctx-matrix-prefix" style="display:none;"><span class="material-symbols-outlined">functions</span><span class="ctx-label">轉換為前綴和</span></button>
         <button type="button" role="menuitem" class="ctx-item" id="ctx-matrix-diff" style="display:none;"><span class="material-symbols-outlined">difference</span><span class="ctx-label">轉換為差分</span></button>
         <div class="ctx-separator"></div>

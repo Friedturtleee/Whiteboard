@@ -122,6 +122,7 @@ export async function checkInterface(page) {
         ['ctx-rename', '重新命名'],
         ['ctx-duplicate', '建立副本'],
         ['ctx-copy-image', '複製成圖片'],
+        ['ctx-copy-svg', '複製成 SVG'],
         ['ctx-matrix-prefix', '轉換為前綴和'],
         ['ctx-matrix-diff', '轉換為差分'],
         ['ctx-layer-up', '上移一層'],
@@ -529,7 +530,7 @@ async function checkChrome(page, translated) {
     // 檔案 menu
     await page.click('#btn-file');
     assert.deepEqual(await page.$$eval('#file-menu [role="menuitem"]', items => items.map(item => item.id)),
-        ['btn-import', 'btn-import-json', 'btn-export-json', 'btn-export-png', 'btn-copy-image', 'btn-search']);
+        ['btn-import', 'btn-import-json', 'btn-export-json', 'btn-export-png', 'btn-export-svg', 'btn-copy-image', 'btn-copy-svg', 'btn-search']);
     await page.click('#btn-import');
     await page.waitForSelector('.import-dialog');
     assert.equal(await page.$eval('#file-menu', menu => menu.hidden), true);
@@ -750,6 +751,26 @@ async function checkValuesAndPlayer(page) {
     // A value that was not pushed does not stay for the next object.
     await page.type('#push-value', '55');
     assert.equal(await page.evaluate(() => { const app = window.__whiteboard; app.selectionManager.clear(); app._refreshUI(); return document.getElementById('push-value').value; }), '');
+    // Copied pictures have a white background with dark lines; an SVG is real text and can be read as a picture.
+    const copied = await page.evaluate(async () => {
+        const app = window.__whiteboard, { clipboard } = navigator, items = [], write = Object.getOwnPropertyDescriptor(clipboard, 'write');
+        Object.defineProperty(clipboard, 'write', { configurable: true, value: async list => { items.push(...list); } });
+        try {
+            await app._copyImage(app.elements);
+            await app._copySVG(app.elements);
+        } finally { if (write) Object.defineProperty(clipboard, 'write', write); else delete clipboard.write; }
+        const picture = await createImageBitmap(await items[0].getType('image/png')), canvas = new OffscreenCanvas(picture.width, picture.height);
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(picture, 0, 0);
+        const { data } = ctx.getImageData(0, 0, picture.width, picture.height);
+        let darkest = 255;
+        for (let index = 0; index < data.length; index += 4) darkest = Math.min(darkest, data[index]);
+        const svg = await (await items[1].getType('text/plain')).text(), image = new Image();
+        image.src = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+        await image.decode();
+        return { corner: [...data.slice(0, 4)].join(), isInkDark: darkest < 60, sameSize: image.width * 2 === picture.width, numbers: svg.match(/>\d+<\/text>/g).length };
+    });
+    assert.deepEqual(copied, { corner: '255,255,255,255', isInkDark: true, sameSize: true, numbers: 5 });
     // A new column beside the selected cell takes its value at once.
     await page.evaluate(async () => {
         const { MatrixElement } = await import('/js/elements/MatrixElement.js');

@@ -8,6 +8,18 @@ const translationLines = String.raw`CP WhiteBoard — 競程白板|CP WhiteBoard
 匯入 JSON|Import JSON
 匯出 PNG|Export PNG
 匯出 PNG（選取的物件）|Export PNG (selected objects)
+匯出 SVG|Export SVG
+匯出 SVG（選取的物件）|Export SVG (selected objects)
+複製白板為 SVG|Copy board as SVG
+複製選取的物件為 SVG|Copy selected objects as SVG
+複製成 SVG|Copy as SVG
+已複製 SVG，可貼到文件、設計軟體或網頁原始碼。|SVG copied. Paste it into a document, a design tool or the source of a page.
+瀏覽器不允許複製，已改為下載 SVG。|The browser does not allow copying. The SVG was downloaded instead.
+匯出與複製圖片|Exported and copied images
+底色|Background
+白色|White
+透明（淺色背景用）|Transparent (for light pages)
+深色（和白板一樣）|Dark (like the board)
 複製白板為圖片|Copy board as image
 複製選取的物件為圖片|Copy selected objects as image
 複製成圖片|Copy as image

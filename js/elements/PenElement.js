@@ -109,16 +109,19 @@ export class PenElement extends Element {
         if (typeof Path2D === 'undefined' || this.points.length === 0) return null;
         const key = this._geometryKey();
         if (this._outlineKey === key && this._outline) return this._outline;
+        this._outline = this._traceOutline(new Path2D());
+        this._outlineKey = key;
+        return this._outline;
+    }
+
+    _traceOutline(path) {
         const size = Math.max(0.5, Number(this.strokeWidth) || 2);
         if (this.width < 0.01 && this.height < 0.01) {
             // A tap: a round dot (a touch larger than the line so it reads as a dot).
-            const dot = new Path2D();
             const first = this.points[0];
             const radius = (size / 2) * (this.hasPressure() ? 0.5 + (first.p ?? 0.5) : 1) * 1.15;
-            dot.arc(0, 0, Math.max(0.6, radius), 0, Math.PI * 2);
-            this._outline = dot;
-            this._outlineKey = key;
-            return dot;
+            path.arc(0, 0, Math.max(0.6, radius), 0, Math.PI * 2);
+            return path;
         }
         const pressure = this.hasPressure();
         const { x: originX, y: originY } = this.points[0];
@@ -134,7 +137,6 @@ export class PenElement extends Element {
             end: { cap: true, taper: 0 },
             last: !this._live,
         });
-        const path = new Path2D();
         if (outline.length >= 2) {
             path.moveTo(outline[0][0], outline[0][1]);
             for (let i = 0; i < outline.length; i++) {
@@ -144,8 +146,6 @@ export class PenElement extends Element {
             }
             path.closePath();
         }
-        this._outline = path;
-        this._outlineKey = key;
         return path;
     }
 
@@ -163,7 +163,8 @@ export class PenElement extends Element {
             ctx.translate(-cx, -cy);
         }
         const color = this.getEffectiveColor(this.color);
-        const path = this.getOutlinePath();
+        // A Path2D cannot be read back, so an SVG (js/core/SvgContext.js) brings its own kind of path.
+        const path = ctx.createPath ? this._traceOutline(ctx.createPath()) : this.getOutlinePath();
         if (path && typeof ctx.fill === 'function') {
             ctx.translate(this.points[0].x, this.points[0].y);
             ctx.fillStyle = color;

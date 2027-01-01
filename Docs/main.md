@@ -56,7 +56,7 @@ npm run test:browser
 2. `HitTest`、各元素自己的 hit-test 與 `SelectionManager` 決定互動目標。
 3. `App`、`Transform` 或 UI 元件更新元素模型；完成一次使用者操作時，把可逆命令送進 `History`。
 4. 呼叫 `renderer.markDirty()`，由 `Renderer` 在下一幀重繪。
-5. 應用程式會將白板資料存入 localStorage；使用者也可透過 `Serializer` 匯入／匯出 JSON 或 PNG。
+5. 應用程式會將白板資料存入 localStorage；使用者也可透過 `Serializer` 匯入／匯出 JSON，或匯出 PNG、SVG。
 
 常見呼叫鏈：
 
@@ -75,7 +75,9 @@ index.html → App(js/app.js)
 - `core/SelectionManager.js`：選取陣列是 `selectedElements`；提供 `select`、`toggleSelect`、`addToSelection`、`clear` 等方法，沒有 `remove()`。
 - `core/History.js`：命令式 undo/redo。新增自訂歷史時，undo 與 redo 都要完整恢復模型、畫面依賴資料及相關連接線；push/undo/redo 也會排程自動儲存。若命令拋錯，命令應留在原堆疊，方便診斷／重試。交給 `pushAdd()` 的陣列不要同時當成 `selectedElements`（選取會直接改它）。復原時以 id 找物件，因為跟隨別的分頁後，畫面上可能是另一個同 id 的物件。
 - `core/Transform.js`：拖曳、縮放、旋轉、線端點操作的起始快照與完成資訊；App 在完成操作後建立 History 命令。拖曳與矩形類縮放可吸附到其他物件（`update()` 的 `snap` 參數；設定 `snapGuides`，按住 Alt／Ctrl 暫停）：對齊目標在手勢開始時收集一次，略過手寫筆跡與已連接的線；純幾何在 `core/Snapping.js`，輔助線由 `Renderer._drawGuides()` 畫。縮放時 `onResize()` 可自行決定最後的寬高，位置一律由 `_anchorResized()` 計算，元素不要自己修正 x/y。拖曳中的大小以 `withinReach()` 限制，不會做出載入時被拒絕的尺寸。
-- `app/Arrange.js`：屬性面板的對齊／均分按鈕。`app/ImageExport.js`：匯出 PNG 與複製成圖片，有選取時只輸出選取的物件；兩者共用 `Serializer.js` 的 `renderElements()`。
+- `app/Arrange.js`：屬性面板的對齊／均分按鈕。`app/ImageExport.js`：匯出與複製 PNG、SVG，有選取時只輸出選取的物件；都由 `core/BoardImage.js` 產生。
+- 圖片的底色是設定 `imagePaper`：`white`（預設）、`transparent`、`dark`。前兩種由 `core/PaperColors.js` 的 `onPaper(ctx)` 換色，物件照常用深色背景的顏色畫，不需要知道底色：灰階的線與字明暗對調，彩色的加深到看得清楚，深色背景變白，標記顏色保留，文字依底下的顏色決定深淺。例外寫在 `KEPT_FILLS`（紅黑樹的黑節點）。
+- SVG 由 `core/SvgContext.js` 產生：它實作物件會用到的 canvas 方法，輸出向量線條和真正的文字。物件的 `draw()` 用到新的 canvas 方法時，這裡也要加。`Path2D` 讀不回內容，所以畫筆改用 `ctx.createPath()`，Markdown 的公式另外帶著 `svgPath`。匯出檔案時 `core/SvgFonts.js` 會內嵌英數與數學字型（中日韓字型太大，不內嵌）；複製時不內嵌。
 - `core/LayerManager.js`：圖層順序與 `zIndex` 重排，並建立對應歷史紀錄；四個移動方法可傳入一個或多個物件，多個物件整塊移動。`selectedElements` 是點選的順序，需要上下層順序時用 `_selectionInBoardOrder()`。
 - `core/Serializer.js`：JSON 匯入會先驗證並建立完整的新元素集合，成功後才取代目前畫布；成功匯入會清除舊歷史，避免 undo 操作到舊畫布。`core/WhiteboardElementValidation.js` 提供匯入與 Worker 共用的元素 schema 驗證；匯入限制為 25 MB、10,000 個元素、每筆跡 100,000 點，並限制座標和尺寸以避免資源耗盡。自己存的白板（自動存檔、備份）以 `saved: true` 載入：不限物件數，讀不出來的物件略過並回報數量，壞掉的視角忽略。畫布操作不能做出載入時會被拒絕的資料，上限從 `WhiteboardElementValidation.js` 匯入。
 - `canvas/Camera.js`、`Grid.js`、`HitTest.js`：鏡頭座標、格線與共用命中測試。畫面最小縮放是 `MIN_VIEW_ZOOM`；`MIN_CAMERA_ZOOM` 是存檔與雲端接受的下限，伺服器也在用，不要調高。

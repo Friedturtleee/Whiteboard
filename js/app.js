@@ -135,7 +135,8 @@ export class App {
             defaultPenSmoothing: 3,
             defaultStrokeWidth: 2,
             defaultPenOpacity: 1,
-            defaultEraserSize: 16
+            defaultEraserSize: 16,
+            imagePaper: 'white'
         };
         this._loadSettings();
 
@@ -1975,11 +1976,6 @@ export class App {
         }, { capture: true });
 
         this._bindGraphMenu();
-        document.getElementById('ctx-copy-image')?.addEventListener('click', () => {
-            const el = this._ctxTarget;
-            this._hideContextMenu();
-            if (el) this._copyImage(this.selectionManager.isSelected(el) ? this.selectionManager.selectedElements : [el]);
-        });
         document.getElementById('ctx-rename')?.addEventListener('click', () => {
             const el = this._ctxTarget;
             this._hideContextMenu();
